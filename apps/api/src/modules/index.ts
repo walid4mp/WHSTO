@@ -13,4 +13,6 @@ import verification from "./verification.js";
 import ai from "./ai.js";
 import communities from "./communities.js";
 import games from "./games.js";
-export const modules = [auth, media, users, posts, notifications, stories, messages, love, calls, economy, live, verification, ai, communities, games];
+import ads from "./ads.js";
+import creator from "./creator.js";
+export const modules = [auth, media, users, posts, notifications, stories, messages, love, calls, economy, live, verification, ai, communities, games, ads, creator];

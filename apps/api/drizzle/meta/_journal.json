@@ -29,6 +29,20 @@
       "when": 1796520870270,
       "tag": "0003_reports_nullable_reporter",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796521205932,
+      "tag": "0004_payment_campaign",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796549867963,
+      "tag": "0005_creator_subscription_tx",
+      "breakpoints": true
     }
   ]
 }

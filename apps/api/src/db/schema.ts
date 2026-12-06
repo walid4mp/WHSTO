@@ -7,6 +7,7 @@ import {
   pgTable, pgEnum, uuid, text, varchar, timestamp, boolean, integer, bigint, jsonb,
   primaryKey, index, uniqueIndex, check, date, smallint,
 } from "drizzle-orm/pg-core";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 
 const id = () => uuid("id").primaryKey().defaultRandom();
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
@@ -40,7 +41,7 @@ export const messageKind = pgEnum("message_kind", [
 export const walletCurrency = pgEnum("wallet_currency", ["coins", "promo_coins", "diamonds"]);
 export const txType = pgEnum("tx_type", [
   "recharge", "gift_sent", "gift_received", "refund", "promo_credit", "promotion_spend",
-  "promotion_refund", "admin_adjust", "payout", "sticker_purchase", "reward",
+  "promotion_refund", "admin_adjust", "payout", "sticker_purchase", "reward", "subscription_spend", "subscription_earn",
 ]);
 export const paymentProvider = pgEnum("payment_provider", ["stripe", "google_play", "apple"]);
 export const paymentStatus = pgEnum("payment_status", ["pending", "succeeded", "failed", "refunded"]);
@@ -686,6 +687,7 @@ export const payments = pgTable("payments", {
   id: id(),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
   packageId: uuid("package_id").references(() => rechargePackages.id),
+  campaignId: uuid("campaign_id").references((): AnyPgColumn => campaigns.id, { onDelete: "set null" }), // دفعة تمويل حملة إعلانية
   provider: paymentProvider("provider").notNull(),
   providerRef: varchar("provider_ref", { length: 255 }).notNull(),
   status: paymentStatus("status").notNull().default("pending"),

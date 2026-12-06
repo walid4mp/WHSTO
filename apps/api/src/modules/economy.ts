@@ -82,7 +82,10 @@ export default async function economyRoutes(app: FastifyInstance) {
       const s = event.data.object as { id: string; payment_status: string; metadata?: Record<string, string>; amount_total: number | null; currency: string | null; payment_intent: string | null };
       if (s.payment_status === "paid" && s.metadata?.paymentId) {
         const [p] = await db.select().from(PAY).where(and(eq(PAY.id, s.metadata.paymentId), eq(PAY.providerRef, s.id)));
-        if (p && s.amount_total === p.amountCents && s.currency?.toUpperCase() === p.currency) {
+        if (p && p.campaignId && s.amount_total === p.amountCents && s.currency?.toUpperCase() === p.currency) {
+          const { fundCampaignPayment } = await import("./ads.js");
+          await fundCampaignPayment(p.id, { sessionId: s.id, paymentIntent: s.payment_intent });
+        } else if (p && s.amount_total === p.amountCents && s.currency?.toUpperCase() === p.currency) {
           const r = await creditPayment(p.id, { sessionId: s.id, paymentIntent: s.payment_intent });
           if (!r.replay) await notify({ userId: p.userId, type: "recharge", entityType: "payment", entityId: p.id, data: { coins: r.payment.coinsCredited } });
         }
@@ -93,7 +96,11 @@ export default async function economyRoutes(app: FastifyInstance) {
     } else if (event.type === "charge.refunded") {
       const ch = event.data.object as { payment_intent: string };
       const [p] = await db.select().from(PAY).where(and(eq(PAY.provider, "stripe"), sql`${PAY.raw}->>'paymentIntent' = ${ch.payment_intent}`));
-      if (p) await refundPayment("stripe", p.providerRef, "stripe_refund");
+      if (p?.campaignId) {
+        // استرداد كامل خارجي لحملة: تُلغى الحملة. الاسترداد الجزئي للميزانية غير المنفقة يصدر منا ولا يُعاد معالجته.
+        const full = (event.data.object as { amount_refunded?: number }).amount_refunded === p.amountCents;
+        if (full) { await db.update(schema.campaigns).set({ status: "cancelled" }).where(eq(schema.campaigns.id, p.campaignId)); await db.update(PAY).set({ status: "refunded", refundedAt: new Date() }).where(eq(PAY.id, p.id)); }
+      } else if (p) await refundPayment("stripe", p.providerRef, "stripe_refund");
     }
     return { received: true };
   });
