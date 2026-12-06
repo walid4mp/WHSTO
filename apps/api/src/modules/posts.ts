@@ -179,6 +179,8 @@ export default async function postRoutes(app: FastifyInstance) {
       personalize = s?.personalization !== false;
       interests = s?.interests ?? [];
     }
+    // مصفوفة كمعامل واحد (وإلا يفكّها Drizzle إلى قائمة معاملات فتفشل ANY)
+    const interestsParam = sql.param(interests);
     const typeList = sql.join(types.map((t) => sql`${t}`), sql`, `);
     const rows = await db.execute(sql`
       SELECT p.id,
@@ -189,13 +191,13 @@ export default async function postRoutes(app: FastifyInstance) {
         ${personalize && uid ? sql`
         * (1 + CASE WHEN EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ${uid} AND f.followee_id = p.author_id AND f.status='accepted') THEN 1.5 ELSE 0 END
              + CASE WHEN EXISTS (SELECT 1 FROM follows f1 JOIN follows f2 ON f2.follower_id = f1.followee_id WHERE f1.follower_id = ${uid} AND f2.followee_id = p.author_id) THEN 0.5 ELSE 0 END
-             + CASE WHEN EXISTS (SELECT 1 FROM post_hashtags ph JOIN hashtags h ON h.id = ph.hashtag_id WHERE ph.post_id = p.id AND h.tag = ANY(${interests.length ? interests : ["__none__"]}::text[])) THEN 1 ELSE 0 END
+             + CASE WHEN EXISTS (SELECT 1 FROM post_hashtags ph JOIN hashtags h ON h.id = ph.hashtag_id WHERE ph.post_id = p.id AND h.tag = ANY(${interestsParam}::text[])) THEN 1 ELSE 0 END
              + CASE WHEN EXISTS (SELECT 1 FROM post_hashtags ph WHERE ph.post_id = p.id AND ph.hashtag_id IN (
                  SELECT ph2.hashtag_id FROM reactions r JOIN post_hashtags ph2 ON ph2.post_id = r.target_id WHERE r.user_id = ${uid} AND r.target_type='post' ORDER BY r.created_at DESC LIMIT 50)) THEN 0.8 ELSE 0 END)` : sql``}
         AS score,
         ${personalize && uid ? sql`CASE
           WHEN EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ${uid} AND f.followee_id = p.author_id AND f.status='accepted') THEN 'you_follow_author'
-          WHEN EXISTS (SELECT 1 FROM post_hashtags ph JOIN hashtags h ON h.id = ph.hashtag_id WHERE ph.post_id = p.id AND h.tag = ANY(${interests.length ? interests : ["__none__"]}::text[])) THEN 'matches_your_interests'
+          WHEN EXISTS (SELECT 1 FROM post_hashtags ph JOIN hashtags h ON h.id = ph.hashtag_id WHERE ph.post_id = p.id AND h.tag = ANY(${interestsParam}::text[])) THEN 'matches_your_interests'
           WHEN EXISTS (SELECT 1 FROM follows f1 JOIN follows f2 ON f2.follower_id = f1.followee_id WHERE f1.follower_id = ${uid} AND f2.followee_id = p.author_id) THEN 'followed_by_people_you_follow'
           ELSE 'popular' END` : sql`'popular'`} AS reason
       FROM posts p JOIN users au ON au.id = p.author_id AND au.status = 'active'

@@ -164,3 +164,25 @@ describe("المنشورات والخلاصة", () => {
     expect(p.body.error.code).toBe("contact_not_verified");
   });
 });
+
+describe("خلاصة الاستكشاف", () => {
+  it("تعمل بدون اهتمامات ومع اهتمامات وتشرح سبب الظهور", async () => {
+    const author = await makeUser();
+    const tag = `tag${Date.now().toString(36)}`;
+    const p = await api("POST", "/posts", { token: author.token, body: { type: "text", body: `منشور عن #${tag}` } });
+    expect(p.status).toBe(200);
+    const viewer = await makeUser();
+    // بدون اهتمامات (مصفوفة فارغة)
+    const a = await api("GET", "/feed/discover", { token: viewer.token });
+    expect(a.status).toBe(200);
+    // مع عدة اهتمامات — كانت تفشل سابقاً بسبب تفكيك المصفوفة إلى معاملات متعددة
+    const s = await api("PATCH", "/me/settings", { token: viewer.token, body: { interests: [tag, "other"] } });
+    expect(s.status).toBe(200);
+    const b = await api("GET", "/feed/discover", { token: viewer.token });
+    expect(b.status).toBe(200);
+    const mine = b.body.items.find((x: { id: string }) => x.id === p.body.post.id);
+    expect(mine?.reason).toBe("matches_your_interests");
+    // زائر غير مسجل
+    expect((await api("GET", "/feed/discover")).status).toBe(200);
+  });
+});
