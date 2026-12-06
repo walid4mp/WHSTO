@@ -15,7 +15,8 @@ export async function buildApp(opts: { logger?: boolean } = {}): Promise<Fastify
     bodyLimit: 2 * 1024 * 1024,
   });
   await app.register(helmet, { crossOriginResourcePolicy: { policy: "cross-origin" } });
-  await app.register(cors, { origin: config.WEB_ORIGINS.split(",").map((s) => s.trim()), credentials: true });
+  // كل الأفعال المستخدمة فعلاً؛ الافتراضي في @fastify/cors هو GET,HEAD,POST فقط فيُحجب PATCH/PUT/DELETE بين النطاقات
+  await app.register(cors, { origin: config.WEB_ORIGINS.split(",").map((s) => s.trim()), credentials: true, methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"], maxAge: 600 });
   await app.register(rateLimit, {
     global: true, max: 300, timeWindow: "1 minute",
     redis: config.REDIS_URL ? new Redis(config.REDIS_URL, { maxRetriesPerRequest: 1 }) : undefined,

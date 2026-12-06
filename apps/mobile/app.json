@@ -1,0 +1,55 @@
+{
+  "expo": {
+    "name": "WHSTO",
+    "slug": "whsto",
+    "scheme": "whsto",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#101114",
+    "primaryColor": "#7652D6",
+    "ios": {
+      "bundleIdentifier": "com.whsto.app",
+      "supportsTablet": true,
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "com.whsto.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#000000",
+        "foregroundImage": "./assets/adaptive-foreground.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro",
+      "output": "single"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-image",
+      "expo-video",
+      ["expo-localization", { "supportsRTL": true }],
+      ["expo-splash-screen", { "image": "./assets/splash-icon.png", "imageWidth": 200, "backgroundColor": "#101114" }],
+      ["expo-image-picker", {
+        "photosPermission": "يحتاج WHSTO للوصول إلى صورك لتتمكن من نشرها أو إرسالها. WHSTO needs photo access so you can post or send photos.",
+        "cameraPermission": "يحتاج WHSTO للكاميرا لالتقاط الصور ومقاطع الفيديو. WHSTO needs the camera to take photos and videos.",
+        "microphonePermission": "يحتاج WHSTO للميكروفون لتسجيل الصوت في الفيديو. WHSTO needs the microphone to record video audio."
+      }],
+      ["expo-notifications", { "color": "#7652D6" }],
+      "expo-iap"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "apiUrl": "https://api.whsto.com",
+      "webUrl": "https://www.whsto.com"
+    }
+  }
+}

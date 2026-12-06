@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { api, makeUser, pngBuffer, readyMedia, fixture, upload, getApp } from "./helpers.js";
+import { api, makeUser, pngBuffer, readyMedia, fixture, upload, getApp, uniq } from "./helpers.js";
 
 describe("الرسم الاجتماعي", () => {
   it("متابعة حساب عام وخاص مع طلبات المتابعة", async () => {
@@ -35,6 +35,13 @@ describe("الرسم الاجتماعي", () => {
     const a = await makeUser();
     const r = await api("GET", `/search/users?q=${a.username}`);
     expect(r.body.items[0].id).toBe(a.id);
+    // الشرطة السفلية تُبحث حرفياً (كانت تُحذف فلا يُعثر على qa_peer مثلاً)، و % لا يطابق الجميع
+    const u = await makeUser({ username: `qa_${uniq()}` });
+    const part = u.username.slice(0, 6);
+    const r2 = await api("GET", `/search/users?q=${encodeURIComponent(part)}`);
+    expect(r2.body.items.some((x: { id: string }) => x.id === u.id)).toBe(true);
+    const r3 = await api("GET", `/search/users?q=${encodeURIComponent("%")}`);
+    expect(r3.body.items).toHaveLength(0);
   });
 });
 

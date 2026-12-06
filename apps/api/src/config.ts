@@ -38,6 +38,11 @@ const schema = z.object({
   APPLE_ENVIRONMENT: z.enum(["Sandbox", "Production"]).default("Sandbox"),
   /** شهادة Apple Root CA - G3 (PEM أو DER بترميز base64) لتثبيت سلسلة توقيع رسائل App Store */
   APPLE_ROOT_CA_G3: z.string().optional(),
+  // APNs (إشعارات iOS) — مفتاح Auth Key بصيغة .p8 من حساب Apple Developer
+  APNS_KEY_ID: z.string().optional(),
+  APNS_TEAM_ID: z.string().optional(),
+  APNS_PRIVATE_KEY: z.string().optional(),
+  APNS_PRODUCTION: z.enum(["true", "false"]).default("false"),
   // الذكاء الاصطناعي
   ANTHROPIC_API_KEY: z.string().optional(),
   OPENAI_API_KEY: z.string().optional(),

@@ -6,6 +6,7 @@
   "scripts": {
     "dev:api": "pnpm --filter @whsto/api dev",
     "dev:web": "pnpm --filter @whsto/web dev",
+    "dev:mobile": "pnpm --filter @whsto/mobile start",
     "test": "pnpm -r test",
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck"

@@ -1,0 +1,54 @@
+import { useState } from "react";
+import { KeyboardAvoidingView, Platform, ScrollView } from "react-native";
+import { router } from "expo-router";
+import { api } from "../../lib/api";
+import { useAuth, type Session } from "../../lib/auth";
+import { useI18n } from "../../lib/i18n";
+import { errorText } from "../../lib/errors";
+import { Button, Field, Header, Notice, Screen, Txt } from "../../components/ui";
+import { S } from "../../lib/theme";
+import { deviceName } from "../../lib/device";
+
+export default function Login() {
+  const { t } = useI18n();
+  const { setSession } = useAuth();
+  const [identifier, setIdentifier] = useState("");
+  const [password, setPassword] = useState("");
+  const [mfa, setMfa] = useState<string | null>(null);
+  const [code, setCode] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const submit = async () => {
+    setErr(null);
+    if (!mfa && (!identifier.trim() || !password)) { setErr(t("common.required")); return; }
+    setBusy(true);
+    try {
+      if (mfa) await setSession(await api<Session>("/auth/login/2fa", { body: { mfaToken: mfa, code: code.trim(), deviceName: deviceName() } }));
+      else {
+        const r = await api<Session & { mfaRequired?: boolean; mfaToken?: string }>("/auth/login", { body: { identifier: identifier.trim(), password, deviceName: deviceName() } });
+        if (r.mfaRequired && r.mfaToken) setMfa(r.mfaToken); else await setSession(r);
+      }
+    } catch (e) { setErr(errorText(e, t)); } finally { setBusy(false); }
+  };
+  return (
+    <Screen>
+      <Header title={mfa ? t("auth.twofaTitle") : t("auth.loginTitle")} onBack={() => (mfa ? setMfa(null) : router.back())} />
+      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
+        <ScrollView contentContainerStyle={{ padding: S(3), gap: S(2) }} keyboardShouldPersistTaps="handled">
+          <Txt variant="muted">{mfa ? t("auth.twofaSub") : t("auth.loginSub")}</Txt>
+          {err && <Notice text={err} />}
+          {mfa ? <Field label={t("auth.code")} value={code} onChangeText={setCode} keyboardType="number-pad" autoComplete="one-time-code" textContentType="oneTimeCode" autoFocus maxLength={12} />
+            : <>
+              <Field label={t("auth.identifier")} value={identifier} onChangeText={setIdentifier} autoCapitalize="none" autoCorrect={false} autoComplete="username" textContentType="username" />
+              <Field label={t("auth.password")} value={password} onChangeText={setPassword} secureTextEntry autoComplete="current-password" textContentType="password" onSubmitEditing={submit} />
+            </>}
+          <Button title={mfa ? t("auth.verify") : t("auth.login")} onPress={submit} loading={busy} />
+          {!mfa && <>
+            <Button title={t("auth.forgot")} kind="plain" onPress={() => router.push("/forgot")} />
+            <Button title={`${t("auth.noAccount")} ${t("auth.register")}`} kind="plain" onPress={() => router.replace("/register")} />
+          </>}
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </Screen>
+  );
+}

@@ -4,7 +4,7 @@ import { and, asc, desc, eq, ilike, inArray, isNull, lt, or, sql } from "drizzle
 import crypto from "node:crypto";
 import { db, schema } from "../db/index.js";
 import { requireAuth, requireVerified, optionalAuth, me } from "../lib/auth.js";
-import { parse, idParam } from "../lib/validate.js";
+import { parse, idParam, likeEscape } from "../lib/validate.js";
 import { badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
 import { userCard } from "../lib/social.js";
 import { emitToRoom, onSocket, isOnline } from "../lib/realtime.js";
@@ -99,7 +99,7 @@ export default async function communityRoutes(app: FastifyInstance) {
       return { items: rows.map((r) => r.c) };
     }
     const rows = await db.select().from(CO).where(and(eq(CO.status, "active"), eq(CO.isPrivate, false),
-      q.q ? or(ilike(CO.name, `%${q.q.replace(/[%_]/g, "")}%`), ilike(CO.description, `%${q.q.replace(/[%_]/g, "")}%`)) : undefined,
+      q.q ? or(ilike(CO.name, `%${likeEscape(q.q)}%`), ilike(CO.description, `%${likeEscape(q.q)}%`)) : undefined,
       q.topic ? sql`${CO.topics} ? ${q.topic}` : undefined)).orderBy(desc(CO.memberCount)).limit(50);
     return { items: rows };
   });

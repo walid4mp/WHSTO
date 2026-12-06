@@ -3,7 +3,7 @@ import { z } from "zod";
 import { and, desc, eq, ilike, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { db, schema } from "../db/index.js";
 import { requireAuth, me } from "../lib/auth.js";
-import { parse, idParam } from "../lib/validate.js";
+import { parse, idParam, likeEscape } from "../lib/validate.js";
 import { badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
 import { hasPermission, permissionsFor, requirePermission, PERMISSIONS } from "../lib/rbac.js";
 import { adminAudit } from "../lib/audit.js";
@@ -57,10 +57,10 @@ export default async function adminRoutes(app: FastifyInstance) {
   app.get("/admin/users", { preHandler: requirePermission("users.view") }, async (req) => {
     const q = parse(z.object({ q: z.string().trim().max(100).optional(), status: z.enum(["active", "suspended", "banned", "deleted"]).optional(), role: z.string().max(32).optional(), cursor: z.string().optional() }), req.query);
     const c = decodeCursor(q.cursor);
-    const s = q.q?.replace(/[%_]/g, "");
+    const raw = q.q?.trim(); const s = raw ? likeEscape(raw) : raw;
     const rows = await db.select({ id: U.id, username: U.username, displayName: U.displayName, email: U.email, phone: U.phone, status: U.status, adminRole: U.adminRole, verifiedType: U.verifiedType, isVip: U.isVip, followerCount: U.followerCount, createdAt: U.createdAt, lastSeenAt: U.lastSeenAt })
       .from(U).where(and(q.status ? eq(U.status, q.status) : undefined, q.role ? eq(U.adminRole, q.role as "admin") : undefined,
-        s ? or(ilike(U.username, `%${s}%`), ilike(U.displayName, `%${s}%`), ilike(U.email, `%${s}%`), ilike(U.phone, `%${s}%`), /^[0-9a-f-]{36}$/.test(s) ? eq(U.id, s) : undefined) : undefined,
+        s ? or(ilike(U.username, `%${s}%`), ilike(U.displayName, `%${s}%`), ilike(U.email, `%${s}%`), ilike(U.phone, `%${s}%`), raw && /^[0-9a-f-]{36}$/.test(raw) ? eq(U.id, raw) : undefined) : undefined,
         c ? or(lt(U.createdAt, c.date), and(eq(U.createdAt, c.date), lt(U.id, c.id))) : undefined))
       .orderBy(desc(U.createdAt), desc(U.id)).limit(51);
     const items = rows.slice(0, 50);
@@ -435,7 +435,7 @@ export default async function adminRoutes(app: FastifyInstance) {
     const q = parse(z.object({ actorId: z.string().uuid().optional(), action: z.string().max(64).optional(), targetId: z.string().max(64).optional(), before: z.coerce.number().int().optional() }), req.query);
     const A = schema.auditLogs;
     const rows = await db.select({ a: A, actor: { id: U.id, username: U.username } }).from(A).leftJoin(U, eq(U.id, A.actorId))
-      .where(and(q.actorId ? eq(A.actorId, q.actorId) : undefined, q.action ? ilike(A.action, `${q.action.replace(/[%_]/g, "")}%`) : undefined, q.targetId ? eq(A.targetId, q.targetId) : undefined, q.before ? lt(A.id, q.before) : undefined))
+      .where(and(q.actorId ? eq(A.actorId, q.actorId) : undefined, q.action ? ilike(A.action, `${likeEscape(q.action)}%`) : undefined, q.targetId ? eq(A.targetId, q.targetId) : undefined, q.before ? lt(A.id, q.before) : undefined))
       .orderBy(desc(A.id)).limit(101);
     const items = rows.slice(0, 100).map((r) => ({ ...r.a, id: Number(r.a.id), actor: r.actor }));
     return { items, nextBefore: rows.length > 100 ? items[items.length - 1].id : null, permissions: PERMISSIONS.length };

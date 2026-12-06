@@ -1,11 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import ar, { type Dict } from "../i18n/ar";
-import en from "../i18n/en";
-import fr from "../i18n/fr";
+import { DICTS, LOCALES, translate, type Locale } from "@whsto/i18n";
 
-export type Locale = "ar" | "en" | "fr";
-const DICTS: Record<Locale, Dict> = { ar, en, fr };
-export const LOCALES: Array<{ code: Locale; label: string }> = [{ code: "ar", label: "العربية" }, { code: "en", label: "English" }, { code: "fr", label: "Français" }];
+export { LOCALES };
+export type { Locale };
 
 function initialLocale(): Locale {
   const saved = localStorage.getItem("whsto.locale") as Locale | null;
@@ -17,12 +14,6 @@ function initialLocale(): Locale {
 type Ctx = { locale: Locale; dir: "rtl" | "ltr"; t: (key: string, vars?: Record<string, string | number>) => string; setLocale: (l: Locale) => void };
 const I18nCtx = createContext<Ctx | null>(null);
 
-function lookup(d: Dict, key: string): string | undefined {
-  let cur: unknown = d;
-  for (const k of key.split(".")) { if (cur && typeof cur === "object" && k in cur) cur = (cur as Record<string, unknown>)[k]; else return undefined; }
-  return typeof cur === "string" ? cur : undefined;
-}
-
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [locale, setLocaleState] = useState<Locale>(initialLocale);
   const dir = locale === "ar" ? "rtl" : "ltr";
@@ -31,11 +22,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     document.documentElement.dir = dir;
   }, [locale, dir]);
   const setLocale = useCallback((l: Locale) => { localStorage.setItem("whsto.locale", l); setLocaleState(l); }, []);
-  const t = useCallback((key: string, vars?: Record<string, string | number>) => {
-    let s = lookup(DICTS[locale], key) ?? lookup(en, key) ?? key;
-    if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, String(v));
-    return s;
-  }, [locale]);
+  const t = useCallback((key: string, vars?: Record<string, string | number>) => translate(locale, key, vars), [locale]);
   const value = useMemo(() => ({ locale, dir, t, setLocale }), [locale, dir, t, setLocale]) as Ctx;
   return <I18nCtx.Provider value={value}>{children}</I18nCtx.Provider>;
 }

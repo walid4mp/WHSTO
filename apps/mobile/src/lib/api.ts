@@ -1,0 +1,89 @@
+/** عميل API للجوال: رموز في التخزين الآمن، تجديد تلقائي مرة واحدة عند 401، أخطاء موحدة */
+import { API_URL } from "./config";
+import { store } from "./storage";
+
+export class ApiError extends Error {
+  constructor(public status: number, public code: string, message: string, public details?: unknown) { super(message); }
+}
+const K_ACCESS = "whsto.access", K_REFRESH = "whsto.refresh";
+let access: string | null = null, refreshTok: string | null = null;
+const logoutListeners = new Set<() => void>();
+
+export const tokens = {
+  async load() { access = await store.get(K_ACCESS); refreshTok = await store.get(K_REFRESH); },
+  get access() { return access; },
+  get hasSession() { return !!(access || refreshTok); },
+  async set(a: string, r?: string) { access = a; await store.set(K_ACCESS, a); if (r) { refreshTok = r; await store.set(K_REFRESH, r); } },
+  async clear() { access = null; refreshTok = null; await store.del(K_ACCESS); await store.del(K_REFRESH); },
+  onLogout(fn: () => void) { logoutListeners.add(fn); return () => { logoutListeners.delete(fn); }; },
+};
+
+let refreshing: Promise<boolean> | null = null;
+async function refresh(): Promise<boolean> {
+  if (!refreshTok) return false;
+  refreshing ??= (async () => {
+    try {
+      const r = await fetch(`${API_URL}/v1/auth/refresh`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ refreshToken: refreshTok }) });
+      if (!r.ok) { await tokens.clear(); return false; }
+      const j = await r.json();
+      await tokens.set(j.accessToken, j.refreshToken);
+      return true;
+    } catch { return false; } finally { setTimeout(() => (refreshing = null), 0); }
+  })();
+  return refreshing;
+}
+
+type Q = Record<string, string | number | boolean | undefined | null>;
+type Opts = { method?: string; body?: unknown; form?: FormData; query?: Q; signal?: AbortSignal };
+export async function api<T = any>(path: string, o: Opts = {}, retried = false): Promise<T> {
+  const entries = Object.entries(o.query ?? {}).filter(([, v]) => v !== undefined && v !== null && v !== "");
+  const qs = entries.length ? "?" + entries.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`).join("&") : "";
+  const headers: Record<string, string> = { accept: "application/json" };
+  if (access) headers.authorization = `Bearer ${access}`;
+  if (o.body !== undefined) headers["content-type"] = "application/json";
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}/v1${path}${qs}`, { method: o.method ?? (o.body !== undefined || o.form ? "POST" : "GET"), headers, body: o.form ?? (o.body !== undefined ? JSON.stringify(o.body) : undefined), signal: o.signal });
+  } catch (e) {
+    if ((e as Error).name === "AbortError") throw e;
+    throw new ApiError(0, "network_error", "network");
+  }
+  if (res.status === 401 && !retried && refreshTok && !path.startsWith("/auth/refresh")) {
+    if (await refresh()) return api<T>(path, o, true);
+    logoutListeners.forEach((f) => f());
+  }
+  const text = await res.text();
+  let data: any = null;
+  if (text) { try { data = JSON.parse(text); } catch { data = null; } }
+  if (!res.ok) {
+    const err = data?.error ?? {};
+    throw new ApiError(res.status, err.code ?? (res.status === 429 ? "rate_limited" : "error"), err.message ?? String(res.status), err.details);
+  }
+  return data as T;
+}
+
+export type MediaRef = { id: string; status: string; kind: string; urls: Record<string, string>; width?: number | null; height?: number | null };
+/** رفع ملف محلي (uri) — يعمل مع React Native FormData */
+export async function uploadUri(file: { uri: string; name: string; type: string }, query: Record<string, string> = {}) {
+  const f = new FormData();
+  if (file.uri.startsWith("blob:") || file.uri.startsWith("data:")) {
+    const blob = await (await fetch(file.uri)).blob(); // معاينة الويب
+    f.append("file", blob, file.name);
+  } else {
+    f.append("file", { uri: file.uri, name: file.name, type: file.type } as unknown as Blob);
+  }
+  return api<{ media: MediaRef }>("/media", { form: f, query });
+}
+/** ينتظر انتهاء معالجة الوسائط في الخادم (تحويل الفيديو مثلاً) */
+export async function waitReady(id: string, timeoutMs = 180_000) {
+  const t0 = Date.now();
+  for (;;) {
+    const { media } = await api<{ media: MediaRef }>(`/media/${id}`);
+    if (media.status === "ready") return media;
+    if (media.status === "failed") throw new ApiError(422, "invalid_media", "media_failed");
+    if (Date.now() - t0 > timeoutMs) throw new ApiError(408, "error", "media_timeout");
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+}
+/** روابط الوسائط قد تكون نسبية: نجعلها مطلقة */
+export const abs = (u?: string | null) => (!u ? undefined : /^https?:\/\//.test(u) ? u : `${API_URL}${u.startsWith("/") ? "" : "/"}${u}`);

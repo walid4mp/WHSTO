@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { NOTIF_PREFS } from "@whsto/i18n";
 import { useNavigate } from "react-router-dom";
 import { api, upload } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -132,7 +133,6 @@ function Prefs({ section }: { section: "privacy" | "notifications" }) {
     if (prev) s.setData({ settings: { ...prev.settings, ...patch } });
     try { await api("/me/settings", { method: "PATCH", body: patch }); } catch (x) { s.setData(prev); toast(errorText(x, t)); }
   };
-  const NOTIF = ["like", "comment", "follow", "message", "mention", "gift", "live", "friend_request"];
   return <Async s={s}>{({ settings: v }) => section === "privacy" ? (
     <div className="card stack-1">
       <Toggle label={t("settings.showOnline")} checked={v.showOnline} onChange={(x) => save({ showOnline: x })} />
@@ -150,7 +150,7 @@ function Prefs({ section }: { section: "privacy" | "notifications" }) {
     </div>
   ) : (
     <div className="card stack-1">
-      {NOTIF.map((k) => <Toggle key={k} label={t(`settings.notif.${k}`)} checked={v.notificationPrefs[k] !== false} onChange={(x) => save({ notificationPrefs: { ...v.notificationPrefs, [k]: x } })} />)}
+      {NOTIF_PREFS.map(({ category: k, label }) => <Toggle key={k} label={t(`settings.notif.${label}`)} checked={v.notificationPrefs[k] !== false} onChange={(x) => save({ notificationPrefs: { ...v.notificationPrefs, [k]: x } })} />)}
     </div>
   )}</Async>;
 }

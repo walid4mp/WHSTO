@@ -99,6 +99,7 @@
 | GET | `/v1/suggestions/users` | مستخدم |
 | POST | `/v1/reports` | مستخدم |
 | POST | `/v1/me/push-tokens` | مستخدم |
+| DELETE | `/v1/me/push-tokens` | مستخدم (يحذف الرمز فقط إن كان لنفس الحساب) |
 | GET | `/v1/me/export` | مستخدم |
 
 ### الوسائط (`media.ts`)
@@ -443,4 +444,4 @@
 | PUT | `/v1/admin/flags/:key` | صلاحية flags.manage |
 | GET | `/v1/admin/audit` | صلاحية audit.view |
 
-**إجمالي المسارات:** 312
+**إجمالي المسارات:** 313

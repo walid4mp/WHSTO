@@ -12,3 +12,6 @@ export const zPassword = z.string().min(8).max(128)
 export const zLocale = z.enum(["ar", "en", "fr"]);
 export const zPhone = z.string().regex(/^\+[1-9]\d{6,14}$/, "phone_e164");
 export const idParam = z.object({ id: z.string().uuid() });
+
+/** يهرّب محارف LIKE (‏% و _ و \) حتى تُبحث حرفياً؛ أسماء المستخدمين قد تحتوي على _ */
+export const likeEscape = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);

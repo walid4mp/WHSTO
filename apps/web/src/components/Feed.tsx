@@ -8,17 +8,18 @@ import { Empty, ErrorState, Loading, Spinner } from "./ui";
 export default function Feed({ path, query, emptyTitle, emptySub, prepend }: { path: string; query?: Record<string, string>; emptyTitle: string; emptySub?: string; prepend?: Post[] }) {
   const { t } = useI18n();
   const [items, setItems] = useState<Post[]>([]);
-  const [cursor, setCursor] = useState<string | null>(null);
+  // الخلاصات الزمنية تُرجع nextCursor، والمرتّبة (الاستكشاف و Reels) تُرجع nextPage
+  const [cursor, setCursor] = useState<{ cursor?: string; page?: number } | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "error" | "more">("loading");
   const [error, setError] = useState<unknown>(null);
   const sentinel = useRef<HTMLDivElement>(null);
   const key = path + JSON.stringify(query ?? {});
-  const load = useCallback(async (c: string | null) => {
+  const load = useCallback(async (c: { cursor?: string; page?: number } | null) => {
     setState(c ? "more" : "loading");
     try {
-      const r = await api<{ items: Post[]; nextCursor?: string | null }>(path, { query: { ...query, cursor: c ?? undefined } });
+      const r = await api<{ items: Post[]; nextCursor?: string | null; nextPage?: number | null }>(path, { query: { ...query, cursor: c?.cursor, page: c?.page } });
       setItems((x) => (c ? [...x, ...r.items.filter((i) => !x.some((y) => y.id === i.id))] : r.items));
-      setCursor(r.nextCursor ?? null); setState("ready");
+      setCursor(r.nextCursor ? { cursor: r.nextCursor } : r.nextPage != null ? { page: r.nextPage } : null); setState("ready");
     } catch (e) { setError(e); setState("error"); }
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setItems([]); load(null); }, [load]);

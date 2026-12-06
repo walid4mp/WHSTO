@@ -3,7 +3,7 @@ import { z } from "zod";
 import { and, desc, eq, gt, ilike, inArray, lt, ne, notInArray, or, sql } from "drizzle-orm";
 import { db, schema } from "../db/index.js";
 import { requireAuth, requireVerified, optionalAuth, me } from "../lib/auth.js";
-import { parse, idParam, zUsername, zLocale } from "../lib/validate.js";
+import { parse, idParam, zUsername, zLocale, likeEscape } from "../lib/validate.js";
 import { badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
 import { areFriends, isBlockedEither, isFollowing, pair, userCard } from "../lib/social.js";
 import { notify } from "../lib/notify.js";
@@ -333,7 +333,7 @@ export default async function userRoutes(app: FastifyInstance) {
     const viewer = req.user?.id;
     const rows = await db.select({ ...userCard, followerCount: U.followerCount }).from(U).where(and(
       eq(U.status, "active"),
-      or(ilike(U.username, `%${term.replace(/[%_]/g, "")}%`), ilike(U.displayName, `%${term.replace(/[%_]/g, "")}%`)),
+      or(ilike(U.username, `%${likeEscape(term)}%`), ilike(U.displayName, `%${likeEscape(term)}%`)),
       q.verified === "true" ? sql`${U.verifiedType} IS NOT NULL` : undefined,
       viewer ? sql`NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = ${U.id} AND b.blocked_id = ${viewer}) OR (b.blocker_id = ${viewer} AND b.blocked_id = ${U.id}))` : undefined,
     )).orderBy(sql`(lower(${U.username}) = ${term}) DESC`, sql`similarity(lower(${U.username}) || ' ' || lower(${U.displayName}), ${term}) DESC`, desc(U.followerCount)).limit(q.limit);
@@ -376,7 +376,13 @@ export default async function userRoutes(app: FastifyInstance) {
   // ── رموز الإشعارات الفورية ──
   app.post("/me/push-tokens", { preHandler: requireAuth }, async (req) => {
     const b = parse(z.object({ token: z.string().min(10).max(4096), platform: z.enum(["android", "ios", "web"]) }), req.body);
-    await db.insert(schema.pushTokens).values({ ...b, userId: me(req).id }).onConflictDoUpdate({ target: schema.pushTokens.token, set: { userId: me(req).id } });
+    await db.insert(schema.pushTokens).values({ ...b, userId: me(req).id }).onConflictDoUpdate({ target: schema.pushTokens.token, set: { userId: me(req).id, platform: b.platform } });
+    return { ok: true };
+  });
+  // عند تسجيل الخروج: يتوقف هذا الجهاز عن تلقي إشعارات الحساب
+  app.delete("/me/push-tokens", { preHandler: requireAuth }, async (req) => {
+    const b = parse(z.object({ token: z.string().min(10).max(4096) }), req.body);
+    await db.delete(schema.pushTokens).where(and(eq(schema.pushTokens.token, b.token), eq(schema.pushTokens.userId, me(req).id)));
     return { ok: true };
   });
 
