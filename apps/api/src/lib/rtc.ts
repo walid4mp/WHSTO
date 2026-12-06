@@ -1,0 +1,26 @@
+import { AccessToken, TrackSource, RoomServiceClient } from "livekit-server-sdk";
+import { config } from "../config.js";
+import { unavailable } from "./errors.js";
+
+/** الاتصالات اللحظية عبر LiveKit (SFU مفتوح المصدر). لا محاكاة: بدون إعداد تُرفض الطلبات بوضوح. */
+export const rtcConfigured = () => !!(config.LIVEKIT_URL && config.LIVEKIT_API_KEY && config.LIVEKIT_API_SECRET);
+
+export async function rtcToken(o: { identity: string; name: string; room: string; canPublish?: boolean; canScreenShare?: boolean; canPublishData?: boolean; ttlSec?: number; metadata?: string }) {
+  if (!rtcConfigured()) throw unavailable("rtc_not_configured", "LIVEKIT_URL / LIVEKIT_API_KEY / LIVEKIT_API_SECRET are required");
+  const at = new AccessToken(config.LIVEKIT_API_KEY, config.LIVEKIT_API_SECRET, { identity: o.identity, name: o.name, ttl: o.ttlSec ?? 3600, metadata: o.metadata });
+  const sources = o.canPublish === false ? [] : [TrackSource.CAMERA, TrackSource.MICROPHONE, ...(o.canScreenShare !== false ? [TrackSource.SCREEN_SHARE, TrackSource.SCREEN_SHARE_AUDIO] : [])];
+  at.addGrant({ room: o.room, roomJoin: true, canPublish: o.canPublish !== false, canSubscribe: true, canPublishData: o.canPublishData !== false, canPublishSources: sources });
+  return { url: config.LIVEKIT_URL!, token: await at.toJwt() };
+}
+
+export function roomService() {
+  if (!rtcConfigured()) return null;
+  return new RoomServiceClient(config.LIVEKIT_URL!.replace(/^ws/, "http"), config.LIVEKIT_API_KEY, config.LIVEKIT_API_SECRET);
+}
+/** إخراج مشارك (للمشرفين) */
+export async function rtcRemoveParticipant(room: string, identity: string) {
+  await roomService()?.removeParticipant(room, identity).catch(() => {});
+}
+export async function rtcDeleteRoom(room: string) {
+  await roomService()?.deleteRoom(room).catch(() => {});
+}

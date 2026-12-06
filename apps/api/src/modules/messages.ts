@@ -1,0 +1,404 @@
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { and, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { db, schema } from "../db/index.js";
+import { requireAuth, requireVerified, me } from "../lib/auth.js";
+import { parse, idParam } from "../lib/validate.js";
+import { badRequest, forbidden, notFound, tooMany } from "../lib/errors.js";
+import { areFriends, isBlockedEither, isFollowing, pair, userCard } from "../lib/social.js";
+import { notify } from "../lib/notify.js";
+import { emitToUser, isOnline, onSocket } from "../lib/realtime.js";
+import { decodeCursor, encodeCursor } from "../lib/pagination.js";
+import { mediaView } from "./media.js";
+import { moderateText } from "../lib/moderation.js";
+
+const CV = schema.conversations, CM = schema.conversationMembers, MS = schema.messages;
+const EDIT_WINDOW_MS = 15 * 60_000;
+
+export async function memberOf(conversationId: string, userId: string) {
+  const [m] = await db.select().from(CM).where(and(eq(CM.conversationId, conversationId), eq(CM.userId, userId), isNull(CM.leftAt)));
+  return m;
+}
+export async function requireMember(conversationId: string, userId: string) {
+  const m = await memberOf(conversationId, userId);
+  if (!m) throw notFound("conversation_not_found");
+  return m;
+}
+async function activeMemberIds(conversationId: string) {
+  return (await db.select({ id: CM.userId }).from(CM).where(and(eq(CM.conversationId, conversationId), isNull(CM.leftAt)))).map((r) => r.id);
+}
+
+/** هل يسمح المستلم بالرسائل من المرسل؟ */
+async function canMessage(from: string, to: string) {
+  if (await isBlockedEither(from, to)) return { ok: false, request: false };
+  const [s] = await db.select({ m: schema.userSettings.messagesFrom }).from(schema.userSettings).where(eq(schema.userSettings.userId, to));
+  const pref = s?.m ?? "everyone";
+  const follows = await isFollowing(to, from);
+  if (pref === "none") return { ok: false, request: false };
+  if (pref === "following" && !follows) return { ok: false, request: false };
+  if (pref === "friends" && !(await areFriends(from, to))) return { ok: false, request: false };
+  // من لا يتابعه المستلم: تصل كطلب مراسلة
+  return { ok: true, request: !follows && !(await areFriends(from, to)) };
+}
+
+export async function getOrCreateDirect(a: string, b: string, type: "direct" | "love" = "direct") {
+  if (a === b) throw badRequest("cannot_message_self");
+  const [x, y] = pair(a, b);
+  const key = `${type === "love" ? "love:" : ""}${x}:${y}`;
+  const [existing] = await db.select().from(CV).where(eq(CV.directKey, key));
+  if (existing) return { conv: existing, created: false };
+  const perm = type === "love" ? { ok: true, request: false } : await canMessage(a, b);
+  if (!perm.ok) throw forbidden("messaging_not_allowed");
+  // منع الإزعاج: حد للمحادثات الجديدة يومياً
+  const [{ n }] = (await db.execute(sql`SELECT count(*)::int AS n FROM conversations WHERE created_by = ${a} AND created_at > now() - interval '1 day'`)).rows as Array<{ n: number }>;
+  if (n >= 50) throw tooMany("too_many_new_conversations");
+  const conv = await db.transaction(async (tx) => {
+    const [c] = await tx.insert(CV).values({ type, directKey: key, createdBy: a, theme: type === "love" ? "love" : "default" }).onConflictDoNothing().returning();
+    if (!c) return (await tx.select().from(CV).where(eq(CV.directKey, key)))[0];
+    await tx.insert(CM).values([{ conversationId: c.id, userId: a, role: "member" }, { conversationId: c.id, userId: b, role: "member", isRequest: perm.request }]);
+    return c;
+  });
+  return { conv, created: true };
+}
+
+type SendInput = { kind?: (typeof schema.messageKind.enumValues)[number]; body?: string; mediaId?: string; stickerId?: string; replyToId?: string; forwardedFromId?: string; clientId?: string; meta?: Record<string, unknown> };
+
+export async function hydrateMessages(rows: Array<typeof MS.$inferSelect>, viewer: string) {
+  if (!rows.length) return [];
+  const ids = rows.map((r) => r.id);
+  const mediaIds = rows.map((r) => r.mediaId).filter(Boolean) as string[];
+  const stickerIds = rows.map((r) => r.stickerId).filter(Boolean) as string[];
+  const replyIds = rows.map((r) => r.replyToId).filter(Boolean) as string[];
+  const [medias, stickers, reacts, replies, senders] = await Promise.all([
+    mediaIds.length ? db.select().from(schema.media).where(inArray(schema.media.id, mediaIds)) : [],
+    stickerIds.length ? db.select().from(schema.stickers).where(inArray(schema.stickers.id, stickerIds)) : [],
+    db.select({ messageId: schema.reactions.targetId, userId: schema.reactions.userId, type: schema.reactions.type }).from(schema.reactions).where(and(eq(schema.reactions.targetType, "message"), inArray(schema.reactions.targetId, ids))),
+    replyIds.length ? db.select({ id: MS.id, body: MS.body, kind: MS.kind, senderId: MS.senderId, deletedAt: MS.deletedAt }).from(MS).where(inArray(MS.id, replyIds)) : [],
+    db.select(userCard).from(schema.users).where(inArray(schema.users.id, [...new Set(rows.map((r) => r.senderId))])),
+  ]);
+  return rows.map((r) => {
+    const deleted = !!r.deletedAt;
+    const rep = replies.find((x) => x.id === r.replyToId);
+    return {
+      id: r.id, conversationId: r.conversationId, sender: senders.find((s) => s.id === r.senderId), kind: r.kind,
+      body: deleted ? null : r.body, media: !deleted && r.mediaId ? (() => { const m = medias.find((x) => x.id === r.mediaId); return m ? mediaView(m) : null; })() : null,
+      sticker: !deleted && r.stickerId ? stickers.find((s) => s.id === r.stickerId) ?? null : null,
+      replyTo: rep ? { id: rep.id, kind: rep.kind, senderId: rep.senderId, body: rep.deletedAt ? null : rep.body?.slice(0, 200) } : null,
+      forwarded: !!r.forwardedFromId, meta: r.meta, clientId: r.clientId,
+      reactions: reacts.filter((x) => x.messageId === r.id).map(({ userId, type }) => ({ userId, type })),
+      pinned: !!r.pinnedAt, editedAt: r.editedAt, deleted, expiresAt: r.expiresAt, createdAt: r.createdAt,
+      mine: r.senderId === viewer,
+    };
+  });
+}
+
+export async function sendMessage(conversationId: string, senderId: string, input: SendInput) {
+  const member = await requireMember(conversationId, senderId);
+  const [conv] = await db.select().from(CV).where(eq(CV.id, conversationId));
+  const members = await activeMemberIds(conversationId);
+  if (conv.type !== "group") {
+    const other = members.find((m) => m !== senderId);
+    if (other && (await isBlockedEither(senderId, other))) throw forbidden("blocked");
+    // صاحب الطلب لا يستطيع الإرسال المتكرر قبل قبول الطلب
+    const [otherM] = other ? await db.select().from(CM).where(and(eq(CM.conversationId, conversationId), eq(CM.userId, other))) : [];
+    if (otherM?.isRequest) {
+      const [{ n }] = (await db.execute(sql`SELECT count(*)::int AS n FROM messages WHERE conversation_id = ${conversationId} AND sender_id = ${senderId}`)).rows as Array<{ n: number }>;
+      if (n >= 3) throw forbidden("message_request_pending");
+    }
+  }
+  if (member.isRequest) await db.update(CM).set({ isRequest: false }).where(and(eq(CM.conversationId, conversationId), eq(CM.userId, senderId)));
+  const kind = input.kind ?? (input.mediaId ? "image" : input.stickerId ? "sticker" : "text");
+  if (["text", "story_reply"].includes(kind) && !input.body?.trim()) throw badRequest("empty_message");
+  if (input.body && (await moderateText(input.body)).blocked) throw badRequest("content_policy_violation");
+  if (input.mediaId) {
+    const [m] = await db.select().from(schema.media).where(eq(schema.media.id, input.mediaId));
+    if (!m || (m.ownerId !== senderId && !input.forwardedFromId)) throw badRequest("invalid_media");
+    if (m.status === "failed") throw badRequest("media_failed");
+  }
+  if (input.stickerId) {
+    const [st] = await db.select({ packId: schema.stickers.packId, premium: schema.stickerPacks.isPremium }).from(schema.stickers).innerJoin(schema.stickerPacks, eq(schema.stickerPacks.id, schema.stickers.packId)).where(eq(schema.stickers.id, input.stickerId));
+    if (!st) throw badRequest("invalid_sticker");
+    if (st.premium) {
+      const [own] = await db.select({ x: sql`1` }).from(schema.userStickerPacks).where(and(eq(schema.userStickerPacks.userId, senderId), eq(schema.userStickerPacks.packId, st.packId)));
+      if (!own) throw forbidden("sticker_pack_not_owned");
+    }
+    await db.insert(schema.stickerUsage).values({ userId: senderId, stickerId: input.stickerId, uses: 1 })
+      .onConflictDoUpdate({ target: [schema.stickerUsage.userId, schema.stickerUsage.stickerId], set: { uses: sql`${schema.stickerUsage.uses} + 1`, lastUsedAt: new Date() } });
+  }
+  if (input.replyToId) {
+    const [rep] = await db.select({ c: MS.conversationId }).from(MS).where(eq(MS.id, input.replyToId));
+    if (rep?.c !== conversationId) throw badRequest("invalid_reply");
+  }
+  if (input.clientId) {
+    const [dup] = await db.select().from(MS).where(and(eq(MS.senderId, senderId), eq(MS.clientId, input.clientId)));
+    if (dup) return (await hydrateMessages([dup], senderId))[0];
+  }
+  const now = new Date();
+  const [msg] = await db.insert(MS).values({
+    conversationId, senderId, kind, body: input.body?.trim(), mediaId: input.mediaId, stickerId: input.stickerId, replyToId: input.replyToId,
+    forwardedFromId: input.forwardedFromId, clientId: input.clientId, meta: input.meta ?? {},
+    expiresAt: conv.disappearingSeconds ? new Date(now.getTime() + conv.disappearingSeconds * 1000) : null,
+  }).returning();
+  await db.update(CV).set({ lastMessageAt: now }).where(eq(CV.id, conversationId));
+  await db.update(CM).set({ archived: false }).where(and(eq(CM.conversationId, conversationId), ne(CM.userId, senderId), eq(CM.archived, true)));
+  await db.update(CM).set({ lastReadAt: now }).where(and(eq(CM.conversationId, conversationId), eq(CM.userId, senderId)));
+  for (const uid of members) {
+    const [h] = await hydrateMessages([msg], uid);
+    emitToUser(uid, "message:new", h);
+    if (uid !== senderId && !isOnline(uid)) {
+      const [mm] = await db.select({ muted: CM.mutedUntil }).from(CM).where(and(eq(CM.conversationId, conversationId), eq(CM.userId, uid)));
+      if (!mm?.muted || mm.muted < now) await notify({ userId: uid, type: "message", actorId: senderId, entityType: "conversation", entityId: conversationId, data: { preview: kind === "text" ? input.body?.slice(0, 80) : kind } });
+    }
+  }
+  return (await hydrateMessages([msg], senderId))[0];
+}
+
+export async function sendDirectMessage(from: string, to: string, input: SendInput) {
+  const { conv } = await getOrCreateDirect(from, to);
+  return sendMessage(conv.id, from, input);
+}
+
+export default async function messageRoutes(app: FastifyInstance) {
+  // مؤشر الكتابة عبر Socket.IO
+  onSocket((socket, uid) => {
+    socket.on("typing", async (p: { conversationId?: string; typing?: boolean }) => {
+      if (!p?.conversationId || !/^[0-9a-f-]{36}$/.test(p.conversationId)) return;
+      if (!(await memberOf(p.conversationId, uid))) return;
+      for (const m of await activeMemberIds(p.conversationId)) if (m !== uid) emitToUser(m, "typing", { conversationId: p.conversationId, userId: uid, typing: p.typing !== false });
+    });
+  });
+
+  app.post("/conversations", { preHandler: requireVerified, config: { rateLimit: { max: 60, timeWindow: "1 hour" } } }, async (req) => {
+    const b = parse(z.object({ type: z.enum(["direct", "group"]), userIds: z.array(z.string().uuid()).min(1).max(255), title: z.string().trim().max(80).optional() }), req.body);
+    const uid = me(req).id;
+    if (b.type === "direct") {
+      if (b.userIds.length !== 1) throw badRequest("direct_requires_one_user");
+      const { conv } = await getOrCreateDirect(uid, b.userIds[0]);
+      return { conversation: conv };
+    }
+    const others = [...new Set(b.userIds.filter((x) => x !== uid))];
+    if (!others.length) throw badRequest("group_requires_members");
+    for (const o of others) {
+      const p = await canMessage(uid, o);
+      if (!p.ok || p.request) throw forbidden("cannot_add_user", o);
+    }
+    const conv = await db.transaction(async (tx) => {
+      const [c] = await tx.insert(CV).values({ type: "group", title: b.title ?? null, createdBy: uid }).returning();
+      await tx.insert(CM).values([{ conversationId: c.id, userId: uid, role: "owner" }, ...others.map((userId) => ({ conversationId: c.id, userId }))]);
+      await tx.insert(MS).values({ conversationId: c.id, senderId: uid, kind: "system", body: "group_created" });
+      return c;
+    });
+    for (const o of others) emitToUser(o, "conversation:new", { id: conv.id });
+    return { conversation: conv };
+  });
+
+  app.get("/conversations", { preHandler: requireAuth }, async (req) => {
+    const q = parse(z.object({ filter: z.enum(["inbox", "archived", "requests"]).default("inbox"), limit: z.coerce.number().min(1).max(100).default(50) }), req.query);
+    const uid = me(req).id;
+    const rows = await db.execute(sql`
+      SELECT c.id, c.type, c.title, c.avatar_url AS "avatarUrl", c.theme, c.last_message_at AS "lastMessageAt", c.disappearing_seconds AS "disappearingSeconds",
+        cm.pinned, cm.archived, cm.muted_until AS "mutedUntil", cm.is_request AS "isRequest",
+        (SELECT count(*)::int FROM messages m WHERE m.conversation_id = c.id AND m.sender_id <> ${uid} AND m.deleted_at IS NULL AND m.created_at > coalesce(cm.last_read_at, 'epoch')) AS unread,
+        (SELECT json_build_object('id', m.id, 'kind', m.kind, 'body', CASE WHEN m.deleted_at IS NULL THEN left(m.body, 120) END, 'senderId', m.sender_id, 'createdAt', m.created_at)
+          FROM messages m WHERE m.conversation_id = c.id AND NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.message_id = m.id AND h.user_id = ${uid}) ORDER BY m.created_at DESC LIMIT 1) AS "lastMessage",
+        (SELECT json_agg(json_build_object('id', u.id, 'username', u.username, 'displayName', u.display_name, 'avatarUrl', u.avatar_url, 'verifiedType', u.verified_type))
+          FROM conversation_members om JOIN users u ON u.id = om.user_id WHERE om.conversation_id = c.id AND om.user_id <> ${uid} AND om.left_at IS NULL) AS members
+      FROM conversation_members cm JOIN conversations c ON c.id = cm.conversation_id
+      WHERE cm.user_id = ${uid} AND cm.left_at IS NULL
+        AND ${q.filter === "archived" ? sql`cm.archived` : q.filter === "requests" ? sql`cm.is_request AND NOT cm.archived` : sql`NOT cm.archived AND NOT cm.is_request`}
+        AND (c.last_message_at IS NOT NULL OR c.created_by = ${uid})
+      ORDER BY cm.pinned DESC, c.last_message_at DESC NULLS LAST LIMIT ${q.limit}`);
+    return { items: rows.rows.map((r) => ({ ...r, members: ((r.members as Array<{ id: string }>) ?? []).map((m) => ({ ...m, online: isOnline(m.id) })) })) };
+  });
+
+  app.get("/conversations/:id", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const mine = await requireMember(id, me(req).id);
+    const [c] = await db.select().from(CV).where(eq(CV.id, id));
+    const members = await db.select({ ...userCard, role: CM.role, lastReadAt: CM.lastReadAt }).from(CM).innerJoin(schema.users, eq(schema.users.id, CM.userId)).where(and(eq(CM.conversationId, id), isNull(CM.leftAt)));
+    // إيصالات القراءة تحترم إعدادات الخصوصية
+    const settings = await db.select({ userId: schema.userSettings.userId, rr: schema.userSettings.readReceipts }).from(schema.userSettings).where(inArray(schema.userSettings.userId, members.map((m) => m.id)));
+    return { conversation: { ...c, directKey: undefined, me: mine, members: members.map((m) => ({ ...m, online: isOnline(m.id), lastReadAt: settings.find((s) => s.userId === m.id)?.rr === false ? null : m.lastReadAt })) } };
+  });
+
+  app.patch("/conversations/:id", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const b = parse(z.object({ title: z.string().trim().max(80).nullable(), theme: z.string().max(32), background: z.string().max(300).nullable(), disappearingSeconds: z.union([z.literal(0), z.number().int().min(30).max(7 * 86400)]).nullable() }).partial(), req.body);
+    const m = await requireMember(id, me(req).id);
+    const [c] = await db.select().from(CV).where(eq(CV.id, id));
+    if (c.type === "group" && b.title !== undefined && !["owner", "admin"].includes(m.role)) throw forbidden();
+    const patch = { ...b, disappearingSeconds: b.disappearingSeconds === 0 ? null : b.disappearingSeconds };
+    const [u] = await db.update(CV).set(patch).where(eq(CV.id, id)).returning();
+    const body = b.disappearingSeconds !== undefined ? `disappearing:${patch.disappearingSeconds ?? 0}` : b.theme ? `theme:${b.theme}` : "updated";
+    await sendMessage(id, me(req).id, { kind: "system", body });
+    return { conversation: { ...u, directKey: undefined } };
+  });
+
+  app.patch("/conversations/:id/me", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const b = parse(z.object({ archived: z.boolean(), pinned: z.boolean(), mutedUntil: z.string().datetime().nullable(), acceptRequest: z.literal(true) }).partial(), req.body);
+    await requireMember(id, me(req).id);
+    const { acceptRequest, mutedUntil, ...rest } = b;
+    await db.update(CM).set({ ...rest, ...(mutedUntil !== undefined ? { mutedUntil: mutedUntil ? new Date(mutedUntil) : null } : {}), ...(acceptRequest ? { isRequest: false } : {}) })
+      .where(and(eq(CM.conversationId, id), eq(CM.userId, me(req).id)));
+    return { ok: true };
+  });
+
+  app.post("/conversations/:id/members", { preHandler: requireVerified }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const { userIds } = parse(z.object({ userIds: z.array(z.string().uuid()).min(1).max(50) }), req.body);
+    const m = await requireMember(id, me(req).id);
+    const [c] = await db.select().from(CV).where(eq(CV.id, id));
+    if (c.type !== "group") throw badRequest("not_a_group");
+    if (!["owner", "admin"].includes(m.role)) throw forbidden();
+    for (const u of userIds) {
+      const p = await canMessage(me(req).id, u);
+      if (!p.ok || p.request) throw forbidden("cannot_add_user", u);
+      await db.insert(CM).values({ conversationId: id, userId: u }).onConflictDoUpdate({ target: [CM.conversationId, CM.userId], set: { leftAt: null, joinedAt: new Date() } });
+      emitToUser(u, "conversation:new", { id });
+    }
+    await sendMessage(id, me(req).id, { kind: "system", body: "members_added", meta: { userIds } });
+    return { ok: true };
+  });
+  app.delete("/conversations/:id/members/:userId", { preHandler: requireAuth }, async (req) => {
+    const { id, userId } = parse(z.object({ id: z.string().uuid(), userId: z.string().uuid() }), req.params);
+    const m = await requireMember(id, me(req).id);
+    const [c] = await db.select().from(CV).where(eq(CV.id, id));
+    if (c.type !== "group") throw badRequest("not_a_group");
+    if (userId !== me(req).id && !["owner", "admin"].includes(m.role)) throw forbidden();
+    await db.update(CM).set({ leftAt: new Date() }).where(and(eq(CM.conversationId, id), eq(CM.userId, userId)));
+    await db.insert(MS).values({ conversationId: id, senderId: me(req).id, kind: "system", body: userId === me(req).id ? "member_left" : "member_removed", meta: { userId } });
+    return { ok: true };
+  });
+  app.post("/conversations/:id/members/:userId/role", { preHandler: requireAuth }, async (req) => {
+    const { id, userId } = parse(z.object({ id: z.string().uuid(), userId: z.string().uuid() }), req.params);
+    const { role } = parse(z.object({ role: z.enum(["admin", "member"]) }), req.body);
+    const m = await requireMember(id, me(req).id);
+    if (m.role !== "owner") throw forbidden();
+    await db.update(CM).set({ role }).where(and(eq(CM.conversationId, id), eq(CM.userId, userId), isNull(CM.leftAt)));
+    return { ok: true };
+  });
+
+  app.get("/conversations/:id/messages", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const q = parse(z.object({ cursor: z.string().optional(), limit: z.coerce.number().min(1).max(100).default(40), q: z.string().trim().max(100).optional(), pinned: z.enum(["true"]).optional() }), req.query);
+    const uid = me(req).id;
+    const mem = await requireMember(id, uid);
+    const c = decodeCursor(q.cursor);
+    const [conv] = await db.select({ t: CV.type }).from(CV).where(eq(CV.id, id));
+    // أعضاء المجموعة الجدد لا يرون الرسائل السابقة لانضمامهم
+    const since = conv.t === "group" ? new Date(mem.joinedAt.getTime() - 1000) : new Date(0);
+    const rows = await db.select().from(MS).where(and(eq(MS.conversationId, id), gt(MS.createdAt, since),
+      or(isNull(MS.expiresAt), gt(MS.expiresAt, new Date())),
+      sql`NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.message_id = ${MS.id} AND h.user_id = ${uid})`,
+      q.q ? and(isNull(MS.deletedAt), sql`lower(${MS.body}) LIKE ${"%" + q.q.toLowerCase().replace(/[%_\\]/g, "") + "%"}`) : undefined,
+      q.pinned ? sql`${MS.pinnedAt} IS NOT NULL` : undefined,
+      c ? or(lt(MS.createdAt, c.date), and(eq(MS.createdAt, c.date), lt(MS.id, c.id))) : undefined))
+      .orderBy(desc(MS.createdAt), desc(MS.id)).limit(q.limit + 1);
+    const items = rows.slice(0, q.limit);
+    const last = items[items.length - 1];
+    return { items: await hydrateMessages(items, uid), nextCursor: rows.length > q.limit && last ? encodeCursor(last.createdAt, last.id) : null };
+  });
+
+  app.post("/conversations/:id/messages", { preHandler: requireVerified, config: { rateLimit: { max: 120, timeWindow: "1 minute" } } }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const b = parse(z.object({
+      kind: z.enum(["text", "image", "video", "audio", "file", "sticker", "gif"]).optional(), body: z.string().max(4000).optional(),
+      mediaId: z.string().uuid().optional(), stickerId: z.string().uuid().optional(), replyToId: z.string().uuid().optional(),
+      clientId: z.string().max(64).optional(), gifUrl: z.string().url().max(500).optional(),
+    }), req.body);
+    if (b.kind === "gif") {
+      if (!b.gifUrl || !/^https:\/\/(media\d?\.giphy\.com|media\.tenor\.com)\//.test(b.gifUrl)) throw badRequest("invalid_gif");
+      return { message: await sendMessage(id, me(req).id, { kind: "gif", meta: { gifUrl: b.gifUrl }, clientId: b.clientId, replyToId: b.replyToId }) };
+    }
+    return { message: await sendMessage(id, me(req).id, b) };
+  });
+
+  app.post("/conversations/:id/read", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const uid = me(req).id;
+    await requireMember(id, uid);
+    const now = new Date();
+    await db.update(CM).set({ lastReadAt: now }).where(and(eq(CM.conversationId, id), eq(CM.userId, uid)));
+    const [s] = await db.select({ rr: schema.userSettings.readReceipts }).from(schema.userSettings).where(eq(schema.userSettings.userId, uid));
+    if (s?.rr !== false) for (const m of await activeMemberIds(id)) if (m !== uid) emitToUser(m, "message:read", { conversationId: id, userId: uid, at: now });
+    return { ok: true };
+  });
+
+  async function ownMessage(id: string, uid: string) {
+    const [m] = await db.select().from(MS).where(eq(MS.id, id));
+    if (!m) throw notFound();
+    await requireMember(m.conversationId, uid);
+    return m;
+  }
+  const broadcast = async (conversationId: string, event: string, data: unknown) => { for (const u of await activeMemberIds(conversationId)) emitToUser(u, event, data); };
+
+  app.patch("/messages/:id", { preHandler: requireVerified }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const { body } = parse(z.object({ body: z.string().trim().min(1).max(4000) }), req.body);
+    const m = await ownMessage(id, me(req).id);
+    if (m.senderId !== me(req).id || m.kind !== "text" || m.deletedAt) throw forbidden();
+    if (Date.now() - m.createdAt.getTime() > EDIT_WINDOW_MS) throw badRequest("edit_window_passed");
+    const [u] = await db.update(MS).set({ body, editedAt: new Date() }).where(eq(MS.id, id)).returning();
+    const [h] = await hydrateMessages([u], me(req).id);
+    await broadcast(m.conversationId, "message:updated", { ...h, mine: undefined });
+    return { message: h };
+  });
+  app.delete("/messages/:id", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const { for: scope } = parse(z.object({ for: z.enum(["me", "everyone"]).default("me") }), req.query);
+    const m = await ownMessage(id, me(req).id);
+    if (scope === "me") { await db.insert(schema.messageHides).values({ messageId: id, userId: me(req).id }).onConflictDoNothing(); return { ok: true }; }
+    if (m.senderId !== me(req).id) {
+      const mem = await memberOf(m.conversationId, me(req).id);
+      if (!mem || !["owner", "admin"].includes(mem.role)) throw forbidden();
+    }
+    await db.update(MS).set({ deletedAt: new Date(), body: null, mediaId: null }).where(eq(MS.id, id));
+    await broadcast(m.conversationId, "message:deleted", { id, conversationId: m.conversationId });
+    return { ok: true };
+  });
+  app.post("/messages/:id/forward", { preHandler: requireVerified, config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const { conversationIds } = parse(z.object({ conversationIds: z.array(z.string().uuid()).min(1).max(5) }), req.body);
+    const m = await ownMessage(id, me(req).id);
+    if (m.deletedAt || m.kind === "system") throw badRequest("cannot_forward");
+    const out = [];
+    for (const c of conversationIds) out.push(await sendMessage(c, me(req).id, { kind: m.kind, body: m.body ?? undefined, mediaId: m.mediaId ?? undefined, stickerId: m.stickerId ?? undefined, forwardedFromId: m.id, meta: m.kind === "gif" ? m.meta : {} }));
+    return { messages: out };
+  });
+  app.post("/messages/:id/react", { preHandler: requireVerified }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const { emoji } = parse(z.object({ emoji: z.string().min(1).max(16) }), req.body);
+    const m = await ownMessage(id, me(req).id);
+    await db.insert(schema.reactions).values({ userId: me(req).id, targetType: "message", targetId: id, type: emoji })
+      .onConflictDoUpdate({ target: [schema.reactions.userId, schema.reactions.targetType, schema.reactions.targetId], set: { type: emoji } });
+    await broadcast(m.conversationId, "message:reaction", { id, conversationId: m.conversationId, userId: me(req).id, type: emoji });
+    return { ok: true };
+  });
+  app.delete("/messages/:id/react", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const m = await ownMessage(id, me(req).id);
+    await db.delete(schema.reactions).where(and(eq(schema.reactions.userId, me(req).id), eq(schema.reactions.targetType, "message"), eq(schema.reactions.targetId, id)));
+    await broadcast(m.conversationId, "message:reaction", { id, conversationId: m.conversationId, userId: me(req).id, type: null });
+    return { ok: true };
+  });
+  app.post("/messages/:id/pin", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const { pinned } = parse(z.object({ pinned: z.boolean().default(true) }), req.body ?? {});
+    const m = await ownMessage(id, me(req).id);
+    await db.update(MS).set({ pinnedAt: pinned ? new Date() : null }).where(eq(MS.id, id));
+    await broadcast(m.conversationId, "message:pinned", { id, conversationId: m.conversationId, pinned });
+    return { ok: true };
+  });
+
+  app.get("/messages/search", { preHandler: requireAuth }, async (req) => {
+    const { q } = parse(z.object({ q: z.string().trim().min(2).max(100) }), req.query);
+    const uid = me(req).id;
+    const rows = await db.select().from(MS).where(and(isNull(MS.deletedAt),
+      sql`${MS.conversationId} IN (SELECT conversation_id FROM conversation_members WHERE user_id = ${uid} AND left_at IS NULL)`,
+      sql`lower(${MS.body}) LIKE ${"%" + q.toLowerCase().replace(/[%_\\]/g, "") + "%"}`,
+      or(isNull(MS.expiresAt), gt(MS.expiresAt, new Date())),
+      sql`NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.message_id = ${MS.id} AND h.user_id = ${uid})`)).orderBy(desc(MS.createdAt)).limit(50);
+    return { items: await hydrateMessages(rows, uid) };
+  });
+}
