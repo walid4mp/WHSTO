@@ -63,4 +63,6 @@ export const isProd = config.NODE_ENV === "production";
 if (isProd) {
   if (config.JWT_SECRET.startsWith("dev-only")) throw new Error("JWT_SECRET must be set in production");
   if (/^0+$/.test(config.DATA_ENCRYPTION_KEY)) throw new Error("DATA_ENCRYPTION_KEY must be set in production");
+  // مزود "log" يكتب رموز التحقق في السجلات: ممنوع في الإنتاج
+  if (config.MAIL_PROVIDER !== "smtp" || !config.SMTP_HOST) throw new Error("MAIL_PROVIDER=smtp with SMTP_HOST is required in production");
 }
