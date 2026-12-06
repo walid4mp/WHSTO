@@ -12,4 +12,5 @@ import live from "./live.js";
 import verification from "./verification.js";
 import ai from "./ai.js";
 import communities from "./communities.js";
-export const modules = [auth, media, users, posts, notifications, stories, messages, love, calls, economy, live, verification, ai, communities];
+import games from "./games.js";
+export const modules = [auth, media, users, posts, notifications, stories, messages, love, calls, economy, live, verification, ai, communities, games];
