@@ -87,10 +87,19 @@ pnpm --filter @whsto/mobile ios
 | المتغير / الملف | أين يُضبط | الغرض |
 |---|---|---|
 | `WHSTO_API_URL` | `eas.json` (مضبوط على `https://api.whsto.com`) | عنوان الخادم داخل التطبيق |
-| `EAS_PROJECT_ID` | متغير بيئة في EAS أو محلياً | ربط التطبيق بمشروع EAS |
+| `extra.eas.projectId` و`owner` | `app.json` (ثابتان: المشروع `@whsto/whsto`) | ربط التطبيق بمشروع EAS الموجود — ليس سراً |
+| إصدار pnpm وNode | `eas.json` ← `base` (‏pnpm 10.28.0، Node 22.23.5) | مطابقة ملف القفل؛ صورة البناء تحمل pnpm 11 افتراضياً |
 | `GOOGLE_SERVICES_JSON` | سر ملف (file secret) في EAS | ملف `google-services.json` من Firebase لإشعارات Android |
 | شهادة التوقيع ومفتاح الرفع | EAS Credentials | توقيع AAB لـ Google Play |
 | حساب Apple Developer | EAS Credentials | التوقيع وملف التوفير لـ iOS |
+
+نسخة APK للتثبيت المباشر (ملف `preview`):
+
+```bash
+cd apps/mobile && npx eas build --profile preview --platform android
+```
+
+نسخة المتاجر:
 
 ```bash
 cd apps/mobile && npx eas build --profile production --platform all

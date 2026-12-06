@@ -49,7 +49,11 @@
     },
     "extra": {
       "apiUrl": "https://api.whsto.com",
-      "webUrl": "https://www.whsto.com"
-    }
+      "webUrl": "https://www.whsto.com",
+      "eas": {
+        "projectId": "a35a065a-be0c-4344-b8b4-d286817b6eff"
+      }
+    },
+    "owner": "whsto"
   }
 }
