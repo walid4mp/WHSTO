@@ -1,0 +1,1 @@
+ALTER TABLE "campaigns" ADD COLUMN "spent_micros" bigint DEFAULT 0 NOT NULL;

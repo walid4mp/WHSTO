@@ -992,6 +992,7 @@ export const campaigns = pgTable("campaigns", {
   placements: jsonb("placements").$type<string[]>().notNull().default(["feed"]),
   budgetMinor: big("budget_minor").notNull(), // boosts: coins ; ads: cents
   spentMinor: big("spent_minor").notNull().default(0),
+  spentMicros: big("spent_micros").notNull().default(0), // دقة أعلى: مليون جزء من الوحدة
   cpmMinor: integer("cpm_minor").notNull(), // تكلفة 1000 ظهور
   cpcMinor: integer("cpc_minor").notNull().default(0),
   frequencyCap: smallint("frequency_cap").notNull().default(3), // ظهورات/مستخدم/يوم
