@@ -45,6 +45,7 @@ async function loadVisiblePost(id: string, viewerId: string | null) {
 }
 
 export async function publishSideEffects(p: PostRow) {
+  void import("../lib/ai.js").then((m) => m.aiModerateAsync("post", p.id, p.body));
   await db.update(schema.users).set({ postCount: sql`${schema.users.postCount} + 1` }).where(eq(schema.users.id, p.authorId));
   const mentioned = await attachTags(p.id, p.authorId, p.body);
   for (const uid of mentioned) await notify({ userId: uid, type: "mention", actorId: p.authorId, entityType: "post", entityId: p.id });

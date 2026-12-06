@@ -952,7 +952,7 @@ export const notifications = pgTable("notifications", {
 
 export const reports = pgTable("reports", {
   id: id(),
-  reporterId: uuid("reporter_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  reporterId: uuid("reporter_id").references(() => users.id, { onDelete: "cascade" }), // NULL = بلاغ آلي (AI)
   targetType: varchar("target_type", { length: 24 }).notNull(), // user|post|comment|message|story|live|community|ad
   targetId: uuid("target_id").notNull(),
   reason: varchar("reason", { length: 32 }).notNull(),

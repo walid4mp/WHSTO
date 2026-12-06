@@ -10,4 +10,6 @@ import calls from "./calls.js";
 import economy from "./economy.js";
 import live from "./live.js";
 import verification from "./verification.js";
-export const modules = [auth, media, users, posts, notifications, stories, messages, love, calls, economy, live, verification];
+import ai from "./ai.js";
+import communities from "./communities.js";
+export const modules = [auth, media, users, posts, notifications, stories, messages, love, calls, economy, live, verification, ai, communities];
