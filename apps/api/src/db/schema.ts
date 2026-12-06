@@ -1,0 +1,1148 @@
+/**
+ * مخطط قاعدة بيانات WHSTO الكامل.
+ * كل الجداول تستخدم UUID كمعرّف أساسي وطوابع زمنية بالمنطقة الزمنية.
+ */
+import { sql } from "drizzle-orm";
+import {
+  pgTable, pgEnum, uuid, text, varchar, timestamp, boolean, integer, bigint, jsonb,
+  primaryKey, index, uniqueIndex, check, date, smallint,
+} from "drizzle-orm/pg-core";
+
+const id = () => uuid("id").primaryKey().defaultRandom();
+const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+const updatedAt = () => timestamp("updated_at", { withTimezone: true }).notNull().defaultNow();
+const ts = (name: string) => timestamp(name, { withTimezone: true });
+const big = (name: string) => bigint(name, { mode: "number" });
+
+// ───────────────────────── Enums ─────────────────────────
+export const userStatus = pgEnum("user_status", ["active", "suspended", "banned", "deleted"]);
+export const adminRole = pgEnum("admin_role", [
+  "super_admin", "admin", "moderator", "support", "finance_manager",
+  "ads_manager", "verification_manager", "content_manager",
+]);
+export const verifiedType = pgEnum("verified_type", [
+  "official", "public_figure", "creator", "business", "organization", "other",
+]);
+export const otpPurpose = pgEnum("otp_purpose", [
+  "verify_email", "verify_phone", "reset_password", "login_2fa",
+  "change_email", "change_phone", "delete_account",
+]);
+export const visibility = pgEnum("visibility", ["public", "followers", "friends", "close_friends", "private"]);
+export const postType = pgEnum("post_type", ["text", "photo", "video", "poll", "reel"]);
+export const postStatus = pgEnum("post_status", ["published", "draft", "scheduled", "removed"]);
+export const mediaKind = pgEnum("media_kind", ["image", "video", "audio", "file", "document"]);
+export const mediaStatus = pgEnum("media_status", ["uploaded", "processing", "ready", "failed"]);
+export const reactionTarget = pgEnum("reaction_target", ["post", "comment", "message", "story", "channel_message"]);
+export const conversationType = pgEnum("conversation_type", ["direct", "group", "love"]);
+export const messageKind = pgEnum("message_kind", [
+  "text", "image", "video", "audio", "file", "sticker", "gif", "system", "gift", "call", "story_reply",
+]);
+export const walletCurrency = pgEnum("wallet_currency", ["coins", "promo_coins", "diamonds"]);
+export const txType = pgEnum("tx_type", [
+  "recharge", "gift_sent", "gift_received", "refund", "promo_credit", "promotion_spend",
+  "promotion_refund", "admin_adjust", "payout", "sticker_purchase", "reward",
+]);
+export const paymentProvider = pgEnum("payment_provider", ["stripe", "google_play", "apple"]);
+export const paymentStatus = pgEnum("payment_status", ["pending", "succeeded", "failed", "refunded"]);
+export const verificationStatus = pgEnum("verification_status", [
+  "pending", "needs_info", "approved", "rejected", "revoked", "expired",
+]);
+export const reportStatus = pgEnum("report_status", ["open", "actioned", "dismissed"]);
+export const campaignStatus = pgEnum("campaign_status", [
+  "draft", "pending_review", "active", "paused", "rejected", "completed", "cancelled",
+]);
+export const adEventType = pgEnum("ad_event_type", ["impression", "click", "video_view", "profile_visit", "engagement"]);
+export const liveStatus = pgEnum("live_status", ["scheduled", "live", "ended"]);
+export const callStatus = pgEnum("call_status", ["ringing", "active", "ended", "missed", "declined"]);
+export const channelType = pgEnum("channel_type", ["text", "voice", "video", "stage", "announcement"]);
+export const roomPurpose = pgEnum("room_purpose", ["general", "gaming", "study", "social", "presentation"]);
+
+// ───────────────────────── Users & Auth ─────────────────────────
+export const users = pgTable("users", {
+  id: id(),
+  email: varchar("email", { length: 254 }),
+  phone: varchar("phone", { length: 32 }),
+  passwordHash: text("password_hash"),
+  googleSub: varchar("google_sub", { length: 64 }),
+  username: varchar("username", { length: 32 }).notNull(),
+  displayName: varchar("display_name", { length: 64 }).notNull(),
+  bio: varchar("bio", { length: 500 }).notNull().default(""),
+  avatarUrl: text("avatar_url"),
+  coverUrl: text("cover_url"),
+  website: varchar("website", { length: 200 }),
+  locale: varchar("locale", { length: 5 }).notNull().default("ar"),
+  birthDate: date("birth_date"),
+  status: userStatus("status").notNull().default("active"),
+  statusReason: text("status_reason"),
+  suspendedUntil: ts("suspended_until"),
+  adminRole: adminRole("admin_role"),
+  verifiedType: verifiedType("verified_type"),
+  verifiedAt: ts("verified_at"),
+  isPrivate: boolean("is_private").notNull().default(false),
+  isVip: boolean("is_vip").notNull().default(false),
+  vipUntil: ts("vip_until"),
+  emailVerifiedAt: ts("email_verified_at"),
+  phoneVerifiedAt: ts("phone_verified_at"),
+  totpSecretEnc: text("totp_secret_enc"),
+  totpEnabled: boolean("totp_enabled").notNull().default(false),
+  recoveryCodesHash: jsonb("recovery_codes_hash").$type<string[]>(),
+  xp: integer("xp").notNull().default(0),
+  level: integer("level").notNull().default(1),
+  followerCount: integer("follower_count").notNull().default(0),
+  followingCount: integer("following_count").notNull().default(0),
+  postCount: integer("post_count").notNull().default(0),
+  lastSeenAt: ts("last_seen_at"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+  deletedAt: ts("deleted_at"),
+}, (t) => [
+  uniqueIndex("users_email_uq").on(sql`lower(${t.email})`),
+  uniqueIndex("users_phone_uq").on(t.phone),
+  uniqueIndex("users_username_uq").on(sql`lower(${t.username})`),
+  uniqueIndex("users_google_uq").on(t.googleSub),
+  index("users_created_idx").on(t.createdAt),
+  check("users_contact_ck", sql`${t.email} IS NOT NULL OR ${t.phone} IS NOT NULL OR ${t.status} = 'deleted'`),
+]);
+
+export const userSettings = pgTable("user_settings", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  showOnline: boolean("show_online").notNull().default(true),
+  showLastSeen: boolean("show_last_seen").notNull().default(true),
+  readReceipts: boolean("read_receipts").notNull().default(true),
+  messagesFrom: varchar("messages_from", { length: 16 }).notNull().default("everyone"), // everyone|following|friends|none
+  personalization: boolean("personalization").notNull().default(true),
+  sensitiveContentFilter: boolean("sensitive_content_filter").notNull().default(true),
+  shareFriendActivity: boolean("share_friend_activity").notNull().default(true),
+  notificationPrefs: jsonb("notification_prefs").$type<Record<string, boolean>>().notNull().default({}),
+  adPersonalization: boolean("ad_personalization").notNull().default(false),
+  interests: jsonb("interests").$type<string[]>().notNull().default([]),
+  updatedAt: updatedAt(),
+});
+
+export const sessions = pgTable("sessions", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  refreshTokenHash: varchar("refresh_token_hash", { length: 128 }).notNull(),
+  deviceName: varchar("device_name", { length: 120 }),
+  userAgent: text("user_agent"),
+  ip: varchar("ip", { length: 64 }),
+  createdAt: createdAt(),
+  lastUsedAt: ts("last_used_at").notNull().defaultNow(),
+  expiresAt: ts("expires_at").notNull(),
+  revokedAt: ts("revoked_at"),
+}, (t) => [
+  uniqueIndex("sessions_token_uq").on(t.refreshTokenHash),
+  index("sessions_user_idx").on(t.userId),
+]);
+
+export const otpCodes = pgTable("otp_codes", {
+  id: id(),
+  userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+  target: varchar("target", { length: 254 }).notNull(),
+  purpose: otpPurpose("purpose").notNull(),
+  codeHash: varchar("code_hash", { length: 128 }).notNull(),
+  attempts: smallint("attempts").notNull().default(0),
+  expiresAt: ts("expires_at").notNull(),
+  consumedAt: ts("consumed_at"),
+  meta: jsonb("meta").$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: createdAt(),
+}, (t) => [index("otp_target_idx").on(t.target, t.purpose, t.createdAt)]);
+
+export const securityEvents = pgTable("security_events", {
+  id: id(),
+  userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+  type: varchar("type", { length: 48 }).notNull(),
+  ip: varchar("ip", { length: 64 }),
+  userAgent: text("user_agent"),
+  meta: jsonb("meta").$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: createdAt(),
+}, (t) => [index("secev_user_idx").on(t.userId, t.createdAt)]);
+
+export const outboundEmails = pgTable("outbound_emails", {
+  id: id(),
+  to: varchar("to", { length: 254 }).notNull(),
+  subject: text("subject").notNull(),
+  template: varchar("template", { length: 48 }).notNull(),
+  provider: varchar("provider", { length: 24 }).notNull(),
+  status: varchar("status", { length: 16 }).notNull(), // sent|failed|logged
+  error: text("error"),
+  createdAt: createdAt(),
+});
+
+export const pushTokens = pgTable("push_tokens", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  token: text("token").notNull(),
+  platform: varchar("platform", { length: 16 }).notNull(), // android|ios|web
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("push_token_uq").on(t.token)]);
+
+// ───────────────────────── Media ─────────────────────────
+export const media = pgTable("media", {
+  id: id(),
+  ownerId: uuid("owner_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  kind: mediaKind("kind").notNull(),
+  status: mediaStatus("status").notNull().default("uploaded"),
+  mime: varchar("mime", { length: 100 }).notNull(),
+  size: big("size").notNull(),
+  width: integer("width"),
+  height: integer("height"),
+  durationMs: integer("duration_ms"),
+  storageKey: text("storage_key").notNull(),
+  isPrivate: boolean("is_private").notNull().default(false),
+  variants: jsonb("variants").$type<Record<string, string>>().notNull().default({}),
+  blurhash: varchar("blurhash", { length: 64 }),
+  error: text("error"),
+  createdAt: createdAt(),
+}, (t) => [index("media_owner_idx").on(t.ownerId, t.createdAt)]);
+
+// ───────────────────────── Social graph ─────────────────────────
+export const follows = pgTable("follows", {
+  followerId: uuid("follower_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  followeeId: uuid("followee_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  status: varchar("status", { length: 12 }).notNull().default("accepted"), // accepted|pending
+  createdAt: createdAt(),
+}, (t) => [
+  primaryKey({ columns: [t.followerId, t.followeeId] }),
+  index("follows_followee_idx").on(t.followeeId, t.status),
+  check("follows_self_ck", sql`${t.followerId} <> ${t.followeeId}`),
+]);
+
+export const blocks = pgTable("blocks", {
+  blockerId: uuid("blocker_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  blockedId: uuid("blocked_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  createdAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.blockerId, t.blockedId] }), index("blocks_blocked_idx").on(t.blockedId)]);
+
+export const mutes = pgTable("mutes", {
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  mutedId: uuid("muted_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  createdAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.userId, t.mutedId] })]);
+
+/** صداقة: userA < userB دائماً لضمان سجل واحد لكل زوج */
+export const friendships = pgTable("friendships", {
+  userA: uuid("user_a").notNull().references(() => users.id, { onDelete: "cascade" }),
+  userB: uuid("user_b").notNull().references(() => users.id, { onDelete: "cascade" }),
+  requestedBy: uuid("requested_by").notNull().references(() => users.id, { onDelete: "cascade" }),
+  status: varchar("status", { length: 12 }).notNull().default("pending"), // pending|accepted
+  createdAt: createdAt(),
+  acceptedAt: ts("accepted_at"),
+}, (t) => [
+  primaryKey({ columns: [t.userA, t.userB] }),
+  index("friend_b_idx").on(t.userB),
+  check("friend_order_ck", sql`${t.userA} < ${t.userB}`),
+]);
+
+export const friendGroups = pgTable("friend_groups", {
+  id: id(),
+  ownerId: uuid("owner_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  name: varchar("name", { length: 60 }).notNull(),
+  createdAt: createdAt(),
+});
+export const friendGroupMembers = pgTable("friend_group_members", {
+  groupId: uuid("group_id").notNull().references(() => friendGroups.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+}, (t) => [primaryKey({ columns: [t.groupId, t.userId] })]);
+
+export const closeFriends = pgTable("close_friends", {
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  friendId: uuid("friend_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+}, (t) => [primaryKey({ columns: [t.userId, t.friendId] })]);
+
+// ───────────────────────── Communities (declared early: posts reference) ─────────────────────────
+export const communities = pgTable("communities", {
+  id: id(),
+  slug: varchar("slug", { length: 48 }).notNull(),
+  name: varchar("name", { length: 80 }).notNull(),
+  description: varchar("description", { length: 1000 }).notNull().default(""),
+  iconUrl: text("icon_url"),
+  bannerUrl: text("banner_url"),
+  isPrivate: boolean("is_private").notNull().default(false),
+  ownerId: uuid("owner_id").notNull().references(() => users.id),
+  memberCount: integer("member_count").notNull().default(0),
+  topics: jsonb("topics").$type<string[]>().notNull().default([]),
+  status: varchar("status", { length: 12 }).notNull().default("active"),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("community_slug_uq").on(sql`lower(${t.slug})`)]);
+
+// ───────────────────────── Posts / Reels ─────────────────────────
+export const posts = pgTable("posts", {
+  id: id(),
+  authorId: uuid("author_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  type: postType("type").notNull(),
+  body: varchar("body", { length: 5000 }).notNull().default(""),
+  visibility: visibility("visibility").notNull().default("public"),
+  status: postStatus("status").notNull().default("published"),
+  repostOfId: uuid("repost_of_id"),
+  quoteOfId: uuid("quote_of_id"),
+  communityId: uuid("community_id").references(() => communities.id, { onDelete: "cascade" }),
+  scheduledAt: ts("scheduled_at"),
+  publishedAt: ts("published_at"),
+  allowComments: boolean("allow_comments").notNull().default(true),
+  allowDownload: boolean("allow_download").notNull().default(true),
+  allowDuet: boolean("allow_duet").notNull().default(true),
+  audioTitle: varchar("audio_title", { length: 120 }),
+  captionsVtt: text("captions_vtt"),
+  coverMediaId: uuid("cover_media_id"),
+  location: varchar("location", { length: 120 }),
+  isSensitive: boolean("is_sensitive").notNull().default(false),
+  likeCount: integer("like_count").notNull().default(0),
+  commentCount: integer("comment_count").notNull().default(0),
+  repostCount: integer("repost_count").notNull().default(0),
+  saveCount: integer("save_count").notNull().default(0),
+  shareCount: integer("share_count").notNull().default(0),
+  viewCount: integer("view_count").notNull().default(0),
+  watchTimeMs: big("watch_time_ms").notNull().default(0),
+  removedReason: text("removed_reason"),
+  isFeatured: boolean("is_featured").notNull().default(false),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+  deletedAt: ts("deleted_at"),
+}, (t) => [
+  index("posts_author_idx").on(t.authorId, t.createdAt),
+  index("posts_feed_idx").on(t.status, t.visibility, t.publishedAt),
+  index("posts_type_idx").on(t.type, t.publishedAt),
+  index("posts_community_idx").on(t.communityId, t.publishedAt),
+  index("posts_repost_idx").on(t.repostOfId),
+]);
+
+export const postMedia = pgTable("post_media", {
+  postId: uuid("post_id").notNull().references(() => posts.id, { onDelete: "cascade" }),
+  mediaId: uuid("media_id").notNull().references(() => media.id, { onDelete: "cascade" }),
+  position: smallint("position").notNull().default(0),
+  altText: varchar("alt_text", { length: 300 }),
+}, (t) => [primaryKey({ columns: [t.postId, t.mediaId] })]);
+
+export const pollOptions = pgTable("poll_options", {
+  id: id(),
+  postId: uuid("post_id").notNull().references(() => posts.id, { onDelete: "cascade" }),
+  text: varchar("text", { length: 100 }).notNull(),
+  position: smallint("position").notNull(),
+  voteCount: integer("vote_count").notNull().default(0),
+}, (t) => [index("poll_opt_post_idx").on(t.postId)]);
+export const polls = pgTable("polls", {
+  postId: uuid("post_id").primaryKey().references(() => posts.id, { onDelete: "cascade" }),
+  question: varchar("question", { length: 300 }).notNull(),
+  closesAt: ts("closes_at"),
+  multiple: boolean("multiple").notNull().default(false),
+});
+export const pollVotes = pgTable("poll_votes", {
+  postId: uuid("post_id").notNull().references(() => posts.id, { onDelete: "cascade" }),
+  optionId: uuid("option_id").notNull().references(() => pollOptions.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  createdAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.postId, t.optionId, t.userId] })]);
+
+export const hashtags = pgTable("hashtags", {
+  id: id(),
+  tag: varchar("tag", { length: 100 }).notNull(),
+  postCount: integer("post_count").notNull().default(0),
+  isBlocked: boolean("is_blocked").notNull().default(false),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("hashtag_tag_uq").on(t.tag)]);
+export const postHashtags = pgTable("post_hashtags", {
+  postId: uuid("post_id").notNull().references(() => posts.id, { onDelete: "cascade" }),
+  hashtagId: uuid("hashtag_id").notNull().references(() => hashtags.id, { onDelete: "cascade" }),
+  createdAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.postId, t.hashtagId] }), index("ph_tag_idx").on(t.hashtagId, t.createdAt)]);
+export const postMentions = pgTable("post_mentions", {
+  postId: uuid("post_id").notNull().references(() => posts.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+}, (t) => [primaryKey({ columns: [t.postId, t.userId] })]);
+
+export const comments = pgTable("comments", {
+  id: id(),
+  postId: uuid("post_id").notNull().references(() => posts.id, { onDelete: "cascade" }),
+  authorId: uuid("author_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  parentId: uuid("parent_id"),
+  body: varchar("body", { length: 2000 }).notNull(),
+  likeCount: integer("like_count").notNull().default(0),
+  replyCount: integer("reply_count").notNull().default(0),
+  status: varchar("status", { length: 12 }).notNull().default("visible"), // visible|removed
+  createdAt: createdAt(),
+  editedAt: ts("edited_at"),
+  deletedAt: ts("deleted_at"),
+}, (t) => [index("comments_post_idx").on(t.postId, t.parentId, t.createdAt)]);
+
+export const reactions = pgTable("reactions", {
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  targetType: reactionTarget("target_type").notNull(),
+  targetId: uuid("target_id").notNull(),
+  type: varchar("type", { length: 16 }).notNull().default("like"),
+  createdAt: createdAt(),
+}, (t) => [
+  primaryKey({ columns: [t.userId, t.targetType, t.targetId] }),
+  index("reactions_target_idx").on(t.targetType, t.targetId),
+]);
+
+export const collections = pgTable("collections", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  name: varchar("name", { length: 60 }).notNull(),
+  createdAt: createdAt(),
+});
+export const bookmarks = pgTable("bookmarks", {
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  postId: uuid("post_id").notNull().references(() => posts.id, { onDelete: "cascade" }),
+  collectionId: uuid("collection_id").references(() => collections.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.userId, t.postId] })]);
+
+/** تتبع المشاهدات لكل مستخدم (لحساب الاحتفاظ والتوصيات بدون تضخيم) */
+export const postViews = pgTable("post_views", {
+  postId: uuid("post_id").notNull().references(() => posts.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  watchMs: integer("watch_ms").notNull().default(0),
+  completed: boolean("completed").notNull().default(false),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [primaryKey({ columns: [t.postId, t.userId] }), index("pv_user_idx").on(t.userId, t.updatedAt)]);
+
+export const notInterested = pgTable("not_interested", {
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  postId: uuid("post_id").notNull().references(() => posts.id, { onDelete: "cascade" }),
+  createdAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.userId, t.postId] })]);
+
+// ───────────────────────── Stories ─────────────────────────
+export const stories = pgTable("stories", {
+  id: id(),
+  authorId: uuid("author_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  mediaId: uuid("media_id").references(() => media.id, { onDelete: "set null" }),
+  type: varchar("type", { length: 8 }).notNull(), // image|video|text
+  text: varchar("text", { length: 500 }),
+  background: varchar("background", { length: 64 }),
+  musicTitle: varchar("music_title", { length: 120 }),
+  audience: visibility("audience").notNull().default("followers"),
+  customAudience: jsonb("custom_audience").$type<string[]>(),
+  stickers: jsonb("stickers").$type<Array<Record<string, unknown>>>().notNull().default([]),
+  allowReplies: boolean("allow_replies").notNull().default(true),
+  viewCount: integer("view_count").notNull().default(0),
+  expiresAt: ts("expires_at").notNull(),
+  createdAt: createdAt(),
+  deletedAt: ts("deleted_at"),
+}, (t) => [index("stories_author_idx").on(t.authorId, t.expiresAt)]);
+export const storyViews = pgTable("story_views", {
+  storyId: uuid("story_id").notNull().references(() => stories.id, { onDelete: "cascade" }),
+  viewerId: uuid("viewer_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  reaction: varchar("reaction", { length: 16 }),
+  createdAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.storyId, t.viewerId] })]);
+export const storyInteractions = pgTable("story_interactions", {
+  id: id(),
+  storyId: uuid("story_id").notNull().references(() => stories.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  stickerIndex: smallint("sticker_index").notNull(),
+  kind: varchar("kind", { length: 12 }).notNull(), // poll_vote|answer
+  value: varchar("value", { length: 500 }).notNull(),
+  createdAt: createdAt(),
+}, (t) => [index("si_story_idx").on(t.storyId)]);
+export const storyHighlights = pgTable("story_highlights", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  title: varchar("title", { length: 40 }).notNull(),
+  coverUrl: text("cover_url"),
+  createdAt: createdAt(),
+});
+export const storyHighlightItems = pgTable("story_highlight_items", {
+  highlightId: uuid("highlight_id").notNull().references(() => storyHighlights.id, { onDelete: "cascade" }),
+  storyId: uuid("story_id").notNull().references(() => stories.id, { onDelete: "cascade" }),
+  position: smallint("position").notNull().default(0),
+}, (t) => [primaryKey({ columns: [t.highlightId, t.storyId] })]);
+
+// ───────────────────────── Messaging ─────────────────────────
+export const conversations = pgTable("conversations", {
+  id: id(),
+  type: conversationType("type").notNull(),
+  directKey: varchar("direct_key", { length: 80 }), // "<uuidA>:<uuidB>" مرتبة
+  title: varchar("title", { length: 80 }),
+  avatarUrl: text("avatar_url"),
+  createdBy: uuid("created_by").notNull().references(() => users.id),
+  theme: varchar("theme", { length: 32 }).notNull().default("default"),
+  background: text("background"),
+  disappearingSeconds: integer("disappearing_seconds"),
+  lastMessageAt: ts("last_message_at"),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("conv_direct_uq").on(t.directKey), index("conv_last_idx").on(t.lastMessageAt)]);
+
+export const conversationMembers = pgTable("conversation_members", {
+  conversationId: uuid("conversation_id").notNull().references(() => conversations.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  role: varchar("role", { length: 12 }).notNull().default("member"), // owner|admin|member
+  lastReadAt: ts("last_read_at"),
+  mutedUntil: ts("muted_until"),
+  archived: boolean("archived").notNull().default(false),
+  pinned: boolean("pinned").notNull().default(false),
+  isRequest: boolean("is_request").notNull().default(false),
+  joinedAt: createdAt(),
+  leftAt: ts("left_at"),
+}, (t) => [primaryKey({ columns: [t.conversationId, t.userId] }), index("cm_user_idx").on(t.userId)]);
+
+export const messages = pgTable("messages", {
+  id: id(),
+  conversationId: uuid("conversation_id").notNull().references(() => conversations.id, { onDelete: "cascade" }),
+  senderId: uuid("sender_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  kind: messageKind("kind").notNull().default("text"),
+  body: varchar("body", { length: 4000 }),
+  mediaId: uuid("media_id").references(() => media.id, { onDelete: "set null" }),
+  stickerId: uuid("sticker_id"),
+  replyToId: uuid("reply_to_id"),
+  forwardedFromId: uuid("forwarded_from_id"),
+  clientId: varchar("client_id", { length: 64 }),
+  meta: jsonb("meta").$type<Record<string, unknown>>().notNull().default({}),
+  pinnedAt: ts("pinned_at"),
+  editedAt: ts("edited_at"),
+  deletedAt: ts("deleted_at"),
+  expiresAt: ts("expires_at"),
+  createdAt: createdAt(),
+}, (t) => [
+  index("messages_conv_idx").on(t.conversationId, t.createdAt),
+  uniqueIndex("messages_client_uq").on(t.senderId, t.clientId),
+]);
+
+/** حذف الرسالة لدى مستخدم واحد فقط */
+export const messageHides = pgTable("message_hides", {
+  messageId: uuid("message_id").notNull().references(() => messages.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+}, (t) => [primaryKey({ columns: [t.messageId, t.userId] })]);
+
+// ───────────────────────── WHSTO Love ─────────────────────────
+export const relationships = pgTable("relationships", {
+  id: id(),
+  userA: uuid("user_a").notNull().references(() => users.id, { onDelete: "cascade" }),
+  userB: uuid("user_b").notNull().references(() => users.id, { onDelete: "cascade" }),
+  requestedBy: uuid("requested_by").notNull().references(() => users.id, { onDelete: "cascade" }),
+  status: varchar("status", { length: 12 }).notNull().default("pending"), // pending|active|ended|declined
+  since: date("since"),
+  publicConsentA: boolean("public_consent_a").notNull().default(false),
+  publicConsentB: boolean("public_consent_b").notNull().default(false),
+  conversationId: uuid("conversation_id").references(() => conversations.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+  endedAt: ts("ended_at"),
+}, (t) => [
+  index("rel_a_idx").on(t.userA), index("rel_b_idx").on(t.userB),
+  check("rel_order_ck", sql`${t.userA} < ${t.userB}`),
+]);
+export const loveMemories = pgTable("love_memories", {
+  id: id(),
+  relationshipId: uuid("relationship_id").notNull().references(() => relationships.id, { onDelete: "cascade" }),
+  authorId: uuid("author_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  title: varchar("title", { length: 120 }).notNull(),
+  note: varchar("note", { length: 2000 }).notNull().default(""),
+  mediaId: uuid("media_id").references(() => media.id, { onDelete: "set null" }),
+  happenedOn: date("happened_on").notNull(),
+  kind: varchar("kind", { length: 16 }).notNull().default("memory"), // memory|anniversary|occasion
+  remind: boolean("remind").notNull().default(false),
+  createdAt: createdAt(),
+}, (t) => [index("lm_rel_idx").on(t.relationshipId, t.happenedOn)]);
+
+// ───────────────────────── Calls & Rooms ─────────────────────────
+export const calls = pgTable("calls", {
+  id: id(),
+  conversationId: uuid("conversation_id").references(() => conversations.id, { onDelete: "set null" }),
+  channelId: uuid("channel_id"),
+  initiatorId: uuid("initiator_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  media: varchar("media", { length: 8 }).notNull(), // voice|video
+  status: callStatus("status").notNull().default("ringing"),
+  roomName: varchar("room_name", { length: 80 }).notNull(),
+  startedAt: ts("started_at"),
+  endedAt: ts("ended_at"),
+  createdAt: createdAt(),
+}, (t) => [index("calls_conv_idx").on(t.conversationId, t.createdAt)]);
+export const callParticipants = pgTable("call_participants", {
+  callId: uuid("call_id").notNull().references(() => calls.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  state: varchar("state", { length: 12 }).notNull().default("invited"), // invited|joined|left|declined
+  joinedAt: ts("joined_at"),
+  leftAt: ts("left_at"),
+  screenSharing: boolean("screen_sharing").notNull().default(false),
+}, (t) => [primaryKey({ columns: [t.callId, t.userId] }), index("cp_user_idx").on(t.userId)]);
+
+// ───────────────────────── Live ─────────────────────────
+export const liveStreams = pgTable("live_streams", {
+  id: id(),
+  hostId: uuid("host_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  title: varchar("title", { length: 140 }).notNull(),
+  status: liveStatus("status").notNull().default("scheduled"),
+  isPrivate: boolean("is_private").notNull().default(false),
+  minAge: smallint("min_age").notNull().default(13),
+  allowReplay: boolean("allow_replay").notNull().default(false),
+  allowGifts: boolean("allow_gifts").notNull().default(true),
+  roomName: varchar("room_name", { length: 80 }).notNull(),
+  scheduledAt: ts("scheduled_at"),
+  startedAt: ts("started_at"),
+  endedAt: ts("ended_at"),
+  viewerPeak: integer("viewer_peak").notNull().default(0),
+  totalViewers: integer("total_viewers").notNull().default(0),
+  giftCoins: big("gift_coins").notNull().default(0),
+  likeCount: integer("like_count").notNull().default(0),
+  announcement: varchar("announcement", { length: 300 }),
+  battleWithId: uuid("battle_with_id"),
+  endedReason: varchar("ended_reason", { length: 32 }),
+  createdAt: createdAt(),
+}, (t) => [index("live_status_idx").on(t.status, t.startedAt), index("live_host_idx").on(t.hostId)]);
+export const liveMembers = pgTable("live_members", {
+  liveId: uuid("live_id").notNull().references(() => liveStreams.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  role: varchar("role", { length: 12 }).notNull().default("viewer"), // viewer|guest|moderator|banned|invited
+  joinedAt: createdAt(),
+  leftAt: ts("left_at"),
+}, (t) => [primaryKey({ columns: [t.liveId, t.userId] })]);
+export const liveComments = pgTable("live_comments", {
+  id: id(),
+  liveId: uuid("live_id").notNull().references(() => liveStreams.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  body: varchar("body", { length: 300 }).notNull(),
+  removed: boolean("removed").notNull().default(false),
+  createdAt: createdAt(),
+}, (t) => [index("lc_live_idx").on(t.liveId, t.createdAt)]);
+
+// ───────────────────────── Economy ─────────────────────────
+export const wallets = pgTable("wallets", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  coins: big("coins").notNull().default(0),
+  promoCoins: big("promo_coins").notNull().default(0),
+  diamonds: big("diamonds").notNull().default(0),
+  frozen: boolean("frozen").notNull().default(false),
+  updatedAt: updatedAt(),
+}, (t) => [
+  check("wallet_coins_ck", sql`${t.coins} >= 0`),
+  check("wallet_promo_ck", sql`${t.promoCoins} >= 0`),
+  check("wallet_diamonds_ck", sql`${t.diamonds} >= 0`),
+]);
+
+export const walletTransactions = pgTable("wallet_transactions", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  type: txType("type").notNull(),
+  currency: walletCurrency("currency").notNull(),
+  amount: big("amount").notNull(), // موجب = إيداع، سالب = خصم
+  balanceAfter: big("balance_after").notNull(),
+  refType: varchar("ref_type", { length: 32 }),
+  refId: uuid("ref_id"),
+  idempotencyKey: varchar("idempotency_key", { length: 100 }),
+  note: text("note"),
+  createdAt: createdAt(),
+}, (t) => [
+  index("wtx_user_idx").on(t.userId, t.createdAt),
+  uniqueIndex("wtx_idem_uq").on(t.userId, t.type, t.currency, t.idempotencyKey),
+  check("wtx_nonzero_ck", sql`${t.amount} <> 0`),
+]);
+
+export const gifts = pgTable("gifts", {
+  id: id(),
+  slug: varchar("slug", { length: 48 }).notNull(),
+  name: jsonb("name").$type<{ ar: string; en: string; fr: string }>().notNull(),
+  category: varchar("category", { length: 24 }).notNull(), // roses|bouquets|hearts|stars|premium|animated|rare|seasonal|exclusive
+  priceCoins: integer("price_coins").notNull(),
+  diamondsValue: integer("diamonds_value").notNull(),
+  iconUrl: text("icon_url").notNull(),
+  animationUrl: text("animation_url"),
+  rarity: varchar("rarity", { length: 12 }).notNull().default("common"),
+  active: boolean("active").notNull().default(true),
+  sort: integer("sort").notNull().default(0),
+  availableFrom: ts("available_from"),
+  availableUntil: ts("available_until"),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("gift_slug_uq").on(t.slug), check("gift_price_ck", sql`${t.priceCoins} > 0`)]);
+
+export const giftTransactions = pgTable("gift_transactions", {
+  id: id(),
+  giftId: uuid("gift_id").notNull().references(() => gifts.id),
+  senderId: uuid("sender_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  receiverId: uuid("receiver_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  liveId: uuid("live_id").references(() => liveStreams.id, { onDelete: "set null" }),
+  postId: uuid("post_id").references(() => posts.id, { onDelete: "set null" }),
+  conversationId: uuid("conversation_id").references(() => conversations.id, { onDelete: "set null" }),
+  quantity: integer("quantity").notNull(),
+  coinsSpent: big("coins_spent").notNull(),
+  diamondsCredited: big("diamonds_credited").notNull(),
+  idempotencyKey: varchar("idempotency_key", { length: 100 }).notNull(),
+  createdAt: createdAt(),
+}, (t) => [
+  uniqueIndex("gtx_idem_uq").on(t.senderId, t.idempotencyKey),
+  index("gtx_receiver_idx").on(t.receiverId, t.createdAt),
+  index("gtx_live_idx").on(t.liveId),
+  check("gtx_qty_ck", sql`${t.quantity} > 0 AND ${t.quantity} <= 999`),
+  check("gtx_self_ck", sql`${t.senderId} <> ${t.receiverId}`),
+]);
+
+export const rechargePackages = pgTable("recharge_packages", {
+  id: id(),
+  sku: varchar("sku", { length: 64 }).notNull(),
+  coins: integer("coins").notNull(),
+  bonusCoins: integer("bonus_coins").notNull().default(0),
+  priceCents: integer("price_cents").notNull(),
+  currency: varchar("currency", { length: 3 }).notNull().default("USD"),
+  googleProductId: varchar("google_product_id", { length: 100 }),
+  appleProductId: varchar("apple_product_id", { length: 100 }),
+  active: boolean("active").notNull().default(true),
+  sort: integer("sort").notNull().default(0),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("pkg_sku_uq").on(t.sku), check("pkg_ck", sql`${t.coins} > 0 AND ${t.priceCents} > 0`)]);
+
+export const payments = pgTable("payments", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  packageId: uuid("package_id").references(() => rechargePackages.id),
+  provider: paymentProvider("provider").notNull(),
+  providerRef: varchar("provider_ref", { length: 255 }).notNull(),
+  status: paymentStatus("status").notNull().default("pending"),
+  amountCents: integer("amount_cents").notNull(),
+  currency: varchar("currency", { length: 3 }).notNull(),
+  coinsCredited: integer("coins_credited").notNull().default(0),
+  raw: jsonb("raw").$type<Record<string, unknown>>().notNull().default({}),
+  failureReason: text("failure_reason"),
+  verifiedAt: ts("verified_at"),
+  refundedAt: ts("refunded_at"),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("pay_ref_uq").on(t.provider, t.providerRef), index("pay_user_idx").on(t.userId, t.createdAt)]);
+
+export const webhookEvents = pgTable("webhook_events", {
+  id: varchar("id", { length: 255 }).primaryKey(), // provider event id (replay protection)
+  provider: varchar("provider", { length: 24 }).notNull(),
+  type: varchar("type", { length: 100 }).notNull(),
+  processedAt: ts("processed_at").notNull().defaultNow(),
+});
+
+export const payoutRequests = pgTable("payout_requests", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  diamonds: big("diamonds").notNull(),
+  amountCents: integer("amount_cents").notNull(),
+  currency: varchar("currency", { length: 3 }).notNull().default("USD"),
+  status: varchar("status", { length: 16 }).notNull().default("requested"), // requested|approved|paid|rejected
+  method: jsonb("method").$type<Record<string, unknown>>().notNull().default({}),
+  reviewerId: uuid("reviewer_id").references(() => users.id),
+  reason: text("reason"),
+  createdAt: createdAt(),
+  decidedAt: ts("decided_at"),
+});
+
+// ───────────────────────── Verification ─────────────────────────
+export const verificationRequests = pgTable("verification_requests", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  category: verifiedType("category").notNull(),
+  legalName: varchar("legal_name", { length: 140 }).notNull(),
+  country: varchar("country", { length: 2 }).notNull(),
+  links: jsonb("links").$type<string[]>().notNull().default([]),
+  notes: varchar("notes", { length: 2000 }).notNull().default(""),
+  status: verificationStatus("status").notNull().default("pending"),
+  reviewerId: uuid("reviewer_id").references(() => users.id),
+  decisionReason: text("decision_reason"),
+  createdAt: createdAt(),
+  decidedAt: ts("decided_at"),
+  expiresAt: ts("expires_at"),
+}, (t) => [index("vr_status_idx").on(t.status, t.createdAt), index("vr_user_idx").on(t.userId)]);
+export const verificationDocuments = pgTable("verification_documents", {
+  id: id(),
+  requestId: uuid("request_id").notNull().references(() => verificationRequests.id, { onDelete: "cascade" }),
+  mediaId: uuid("media_id").notNull().references(() => media.id, { onDelete: "cascade" }),
+  kind: varchar("kind", { length: 32 }).notNull(), // id_card|passport|business_registration|other
+  createdAt: createdAt(),
+});
+
+// ───────────────────────── Communities / Rooms ─────────────────────────
+export const communityRoles = pgTable("community_roles", {
+  id: id(),
+  communityId: uuid("community_id").notNull().references(() => communities.id, { onDelete: "cascade" }),
+  name: varchar("name", { length: 40 }).notNull(),
+  color: varchar("color", { length: 9 }),
+  permissions: jsonb("permissions").$type<string[]>().notNull().default([]),
+  position: integer("position").notNull().default(0),
+  isDefault: boolean("is_default").notNull().default(false),
+});
+export const communityMembers = pgTable("community_members", {
+  communityId: uuid("community_id").notNull().references(() => communities.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  roleId: uuid("role_id").references(() => communityRoles.id, { onDelete: "set null" }),
+  status: varchar("status", { length: 12 }).notNull().default("member"), // member|pending|banned
+  nickname: varchar("nickname", { length: 40 }),
+  joinedAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.communityId, t.userId] }), index("cmem_user_idx").on(t.userId)]);
+export const channels = pgTable("channels", {
+  id: id(),
+  communityId: uuid("community_id").notNull().references(() => communities.id, { onDelete: "cascade" }),
+  name: varchar("name", { length: 60 }).notNull(),
+  type: channelType("type").notNull(),
+  purpose: roomPurpose("purpose").notNull().default("general"),
+  category: varchar("category", { length: 40 }),
+  topic: varchar("topic", { length: 300 }),
+  position: integer("position").notNull().default(0),
+  allowedRoleIds: jsonb("allowed_role_ids").$type<string[]>(),
+  userLimit: integer("user_limit"),
+  createdAt: createdAt(),
+}, (t) => [index("chan_comm_idx").on(t.communityId, t.position)]);
+export const channelMessages = pgTable("channel_messages", {
+  id: id(),
+  channelId: uuid("channel_id").notNull().references(() => channels.id, { onDelete: "cascade" }),
+  authorId: uuid("author_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  body: varchar("body", { length: 4000 }),
+  mediaId: uuid("media_id").references(() => media.id, { onDelete: "set null" }),
+  replyToId: uuid("reply_to_id"),
+  pinned: boolean("pinned").notNull().default(false),
+  editedAt: ts("edited_at"),
+  deletedAt: ts("deleted_at"),
+  createdAt: createdAt(),
+}, (t) => [index("chmsg_chan_idx").on(t.channelId, t.createdAt)]);
+export const communityInvites = pgTable("community_invites", {
+  code: varchar("code", { length: 16 }).primaryKey(),
+  communityId: uuid("community_id").notNull().references(() => communities.id, { onDelete: "cascade" }),
+  createdBy: uuid("created_by").notNull().references(() => users.id, { onDelete: "cascade" }),
+  maxUses: integer("max_uses"),
+  uses: integer("uses").notNull().default(0),
+  expiresAt: ts("expires_at"),
+  createdAt: createdAt(),
+});
+export const communityEvents = pgTable("community_events", {
+  id: id(),
+  communityId: uuid("community_id").references(() => communities.id, { onDelete: "cascade" }),
+  friendGroupId: uuid("friend_group_id").references(() => friendGroups.id, { onDelete: "cascade" }),
+  channelId: uuid("channel_id").references(() => channels.id, { onDelete: "set null" }),
+  creatorId: uuid("creator_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  title: varchar("title", { length: 120 }).notNull(),
+  description: varchar("description", { length: 2000 }).notNull().default(""),
+  startsAt: ts("starts_at").notNull(),
+  endsAt: ts("ends_at"),
+  createdAt: createdAt(),
+});
+export const eventRsvps = pgTable("event_rsvps", {
+  eventId: uuid("event_id").notNull().references(() => communityEvents.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  status: varchar("status", { length: 10 }).notNull(), // going|interested|no
+}, (t) => [primaryKey({ columns: [t.eventId, t.userId] })]);
+
+// ───────────────────────── Competitions / Games / Rewards ─────────────────────────
+export const competitions = pgTable("competitions", {
+  id: id(),
+  title: jsonb("title").$type<{ ar: string; en: string; fr: string }>().notNull(),
+  description: jsonb("description").$type<{ ar: string; en: string; fr: string }>().notNull(),
+  period: varchar("period", { length: 10 }).notNull(), // daily|weekly|monthly|global|custom
+  metric: varchar("metric", { length: 24 }).notNull(), // post_likes|gifts_received|game_score|hashtag_posts
+  hashtag: varchar("hashtag", { length: 100 }),
+  gameSlug: varchar("game_slug", { length: 48 }),
+  rules: text("rules").notNull(),
+  prize: text("prize").notNull(),
+  rewardXp: integer("reward_xp").notNull().default(0),
+  rewardCoins: integer("reward_coins").notNull().default(0),
+  startsAt: ts("starts_at").notNull(),
+  endsAt: ts("ends_at").notNull(),
+  status: varchar("status", { length: 12 }).notNull().default("scheduled"), // scheduled|running|finalized|cancelled
+  createdBy: uuid("created_by").references(() => users.id),
+  createdAt: createdAt(),
+});
+export const competitionEntries = pgTable("competition_entries", {
+  competitionId: uuid("competition_id").notNull().references(() => competitions.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  score: big("score").notNull().default(0),
+  postId: uuid("post_id").references(() => posts.id, { onDelete: "set null" }),
+  disqualified: boolean("disqualified").notNull().default(false),
+  rank: integer("rank"),
+  joinedAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.competitionId, t.userId] }), index("ce_score_idx").on(t.competitionId, t.score)]);
+
+export const games = pgTable("games", {
+  id: id(),
+  slug: varchar("slug", { length: 48 }).notNull(),
+  name: jsonb("name").$type<{ ar: string; en: string; fr: string }>().notNull(),
+  minPlayers: smallint("min_players").notNull().default(1),
+  maxPlayers: smallint("max_players").notNull().default(2),
+  maxScorePerSecond: integer("max_score_per_second").notNull().default(100), // anti-cheat
+  active: boolean("active").notNull().default(true),
+}, (t) => [uniqueIndex("game_slug_uq").on(t.slug)]);
+export const gameSessions = pgTable("game_sessions", {
+  id: id(),
+  gameId: uuid("game_id").notNull().references(() => games.id),
+  hostId: uuid("host_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  status: varchar("status", { length: 12 }).notNull().default("waiting"), // waiting|playing|finished|abandoned
+  state: jsonb("state").$type<Record<string, unknown>>().notNull().default({}),
+  winnerId: uuid("winner_id").references(() => users.id),
+  conversationId: uuid("conversation_id").references(() => conversations.id, { onDelete: "set null" }),
+  startedAt: ts("started_at"),
+  finishedAt: ts("finished_at"),
+  createdAt: createdAt(),
+});
+export const gamePlayers = pgTable("game_players", {
+  sessionId: uuid("session_id").notNull().references(() => gameSessions.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  seat: smallint("seat").notNull(),
+  score: integer("score").notNull().default(0),
+  state: varchar("state", { length: 12 }).notNull().default("invited"), // invited|joined|left
+}, (t) => [primaryKey({ columns: [t.sessionId, t.userId] })]);
+export const gameScores = pgTable("game_scores", {
+  id: id(),
+  gameId: uuid("game_id").notNull().references(() => games.id),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  score: integer("score").notNull(),
+  durationMs: integer("duration_ms").notNull(),
+  flagged: boolean("flagged").notNull().default(false),
+  createdAt: createdAt(),
+}, (t) => [index("gs_game_idx").on(t.gameId, t.score)]);
+
+export const achievements = pgTable("achievements", {
+  id: id(),
+  slug: varchar("slug", { length: 48 }).notNull(),
+  name: jsonb("name").$type<{ ar: string; en: string; fr: string }>().notNull(),
+  description: jsonb("description").$type<{ ar: string; en: string; fr: string }>().notNull(),
+  icon: varchar("icon", { length: 48 }).notNull(),
+  xp: integer("xp").notNull().default(0),
+}, (t) => [uniqueIndex("ach_slug_uq").on(t.slug)]);
+export const userAchievements = pgTable("user_achievements", {
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  achievementId: uuid("achievement_id").notNull().references(() => achievements.id, { onDelete: "cascade" }),
+  earnedAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.userId, t.achievementId] })]);
+export const xpEvents = pgTable("xp_events", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  amount: integer("amount").notNull(),
+  reason: varchar("reason", { length: 48 }).notNull(),
+  refId: uuid("ref_id"),
+  createdAt: createdAt(),
+}, (t) => [index("xp_user_idx").on(t.userId, t.createdAt), uniqueIndex("xp_ref_uq").on(t.userId, t.reason, t.refId)]);
+
+// ───────────────────────── Stickers ─────────────────────────
+export const stickerPacks = pgTable("sticker_packs", {
+  id: id(),
+  slug: varchar("slug", { length: 48 }).notNull(),
+  name: jsonb("name").$type<{ ar: string; en: string; fr: string }>().notNull(),
+  creatorId: uuid("creator_id").references(() => users.id, { onDelete: "set null" }),
+  isAnimated: boolean("is_animated").notNull().default(false),
+  isPremium: boolean("is_premium").notNull().default(false),
+  priceCoins: integer("price_coins").notNull().default(0),
+  season: varchar("season", { length: 24 }),
+  status: varchar("status", { length: 12 }).notNull().default("published"), // draft|pending|published|rejected
+  sort: integer("sort").notNull().default(0),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("sp_slug_uq").on(t.slug)]);
+export const stickers = pgTable("stickers", {
+  id: id(),
+  packId: uuid("pack_id").notNull().references(() => stickerPacks.id, { onDelete: "cascade" }),
+  url: text("url").notNull(),
+  emoji: varchar("emoji", { length: 16 }),
+  position: integer("position").notNull().default(0),
+});
+export const userStickerPacks = pgTable("user_sticker_packs", {
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  packId: uuid("pack_id").notNull().references(() => stickerPacks.id, { onDelete: "cascade" }),
+  acquiredAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.userId, t.packId] })]);
+export const stickerUsage = pgTable("sticker_usage", {
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  stickerId: uuid("sticker_id").notNull().references(() => stickers.id, { onDelete: "cascade" }),
+  favorite: boolean("favorite").notNull().default(false),
+  lastUsedAt: ts("last_used_at").notNull().defaultNow(),
+  uses: integer("uses").notNull().default(0),
+}, (t) => [primaryKey({ columns: [t.userId, t.stickerId] })]);
+
+// ───────────────────────── Notifications & Reports ─────────────────────────
+export const notifications = pgTable("notifications", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  type: varchar("type", { length: 40 }).notNull(),
+  actorId: uuid("actor_id").references(() => users.id, { onDelete: "cascade" }),
+  entityType: varchar("entity_type", { length: 32 }),
+  entityId: uuid("entity_id"),
+  data: jsonb("data").$type<Record<string, unknown>>().notNull().default({}),
+  readAt: ts("read_at"),
+  createdAt: createdAt(),
+}, (t) => [index("notif_user_idx").on(t.userId, t.createdAt)]);
+
+export const reports = pgTable("reports", {
+  id: id(),
+  reporterId: uuid("reporter_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  targetType: varchar("target_type", { length: 24 }).notNull(), // user|post|comment|message|story|live|community|ad
+  targetId: uuid("target_id").notNull(),
+  reason: varchar("reason", { length: 32 }).notNull(),
+  details: varchar("details", { length: 2000 }).notNull().default(""),
+  status: reportStatus("status").notNull().default("open"),
+  handledBy: uuid("handled_by").references(() => users.id),
+  resolution: text("resolution"),
+  createdAt: createdAt(),
+  handledAt: ts("handled_at"),
+}, (t) => [index("reports_status_idx").on(t.status, t.createdAt), index("reports_target_idx").on(t.targetType, t.targetId)]);
+
+// ───────────────────────── Promotion & Ads ─────────────────────────
+export const advertisers = pgTable("advertisers", {
+  id: id(),
+  ownerId: uuid("owner_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  businessName: varchar("business_name", { length: 120 }).notNull(),
+  website: varchar("website", { length: 200 }),
+  country: varchar("country", { length: 2 }).notNull(),
+  billingEmail: varchar("billing_email", { length: 254 }).notNull(),
+  taxId: varchar("tax_id", { length: 64 }),
+  status: varchar("status", { length: 12 }).notNull().default("pending"), // pending|approved|suspended
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("adv_owner_uq").on(t.ownerId)]);
+
+/** حملة موحدة: ترويج منشور (boost) أو إعلان معلن */
+export const campaigns = pgTable("campaigns", {
+  id: id(),
+  kind: varchar("kind", { length: 10 }).notNull(), // boost|ad
+  ownerId: uuid("owner_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  advertiserId: uuid("advertiser_id").references(() => advertisers.id, { onDelete: "cascade" }),
+  postId: uuid("post_id").references(() => posts.id, { onDelete: "cascade" }),
+  name: varchar("name", { length: 120 }).notNull(),
+  objective: varchar("objective", { length: 20 }).notNull(), // reach|video_views|profile_visits|engagement|traffic
+  format: varchar("format", { length: 16 }).notNull().default("sponsored_post"), // sponsored_post|image|video
+  creative: jsonb("creative").$type<{ headline?: string; body?: string; mediaId?: string; ctaUrl?: string; ctaLabel?: string }>().notNull().default({}),
+  targeting: jsonb("targeting").$type<{ countries?: string[]; ageMin?: number; ageMax?: number; interests?: string[]; languages?: string[] }>().notNull().default({}),
+  placements: jsonb("placements").$type<string[]>().notNull().default(["feed"]),
+  budgetMinor: big("budget_minor").notNull(), // boosts: coins ; ads: cents
+  spentMinor: big("spent_minor").notNull().default(0),
+  cpmMinor: integer("cpm_minor").notNull(), // تكلفة 1000 ظهور
+  cpcMinor: integer("cpc_minor").notNull().default(0),
+  frequencyCap: smallint("frequency_cap").notNull().default(3), // ظهورات/مستخدم/يوم
+  startsAt: ts("starts_at").notNull(),
+  endsAt: ts("ends_at").notNull(),
+  status: campaignStatus("status").notNull().default("pending_review"),
+  reviewerId: uuid("reviewer_id").references(() => users.id),
+  reviewReason: text("review_reason"),
+  impressions: big("impressions").notNull().default(0),
+  reach: big("reach").notNull().default(0),
+  clicks: big("clicks").notNull().default(0),
+  videoViews: big("video_views").notNull().default(0),
+  engagements: big("engagements").notNull().default(0),
+  profileVisits: big("profile_visits").notNull().default(0),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [
+  index("camp_status_idx").on(t.status, t.startsAt, t.endsAt),
+  index("camp_owner_idx").on(t.ownerId),
+  check("camp_budget_ck", sql`${t.budgetMinor} > 0 AND ${t.spentMinor} >= 0 AND ${t.spentMinor} <= ${t.budgetMinor}`),
+]);
+export const adEvents = pgTable("ad_events", {
+  id: id(),
+  campaignId: uuid("campaign_id").notNull().references(() => campaigns.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  type: adEventType("type").notNull(),
+  placement: varchar("placement", { length: 16 }).notNull(),
+  costMicros: big("cost_micros").notNull().default(0),
+  token: varchar("token", { length: 64 }).notNull(), // رمز موقّع لمنع التزوير والتكرار
+  valid: boolean("valid").notNull().default(true),
+  invalidReason: varchar("invalid_reason", { length: 32 }),
+  day: date("day").notNull(),
+  createdAt: createdAt(),
+}, (t) => [
+  uniqueIndex("adev_token_type_uq").on(t.token, t.type),
+  index("adev_campaign_idx").on(t.campaignId, t.createdAt),
+  index("adev_freq_idx").on(t.campaignId, t.userId, t.day),
+]);
+export const adFeedback = pgTable("ad_feedback", {
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  campaignId: uuid("campaign_id").notNull().references(() => campaigns.id, { onDelete: "cascade" }),
+  reason: varchar("reason", { length: 24 }).notNull(), // irrelevant|repetitive|offensive|misleading
+  createdAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.userId, t.campaignId] })]);
+export const invoices = pgTable("invoices", {
+  id: id(),
+  advertiserId: uuid("advertiser_id").notNull().references(() => advertisers.id, { onDelete: "cascade" }),
+  number: varchar("number", { length: 32 }).notNull(),
+  amountCents: integer("amount_cents").notNull(),
+  currency: varchar("currency", { length: 3 }).notNull().default("USD"),
+  status: varchar("status", { length: 12 }).notNull().default("open"), // open|paid|void
+  periodStart: date("period_start").notNull(),
+  periodEnd: date("period_end").notNull(),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("inv_number_uq").on(t.number)]);
+
+// ───────────────────────── Creators ─────────────────────────
+export const creatorProfiles = pgTable("creator_profiles", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  status: varchar("status", { length: 12 }).notNull().default("applied"), // applied|active|suspended
+  category: varchar("category", { length: 40 }),
+  subscriptionPriceCoins: integer("subscription_price_coins"),
+  payoutEligible: boolean("payout_eligible").notNull().default(false),
+  kycStatus: varchar("kyc_status", { length: 16 }).notNull().default("none"), // none|pending|verified|rejected
+  createdAt: createdAt(),
+});
+export const creatorSubscriptions = pgTable("creator_subscriptions", {
+  creatorId: uuid("creator_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  subscriberId: uuid("subscriber_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  priceCoins: integer("price_coins").notNull(),
+  currentPeriodEnd: ts("current_period_end").notNull(),
+  cancelled: boolean("cancelled").notNull().default(false),
+  createdAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.creatorId, t.subscriberId] })]);
+
+// ───────────────────────── AI ─────────────────────────
+export const aiSettings = pgTable("ai_settings", {
+  feature: varchar("feature", { length: 32 }).primaryKey(), // assistant|caption|hashtags|translate|moderation|image|...
+  provider: varchar("provider", { length: 16 }).notNull(), // anthropic|openai
+  model: varchar("model", { length: 64 }).notNull(),
+  enabled: boolean("enabled").notNull().default(true),
+  dailyUserLimit: integer("daily_user_limit").notNull().default(50),
+  maxOutputTokens: integer("max_output_tokens").notNull().default(1024),
+  systemPrompt: text("system_prompt"),
+  updatedAt: updatedAt(),
+});
+export const aiUsage = pgTable("ai_usage", {
+  id: id(),
+  userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+  feature: varchar("feature", { length: 32 }).notNull(),
+  provider: varchar("provider", { length: 16 }).notNull(),
+  model: varchar("model", { length: 64 }).notNull(),
+  inputTokens: integer("input_tokens").notNull().default(0),
+  outputTokens: integer("output_tokens").notNull().default(0),
+  costMicros: big("cost_micros").notNull().default(0),
+  status: varchar("status", { length: 12 }).notNull(), // ok|error|blocked|limited
+  error: text("error"),
+  latencyMs: integer("latency_ms"),
+  createdAt: createdAt(),
+}, (t) => [index("ai_user_idx").on(t.userId, t.createdAt), index("ai_created_idx").on(t.createdAt)]);
+export const aiConversations = pgTable("ai_conversations", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  title: varchar("title", { length: 120 }).notNull().default(""),
+  messages: jsonb("messages").$type<Array<{ role: "user" | "assistant"; content: string; at: string }>>().notNull().default([]),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+// ───────────────────────── Admin, CMS, Audit ─────────────────────────
+export const auditLogs = pgTable("audit_logs", {
+  id: big("id").primaryKey().generatedAlwaysAsIdentity(),
+  actorId: uuid("actor_id").references(() => users.id, { onDelete: "set null" }),
+  actorRole: varchar("actor_role", { length: 32 }),
+  action: varchar("action", { length: 64 }).notNull(),
+  targetType: varchar("target_type", { length: 32 }),
+  targetId: varchar("target_id", { length: 64 }),
+  before: jsonb("before"),
+  after: jsonb("after"),
+  ip: varchar("ip", { length: 64 }),
+  createdAt: createdAt(),
+}, (t) => [index("audit_created_idx").on(t.createdAt), index("audit_target_idx").on(t.targetType, t.targetId)]);
+
+export const siteSettings = pgTable("site_settings", {
+  key: varchar("key", { length: 64 }).primaryKey(),
+  value: jsonb("value").notNull(),
+  updatedBy: uuid("updated_by").references(() => users.id),
+  updatedAt: updatedAt(),
+});
+export const sitePages = pgTable("site_pages", {
+  slug: varchar("slug", { length: 48 }).notNull(),
+  locale: varchar("locale", { length: 2 }).notNull(),
+  title: varchar("title", { length: 160 }).notNull(),
+  body: text("body").notNull(), // Markdown
+  published: boolean("published").notNull().default(true),
+  updatedBy: uuid("updated_by").references(() => users.id),
+  updatedAt: updatedAt(),
+}, (t) => [primaryKey({ columns: [t.slug, t.locale] })]);
+export const announcements = pgTable("announcements", {
+  id: id(),
+  title: jsonb("title").$type<{ ar: string; en: string; fr: string }>().notNull(),
+  body: jsonb("body").$type<{ ar: string; en: string; fr: string }>().notNull(),
+  placement: varchar("placement", { length: 16 }).notNull().default("app"), // app|site|both
+  active: boolean("active").notNull().default(true),
+  startsAt: ts("starts_at"),
+  endsAt: ts("ends_at"),
+  createdAt: createdAt(),
+});
+export const featureFlags = pgTable("feature_flags", {
+  key: varchar("key", { length: 48 }).primaryKey(),
+  enabled: boolean("enabled").notNull().default(true),
+  description: text("description").notNull().default(""),
+  updatedAt: updatedAt(),
+});
