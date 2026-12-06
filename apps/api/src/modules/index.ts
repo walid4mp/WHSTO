@@ -15,4 +15,6 @@ import communities from "./communities.js";
 import games from "./games.js";
 import ads from "./ads.js";
 import creator from "./creator.js";
-export const modules = [auth, media, users, posts, notifications, stories, messages, love, calls, economy, live, verification, ai, communities, games, ads, creator];
+import admin from "./admin.js";
+import site from "./site.js";
+export const modules = [auth, media, users, posts, notifications, stories, messages, love, calls, economy, live, verification, ai, communities, games, ads, creator, admin, site];
