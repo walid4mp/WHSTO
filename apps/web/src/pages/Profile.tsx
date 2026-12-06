@@ -1,0 +1,97 @@
+import { useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { useI18n } from "../lib/i18n";
+import { useAuth } from "../lib/auth";
+import { api, upload, ApiError } from "../lib/api";
+import { errorText } from "../lib/errors";
+import { fmtNum } from "../lib/format";
+import Feed from "../components/Feed";
+import { Avatar, Empty, ErrorState, Field, Loading, Modal, Verified, useAsync, useToast } from "../components/ui";
+import { Icon } from "../components/Icon";
+import { waitReady } from "../components/Composer";
+
+type P = Record<string, any>;
+function EditProfile({ p, onClose, onSaved }: { p: P; onClose: () => void; onSaved: () => void }) {
+  const { t } = useI18n();
+  const { reload } = useAuth();
+  const [f, setF] = useState({ displayName: p.displayName, bio: p.bio ?? "", website: p.website ?? "", isPrivate: p.isPrivate });
+  const [avatar, setAvatar] = useState<File | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true); setErr(null);
+    try {
+      let avatarMediaId: string | undefined;
+      if (avatar) { const u = await upload(avatar, { purpose: "avatar" }); await waitReady(u.media.id); avatarMediaId = u.media.id; }
+      await api("/me/profile", { method: "PATCH", body: { displayName: f.displayName, bio: f.bio, website: f.website || null, isPrivate: f.isPrivate, ...(avatarMediaId ? { avatarMediaId } : {}) } });
+      await reload(); onSaved(); onClose();
+    } catch (e) { setErr(errorText(e, t)); } finally { setBusy(false); }
+  };
+  return (
+    <Modal title={t("profile.editProfile")} onClose={onClose}>
+      {err && <div className="alert alert-error" style={{ marginBottom: 16 }}>{err}</div>}
+      <Field label={t("profile.avatar")}><input type="file" accept="image/*" onChange={(e) => setAvatar(e.target.files?.[0] ?? null)} /></Field>
+      <Field label={t("auth.displayName")}><input className="input" value={f.displayName} maxLength={60} onChange={(e) => setF({ ...f, displayName: e.target.value })} /></Field>
+      <Field label={t("profile.bio")}><textarea className="textarea" value={f.bio} maxLength={300} onChange={(e) => setF({ ...f, bio: e.target.value })} dir="auto" /></Field>
+      <Field label={t("profile.website")}><input className="input" type="url" value={f.website} onChange={(e) => setF({ ...f, website: e.target.value })} dir="ltr" /></Field>
+      <label className="row between" style={{ marginBottom: 24 }}><span>{t("settings.privateAccount")}</span><input type="checkbox" className="switch" checked={f.isPrivate} onChange={(e) => setF({ ...f, isPrivate: e.target.checked })} /></label>
+      <button className="btn btn-primary btn-block" disabled={busy} onClick={save}>{busy ? t("common.loading") : t("common.save")}</button>
+    </Modal>
+  );
+}
+
+export default function Profile() {
+  const { username } = useParams();
+  const { t, locale } = useI18n();
+  const { user } = useAuth();
+  const toast = useToast();
+  const nav = useNavigate();
+  const s = useAsync(() => api<{ profile: P }>(`/users/${username}`), [username]);
+  const [edit, setEdit] = useState(false);
+  if (s.loading && !s.data) return <main className="page"><Loading lines={2} /></main>;
+  if (s.error) return <main className="page">{s.error instanceof ApiError && s.error.status === 404 ? <Empty icon="user" title={t("profile.notFound")} /> : <ErrorState error={s.error} onRetry={s.reload} />}</main>;
+  const p = s.data!.profile;
+  const act = async (fn: () => Promise<unknown>) => { if (!user) return nav("/login"); try { await fn(); s.reload(); } catch (e) { toast(errorText(e, t)); } };
+  const message = () => act(async () => { const r = await api<{ conversation: { id: string } }>("/conversations", { body: { type: "direct", userIds: [p.id] } }); nav(`/messages/${r.conversation.id}`); });
+  return (
+    <main className="page">
+      <div className="card" style={{ padding: 0, overflow: "hidden" }}>
+        <div style={{ height: 140, background: p.coverUrl ? `url(${p.coverUrl}) center/cover` : "var(--grad)", opacity: p.coverUrl ? 1 : 0.5 }} />
+        <div style={{ padding: 16, marginTop: -56 }}>
+          <div className="row between" style={{ alignItems: "flex-end" }}>
+            <span style={{ border: "4px solid var(--surface)", borderRadius: "50%" }}><Avatar src={p.avatarUrl} name={p.displayName} size={96} online={!!p.online} /></span>
+            <div className="row wrap">
+              {p.isSelf ? <button className="btn btn-ghost" onClick={() => setEdit(true)}>{t("profile.editProfile")}</button> : (<>
+                <button className={`btn ${p.following || p.followRequested ? "btn-ghost" : "btn-primary"}`} onClick={() => act(() => api(`/users/${p.id}/follow`, { method: p.following || p.followRequested ? "DELETE" : "POST" }))}>
+                  {p.following ? t("common.following") : p.followRequested ? t("common.requested") : t("common.follow")}</button>
+                <button className="btn btn-ghost" onClick={message}><Icon name="chat" size={18} />{t("profile.message")}</button>
+                {p.friendStatus === "none" && <button className="btn btn-ghost" onClick={() => act(() => api(`/friends/${p.id}/request`, { method: "POST" }))}>{t("profile.addFriend")}</button>}
+                {p.friendStatus === "request_received" && <button className="btn btn-blue" onClick={() => act(() => api(`/friends/${p.id}/accept`, { method: "POST" }))}>{t("games.accept")}</button>}
+                {p.friendStatus === "request_sent" && <span className="badge">{t("profile.friendRequested")}</span>}
+                {p.friendStatus === "friends" && <span className="badge badge-success">{t("profile.friends")}</span>}
+              </>)}
+            </div>
+          </div>
+          <h1 className="h2 row" style={{ marginTop: 12 }}>{p.displayName}<Verified type={p.verifiedType} />{p.isVip && <span className="badge badge-purple">VIP</span>}</h1>
+          <div className="muted">@{p.username} · {t("profile.level")} {p.level}{p.followsYou && <span className="badge" style={{ marginInlineStart: 8 }}>{t("common.following")}</span>}</div>
+          {p.bio && <p dir="auto" style={{ whiteSpace: "pre-wrap" }}>{p.bio}</p>}
+          {p.website && <a href={p.website} target="_blank" rel="noopener noreferrer nofollow" style={{ color: "#8DB6F5" }} className="small">{p.website.replace(/^https?:\/\//, "")}</a>}
+          {p.relationship && <div className="small muted" style={{ marginTop: 8 }}>♥ <Link to={`/u/${p.relationship.partner.username}`}>@{p.relationship.partner.username}</Link></div>}
+          <div className="row-2" style={{ marginTop: 16 }}>
+            <span><b>{fmtNum(p.postCount, locale)}</b> <span className="muted small">{t("profile.posts")}</span></span>
+            <span><b>{fmtNum(p.followerCount, locale)}</b> <span className="muted small">{t("profile.followers")}</span></span>
+            <span><b>{fmtNum(p.followingCount, locale)}</b> <span className="muted small">{t("profile.following")}</span></span>
+          </div>
+          {!p.isSelf && user && <div className="row" style={{ marginTop: 12 }}>
+            <button className="btn btn-sm" onClick={() => act(() => api(`/users/${p.id}/block`, { method: p.blockedByYou ? "DELETE" : "POST" }))}>{p.blockedByYou ? t("common.unblock") : t("common.block")}</button>
+            <button className="btn btn-sm" onClick={() => act(() => api("/reports", { body: { targetType: "user", targetId: p.id, reason: "other" } }))}>{t("common.report")}</button>
+          </div>}
+        </div>
+      </div>
+      <div style={{ marginTop: 16 }}>
+        {p.canSeeContent ? <Feed path={`/users/${p.id}/posts`} emptyTitle={t("profile.noPosts")} /> : <Empty icon="lock" title={t("profile.privateAccount")} sub={t("profile.privateSub")} />}
+      </div>
+      {edit && <EditProfile p={p} onClose={() => setEdit(false)} onSaved={s.reload} />}
+    </main>
+  );
+}

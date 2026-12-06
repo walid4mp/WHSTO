@@ -1,0 +1,45 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api } from "../lib/api";
+import { useI18n } from "../lib/i18n";
+import { PostCard, type Post } from "./Post";
+import { Empty, ErrorState, Loading, Spinner } from "./ui";
+
+/** قائمة منشورات مع ترقيم بالمؤشر وتحميل تلقائي عند التمرير وحالات التحميل/الفراغ/الخطأ */
+export default function Feed({ path, query, emptyTitle, emptySub, prepend }: { path: string; query?: Record<string, string>; emptyTitle: string; emptySub?: string; prepend?: Post[] }) {
+  const { t } = useI18n();
+  const [items, setItems] = useState<Post[]>([]);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [state, setState] = useState<"loading" | "ready" | "error" | "more">("loading");
+  const [error, setError] = useState<unknown>(null);
+  const sentinel = useRef<HTMLDivElement>(null);
+  const key = path + JSON.stringify(query ?? {});
+  const load = useCallback(async (c: string | null) => {
+    setState(c ? "more" : "loading");
+    try {
+      const r = await api<{ items: Post[]; nextCursor?: string | null }>(path, { query: { ...query, cursor: c ?? undefined } });
+      setItems((x) => (c ? [...x, ...r.items.filter((i) => !x.some((y) => y.id === i.id))] : r.items));
+      setCursor(r.nextCursor ?? null); setState("ready");
+    } catch (e) { setError(e); setState("error"); }
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setItems([]); load(null); }, [load]);
+  useEffect(() => {
+    const el = sentinel.current;
+    if (!el) return;
+    const ob = new IntersectionObserver(([e]) => { if (e.isIntersecting && cursor && state === "ready") load(cursor); }, { rootMargin: "600px" });
+    ob.observe(el);
+    return () => ob.disconnect();
+  }, [cursor, state, load]);
+  const all = [...(prepend ?? []).filter((p) => !items.some((i) => i.id === p.id)), ...items];
+  if (state === "loading") return <Loading />;
+  if (state === "error" && !items.length) return <ErrorState error={error} onRetry={() => load(null)} />;
+  if (!all.length) return <Empty icon="inbox" title={emptyTitle} sub={emptySub} />;
+  return (
+    <div>
+      {all.map((p) => <PostCard key={p.id} post={p} compact onRemoved={(id) => setItems((x) => x.filter((i) => i.id !== id))} />)}
+      <div ref={sentinel} style={{ height: 1 }} />
+      {state === "more" && <div className="state"><Spinner /></div>}
+      {state === "error" && <ErrorState error={error} onRetry={() => load(cursor)} />}
+      {cursor && state === "ready" && <div style={{ textAlign: "center", marginTop: 16 }}><button className="btn btn-ghost" onClick={() => load(cursor)}>{t("common.loadMore")}</button></div>}
+    </div>
+  );
+}

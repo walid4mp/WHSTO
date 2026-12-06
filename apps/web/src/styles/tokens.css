@@ -1,0 +1,15 @@
+/* نظام تصميم WHSTO — وضع داكن فاخر، شبكة 8 نقاط */
+:root {
+  --bg: #101114; --surface: #1B1C22; --surface-2: #24252D; --surface-3: #2D2E38;
+  --purple: #7652D6; --blue: #4285E8; --text: #FFFFFF; --text-2: #A7A9B4; --text-3: #70727E;
+  --border: rgba(255,255,255,0.07); --border-strong: rgba(255,255,255,0.14);
+  --danger: #E5566B; --success: #3FB58A; --warning: #E3A73B;
+  --grad: linear-gradient(135deg, var(--purple), var(--blue));
+  --s1: 8px; --s2: 16px; --s3: 24px; --s4: 32px; --s5: 40px; --s6: 48px; --s8: 64px;
+  --r-sm: 8px; --r-md: 12px; --r-lg: 16px; --r-xl: 24px; --r-full: 999px;
+  --shadow: 0 8px 24px rgba(0,0,0,0.35);
+  --font: "IBM Plex Sans Arabic", "Segoe UI", system-ui, -apple-system, "Noto Sans Arabic", Roboto, sans-serif;
+  --fs-xs: 12px; --fs-sm: 14px; --fs-md: 16px; --fs-lg: 20px; --fs-xl: 24px; --fs-2xl: 32px; --fs-3xl: 48px;
+  --nav-w: 248px; --content-w: 640px; --aside-w: 320px;
+  color-scheme: dark;
+}
