@@ -5,7 +5,7 @@ import crypto from "node:crypto";
 import { db, schema } from "../db/index.js";
 import { requireAuth, requireVerified, optionalAuth, me } from "../lib/auth.js";
 import { parse, idParam } from "../lib/validate.js";
-import { badRequest, forbidden, notFound, conflict } from "../lib/errors.js";
+import { AppError, badRequest, forbidden, notFound, conflict } from "../lib/errors.js";
 import { rtcToken, rtcRemoveParticipant, rtcDeleteRoom } from "../lib/rtc.js";
 import { emitToRoom, onSocket } from "../lib/realtime.js";
 import { isBlockedEither, isFollowing, userCard } from "../lib/social.js";
@@ -113,7 +113,9 @@ export default async function liveRoutes(app: FastifyInstance) {
     if (l.isPrivate && !r) throw forbidden("private_live");
     if ((await age(uid)) < l.minAge) throw forbidden("age_restricted");
     const isPublisher = r === "guest";
-    const rtc = await rtcToken({ identity: uid, name: me(req).username, room: l.roomName, canPublish: isPublisher, canPublishData: true, metadata: JSON.stringify({ role: r ?? "viewer" }) });
+    // بدون LiveKit يبقى المشاهد قادراً على التعليق والهدايا؛ يُعاد rtc = null بصراحة بدل ادعاء وجود بث مرئي
+    const rtc = await rtcToken({ identity: uid, name: me(req).username, room: l.roomName, canPublish: isPublisher, canPublishData: true, metadata: JSON.stringify({ role: r ?? "viewer" }) })
+      .catch((e) => { if (e instanceof AppError && e.code === "rtc_not_configured") return null; throw e; });
     const ins = await db.insert(LM).values({ liveId: id, userId: uid, role: r ?? "viewer" }).onConflictDoUpdate({ target: [LM.liveId, LM.userId], set: { leftAt: null } }).returning({ created: sql<boolean>`(xmax = 0)` });
     const vc = await viewerCount(id);
     await db.update(L).set({ viewerPeak: sql`greatest(${L.viewerPeak}, ${vc})`, totalViewers: ins[0]?.created ? sql`${L.totalViewers} + 1` : L.totalViewers }).where(eq(L.id, id));
