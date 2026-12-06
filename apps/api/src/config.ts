@@ -36,6 +36,8 @@ const schema = z.object({
   APPLE_KEY_ID: z.string().optional(),
   APPLE_PRIVATE_KEY: z.string().optional(),
   APPLE_ENVIRONMENT: z.enum(["Sandbox", "Production"]).default("Sandbox"),
+  /** شهادة Apple Root CA - G3 (PEM أو DER بترميز base64) لتثبيت سلسلة توقيع رسائل App Store */
+  APPLE_ROOT_CA_G3: z.string().optional(),
   // الذكاء الاصطناعي
   ANTHROPIC_API_KEY: z.string().optional(),
   OPENAI_API_KEY: z.string().optional(),
