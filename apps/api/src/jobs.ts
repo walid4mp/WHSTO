@@ -1,2 +1,97 @@
 import type { FastifyBaseLogger } from "fastify";
-export function startJobs(_log: FastifyBaseLogger) {}
+import { and, eq, inArray, lte, sql } from "drizzle-orm";
+import { db, pool, schema } from "./db/index.js";
+import { publishSideEffects } from "./modules/posts.js";
+import { finalizeCompetition } from "./modules/games.js";
+import { settleCampaign } from "./modules/ads.js";
+import { endLive } from "./modules/live.js";
+import { notify } from "./lib/notify.js";
+import { resumePendingMedia } from "./lib/media-processing.js";
+
+/**
+ * مهام دورية. تعمل نسخة واحدة فقط عبر كل الخوادم بفضل pg_try_advisory_lock،
+ * لذا يمكن تشغيل عدة نسخ من الـ API بأمان.
+ */
+const LOCK_ID = 774_211; // معرف ثابت لقفل المهام
+
+export async function runJobsOnce(log?: FastifyBaseLogger) {
+  const client = await pool.connect();
+  try {
+    const { rows } = await client.query<{ ok: boolean }>("SELECT pg_try_advisory_lock($1) AS ok", [LOCK_ID]);
+    if (!rows[0].ok) return { skipped: true };
+    const out: Record<string, number> = {};
+    const step = async (name: string, fn: () => Promise<number>) => {
+      try { out[name] = await fn(); } catch (e) { log?.error({ err: e, job: name }, "job_failed"); out[name] = -1; }
+    };
+
+    // 1) نشر المنشورات المجدولة
+    await step("scheduledPosts", async () => {
+      const due = await db.update(schema.posts).set({ status: "published", publishedAt: new Date() })
+        .where(and(eq(schema.posts.status, "scheduled"), lte(schema.posts.scheduledAt, new Date()))).returning();
+      for (const p of due) await publishSideEffects(p);
+      return due.length;
+    });
+    // 2) حذف الرسائل المؤقتة المنتهية (حذف المحتوى فعلياً)
+    await step("disappearingMessages", async () => (await db.update(schema.messages).set({ body: null, mediaId: null, deletedAt: new Date() })
+      .where(and(lte(schema.messages.expiresAt, new Date()), sql`${schema.messages.deletedAt} IS NULL`)).returning({ id: schema.messages.id })).length);
+    // 3) المسابقات: تشغيل المجدولة وإنهاء المنتهية
+    await step("competitions", async () => {
+      await db.update(schema.competitions).set({ status: "running" }).where(and(eq(schema.competitions.status, "scheduled"), lte(schema.competitions.startsAt, new Date())));
+      const ended = await db.select({ id: schema.competitions.id }).from(schema.competitions).where(and(inArray(schema.competitions.status, ["scheduled", "running"]), lte(schema.competitions.endsAt, new Date())));
+      for (const c of ended) await finalizeCompetition(c.id);
+      return ended.length;
+    });
+    // 4) الحملات المنتهية زمنياً: إغلاق واسترداد الميزانية غير المنفقة
+    await step("campaigns", async () => {
+      const ended = await db.select({ id: schema.campaigns.id }).from(schema.campaigns).where(and(inArray(schema.campaigns.status, ["active", "paused"]), lte(schema.campaigns.endsAt, new Date())));
+      for (const c of ended) await db.transaction((tx) => settleCampaign(c.id, "completed", tx));
+      // حملات لم تُدفع خلال 7 أيام تُلغى
+      await db.update(schema.campaigns).set({ status: "cancelled" }).where(and(eq(schema.campaigns.status, "draft"), sql`${schema.campaigns.createdAt} < now() - interval '7 days'`));
+      return ended.length;
+    });
+    // 5) انتهاء التوثيق المؤقت
+    await step("verificationExpiry", async () => {
+      const exp = await db.update(schema.verificationRequests).set({ status: "expired" }).where(and(eq(schema.verificationRequests.status, "approved"), lte(schema.verificationRequests.expiresAt, new Date()))).returning();
+      for (const v of exp) { await db.update(schema.users).set({ verifiedType: null, verifiedAt: null }).where(eq(schema.users.id, v.userId)); await notify({ userId: v.userId, type: "verification", entityType: "verification", entityId: v.id, data: { decision: "expired" } }); }
+      return exp.length;
+    });
+    // 6) رفع التعليق المؤقت وانتهاء VIP
+    await step("suspensions", async () => (await db.update(schema.users).set({ status: "active", statusReason: null, suspendedUntil: null }).where(and(eq(schema.users.status, "suspended"), lte(schema.users.suspendedUntil, new Date()))).returning({ id: schema.users.id })).length);
+    await step("vipExpiry", async () => (await db.update(schema.users).set({ isVip: false, vipUntil: null }).where(and(eq(schema.users.isVip, true), lte(schema.users.vipUntil, new Date()))).returning({ id: schema.users.id })).length);
+    // 7) بث مباشر عالق (لا نشاط منذ 12 ساعة)
+    await step("staleLive", async () => {
+      const stale = await db.select({ id: schema.liveStreams.id }).from(schema.liveStreams).where(and(eq(schema.liveStreams.status, "live"), sql`${schema.liveStreams.startedAt} < now() - interval '12 hours'`));
+      for (const l of stale) await endLive(l.id, "timeout");
+      return stale.length;
+    });
+    // 8) ذكرى العلاقة (مرة يومياً لكل علاقة)
+    await step("anniversaries", async () => {
+      const rows = (await db.execute(sql`SELECT id, user_a AS "a", user_b AS "b", extract(year FROM age(current_date, since))::int AS years FROM relationships
+        WHERE status = 'active' AND since IS NOT NULL AND since < current_date AND to_char(since, 'MM-DD') = to_char(current_date, 'MM-DD')`)).rows as Array<{ id: string; a: string; b: string; years: number }>;
+      for (const r of rows) for (const u of [r.a, r.b]) {
+        const [n] = await db.select({ id: schema.notifications.id }).from(schema.notifications).where(and(eq(schema.notifications.userId, u), eq(schema.notifications.type, "love_anniversary"), eq(schema.notifications.entityId, r.id), sql`${schema.notifications.createdAt}::date = current_date`));
+        if (!n) await notify({ userId: u, type: "love_anniversary", entityType: "relationship", entityId: r.id, data: { years: r.years } });
+      }
+      return rows.length;
+    });
+    // 9) تنظيف: رموز OTP والجلسات المنتهية ودعوات المجتمعات
+    await step("cleanup", async () => {
+      const a = await db.execute(sql`DELETE FROM otp_codes WHERE expires_at < now() - interval '1 day'`);
+      const b = await db.execute(sql`DELETE FROM sessions WHERE expires_at < now() - interval '30 days'`);
+      return (a.rowCount ?? 0) + (b.rowCount ?? 0);
+    });
+    await client.query("SELECT pg_advisory_unlock($1)", [LOCK_ID]);
+    return out;
+  } finally {
+    client.release();
+  }
+}
+
+export function startJobs(log: FastifyBaseLogger, intervalMs = 60_000) {
+  void resumePendingMedia().catch((e) => log.error({ err: e }, "resume_media_failed"));
+  const tick = () => runJobsOnce(log).catch((e) => log.error({ err: e }, "jobs_tick_failed"));
+  const t = setInterval(tick, intervalMs);
+  t.unref();
+  void tick();
+  return () => clearInterval(t);
+}
