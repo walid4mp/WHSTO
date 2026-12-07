@@ -40,6 +40,7 @@ export default function Home() {
         <Row gap={0.5}>
           <IconButton name="search" filled label={t("common.search")} onPress={() => router.push("/search")} />
           <IconButton name="bell" filled label={t("nav.notifications")} badge={unread} onPress={() => router.push("/notifications")} />
+          <IconButton name="game" filled label={t("games.title")} onPress={() => router.push("/games")} />
           <IconButton name="wallet" filled label={t("nav.wallet")} onPress={() => router.push("/wallet")} />
         </Row>
       </Row>

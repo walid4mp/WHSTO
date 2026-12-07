@@ -48,6 +48,9 @@ function RootNav() {
         <Stack.Screen name="search" />
         <Stack.Screen name="story/[userId]" options={{ animation: "fade", contentStyle: { backgroundColor: "#000" } }} />
         <Stack.Screen name="story-new" options={{ presentation: "modal" }} />
+        <Stack.Screen name="games/index" />
+        <Stack.Screen name="games/challenge" options={{ presentation: "modal" }} />
+        <Stack.Screen name="games/[id]" />
       </Stack.Protected>
     </Stack>
   );

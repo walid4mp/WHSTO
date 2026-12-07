@@ -34,10 +34,7 @@ export function DominoTable({ state, seat, canMove, onMove }: { state: DominoVie
   const opp = 1 - seat;
   return (
     <div className="stack">
-      <div className="row between small muted">
-        <span>{t("games.domino.tiles", { n: state.handCounts[opp] })}</span>
-        <span>{t("games.domino.boneyard", { n: state.boneyardCount })}</span>
-      </div>
+      <div className="small muted">{t("games.domino.boneyard", { n: state.boneyardCount })}</div>
       {state.revealed && <div className="dhand" dir="ltr">{state.revealed[opp].map((x, i) => <DominoTile key={i} t={x} vertical dim />)}</div>}
       <div className="dline card" dir="ltr">
         {state.line.length === 0 ? <span className="muted small">—</span> : state.line.map((x, i) => <DominoTile key={i} t={x} vertical={x[0] === x[1]} />)}

@@ -70,7 +70,7 @@ const ar = {
     deleted: "تم حذف هذه الرسالة", edited: "معدّلة", seen: "شوهدت", call: "مكالمة صوتية", video: "مكالمة فيديو", findUser: "ابحث عن مستخدم", cannotMessage: "لا يمكنك مراسلة هذا المستخدم",
   },
   notifications: { title: "الإشعارات", markAll: "تعليم الكل كمقروء", empty: "لا إشعارات بعد", all: "الكل", unread: "غير مقروء",
-    types: { follow: "بدأ متابعتك", follow_request: "طلب متابعتك", like: "أعجبه منشورك", comment: "علّق على منشورك", reply: "ردّ على تعليقك", mention: "أشار إليك", repost: "أعاد نشر منشورك", message: "أرسل لك رسالة", gift: "أرسل لك هدية", friend_request: "أرسل لك طلب صداقة", friend_accept: "قبل طلب صداقتك", live: "بدأ بثاً مباشراً", achievement: "حصلت على إنجاز جديد", competition: "نتيجة مسابقة", verification: "تحديث بشأن التوثيق", moderation: "إجراء على محتواك", payout: "تحديث بشأن السحب", campaign: "تحديث بشأن حملتك", recharge: "تم شحن رصيدك", other: "إشعار جديد" } },
+    types: { game_invite: "دعاك إلى مباراة", follow: "بدأ متابعتك", follow_request: "طلب متابعتك", like: "أعجبه منشورك", comment: "علّق على منشورك", reply: "ردّ على تعليقك", mention: "أشار إليك", repost: "أعاد نشر منشورك", message: "أرسل لك رسالة", gift: "أرسل لك هدية", friend_request: "أرسل لك طلب صداقة", friend_accept: "قبل طلب صداقتك", live: "بدأ بثاً مباشراً", achievement: "حصلت على إنجاز جديد", competition: "نتيجة مسابقة", verification: "تحديث بشأن التوثيق", moderation: "إجراء على محتواك", payout: "تحديث بشأن السحب", campaign: "تحديث بشأن حملتك", recharge: "تم شحن رصيدك", other: "إشعار جديد" } },
   gifts: { sent: "تم إرسال الهدية" },
   wallet: {
     title: "المحفظة", coins: "العملات", promo: "عملات ترويجية", diamonds: "الماس", recharge: "شحن الرصيد", packages: "الباقات", bonus: "مكافأة",

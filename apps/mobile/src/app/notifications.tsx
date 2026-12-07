@@ -14,6 +14,7 @@ type N = { id: string; type: string; actor: { username: string; displayName: str
 const target = (n: N): Href | null =>
   n.entityType === "post" && n.entityId ? `/post/${n.entityId}`
   : n.entityType === "conversation" && n.entityId ? `/chat/${n.entityId}`
+  : n.entityType === "game_session" && n.entityId ? `/games/${n.entityId}`
   : n.actor && ["follow", "follow_request", "friend_request", "friend_accept"].includes(n.type) ? `/u/${n.actor.username}`
   : ["gift", "recharge", "payout"].includes(n.type) ? "/wallet" : null;
 
