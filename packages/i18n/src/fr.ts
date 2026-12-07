@@ -61,6 +61,7 @@ const fr: Dict = {
     posts: "Publications", followers: "Abonnés", following: "Abonnements", editProfile: "Modifier le profil", message: "Message", privateAccount: "Ce compte est privé",
     privateSub: "Suivez ce compte pour voir ses publications", noPosts: "Aucune publication", level: "Niveau", bio: "Bio", website: "Site web", avatar: "Photo de profil", notFound: "Ce compte n'existe pas",
     addFriend: "Ajouter en ami", friendRequested: "Demande d'ami envoyée", friends: "Amis",
+    cover: "Photo de couverture", changeCover: "Changer la couverture", removeCover: "Retirer la couverture", tabAll: "Tout", tabMedia: "Photos", tabReels: "Reels", tabText: "Textes", share: "Partager le profil", options: "Options du compte", vip: "Membre VIP", joined: "Inscrit {date}",
   },
   explore: { title: "Explorer", placeholder: "Rechercher des personnes, publications ou hashtags", people: "Personnes", posts: "Publications", tags: "Hashtags", trendingTags: "Hashtags tendance", suggested: "Suggestions pour vous", noResults: "Aucun résultat" },
   messages: {

@@ -3,7 +3,7 @@ import { api, ApiError, tokens } from "./api";
 import { closeSocket } from "./realtime";
 import { unregisterPush } from "./push";
 
-export type Me = { id: string; username: string; displayName: string; email: string | null; phone: string | null; bio: string; avatarUrl: string | null; locale: string; emailVerified: boolean; phoneVerified: boolean; totpEnabled: boolean; isPrivate: boolean; verifiedType: string | null; adminRole: string | null; isVip: boolean; xp: number; level: number; followerCount: number; followingCount: number; postCount: number; website?: string | null };
+export type Me = { id: string; username: string; displayName: string; email: string | null; phone: string | null; bio: string; avatarUrl: string | null; locale: string; emailVerified: boolean; phoneVerified: boolean; totpEnabled: boolean; isPrivate: boolean; verifiedType: string | null; adminRole: string | null; isVip: boolean; xp: number; level: number; followerCount: number; followingCount: number; postCount: number; website?: string | null; coverUrl?: string | null };
 export type Session = { user: Me; accessToken: string; refreshToken: string };
 type AuthCtx = { user: Me | null; ready: boolean; verified: boolean; connecting: boolean; connectError: boolean; retry: () => void; setSession: (r: Session) => Promise<void>; reload: () => Promise<void>; logout: () => Promise<void> };
 const Ctx = createContext<AuthCtx | null>(null);

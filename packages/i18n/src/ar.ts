@@ -61,6 +61,7 @@ const ar = {
     posts: "منشورات", followers: "متابِعون", following: "يتابِع", editProfile: "تعديل الملف", message: "مراسلة", privateAccount: "هذا الحساب خاص",
     privateSub: "تابع هذا الحساب لرؤية منشوراته", noPosts: "لا منشورات بعد", level: "المستوى", bio: "النبذة", website: "الموقع", avatar: "الصورة الشخصية", notFound: "هذا الحساب غير موجود",
     addFriend: "إضافة صديق", friendRequested: "طلب صداقة مرسل", friends: "أصدقاء",
+    cover: "صورة الغلاف", changeCover: "تغيير الغلاف", removeCover: "إزالة الغلاف", tabAll: "الكل", tabMedia: "الصور", tabReels: "ريلز", tabText: "نصوص", share: "مشاركة الملف", options: "خيارات الحساب", vip: "عضو VIP", joined: "انضم {date}",
   },
   explore: { title: "استكشاف", placeholder: "ابحث عن أشخاص أو منشورات أو وسوم", people: "أشخاص", posts: "منشورات", tags: "وسوم", trendingTags: "الوسوم الرائجة", suggested: "مقترحون لك", noResults: "لا نتائج مطابقة" },
   messages: {

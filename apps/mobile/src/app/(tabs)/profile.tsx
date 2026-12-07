@@ -4,5 +4,5 @@ import { useAuth } from "../../lib/auth";
 
 export default function MyProfile() {
   const { user } = useAuth();
-  return <Screen>{user ? <ProfileView username={user.username} /> : <Loading />}</Screen>;
+  return <Screen glowTop={false}>{user ? <ProfileView username={user.username} /> : <Loading />}</Screen>;
 }

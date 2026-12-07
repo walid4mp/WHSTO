@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useI18n } from "../lib/i18n";
 import { useAuth } from "../lib/auth";
@@ -16,6 +16,10 @@ function EditProfile({ p, onClose, onSaved }: { p: P; onClose: () => void; onSav
   const { reload } = useAuth();
   const [f, setF] = useState({ displayName: p.displayName, bio: p.bio ?? "", website: p.website ?? "", isPrivate: p.isPrivate });
   const [avatar, setAvatar] = useState<File | null>(null);
+  const [cover, setCover] = useState<File | null>(null);
+  const [removeCover, setRemoveCover] = useState(false);
+  const coverPreview = useMemo(() => (cover ? URL.createObjectURL(cover) : null), [cover]);
+  useEffect(() => () => { if (coverPreview) URL.revokeObjectURL(coverPreview); }, [coverPreview]);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const save = async () => {
@@ -23,13 +27,22 @@ function EditProfile({ p, onClose, onSaved }: { p: P; onClose: () => void; onSav
     try {
       let avatarMediaId: string | undefined;
       if (avatar) { const u = await upload(avatar, { purpose: "avatar" }); await waitReady(u.media.id); avatarMediaId = u.media.id; }
-      await api("/me/profile", { method: "PATCH", body: { displayName: f.displayName, bio: f.bio, website: f.website || null, isPrivate: f.isPrivate, ...(avatarMediaId ? { avatarMediaId } : {}) } });
+      let coverMediaId: string | null | undefined = removeCover ? null : undefined;
+      if (cover) { const u = await upload(cover, { purpose: "avatar" }); await waitReady(u.media.id); coverMediaId = u.media.id; }
+      await api("/me/profile", { method: "PATCH", body: { displayName: f.displayName, bio: f.bio, website: f.website || null, isPrivate: f.isPrivate, ...(avatarMediaId ? { avatarMediaId } : {}), ...(coverMediaId !== undefined ? { coverMediaId } : {}) } });
       await reload(); onSaved(); onClose();
     } catch (e) { setErr(errorText(e, t)); } finally { setBusy(false); }
   };
   return (
     <Modal title={t("profile.editProfile")} onClose={onClose}>
       {err && <div className="alert alert-error" style={{ marginBottom: 16 }}>{err}</div>}
+      <Field label={t("profile.cover")}>
+        <div style={{ aspectRatio: "3 / 1", borderRadius: "var(--r-md)", background: coverPreview ? `url(${coverPreview}) center/cover` : !removeCover && p.coverUrl ? `url(${p.coverUrl}) center/cover` : "var(--grad-brand)", marginBottom: 8 }} />
+        <div className="row wrap">
+          <input type="file" accept="image/*" aria-label={t("profile.changeCover")} onChange={(e) => { setCover(e.target.files?.[0] ?? null); setRemoveCover(false); }} />
+          {(p.coverUrl || cover) && !removeCover && <button type="button" className="btn btn-sm btn-danger" onClick={() => { setCover(null); setRemoveCover(true); }}>{t("profile.removeCover")}</button>}
+        </div>
+      </Field>
       <Field label={t("profile.avatar")}><input type="file" accept="image/*" onChange={(e) => setAvatar(e.target.files?.[0] ?? null)} /></Field>
       <Field label={t("auth.displayName")}><input className="input" value={f.displayName} maxLength={60} onChange={(e) => setF({ ...f, displayName: e.target.value })} /></Field>
       <Field label={t("profile.bio")}><textarea className="textarea" value={f.bio} maxLength={300} onChange={(e) => setF({ ...f, bio: e.target.value })} dir="auto" /></Field>

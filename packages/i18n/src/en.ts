@@ -61,6 +61,7 @@ const en: Dict = {
     posts: "Posts", followers: "Followers", following: "Following", editProfile: "Edit profile", message: "Message", privateAccount: "This account is private",
     privateSub: "Follow this account to see its posts", noPosts: "No posts yet", level: "Level", bio: "Bio", website: "Website", avatar: "Profile photo", notFound: "This account doesn't exist",
     addFriend: "Add friend", friendRequested: "Friend request sent", friends: "Friends",
+    cover: "Cover photo", changeCover: "Change cover", removeCover: "Remove cover", tabAll: "All", tabMedia: "Photos", tabReels: "Reels", tabText: "Text", share: "Share profile", options: "Account options", vip: "VIP member", joined: "Joined {date}",
   },
   explore: { title: "Explore", placeholder: "Search people, posts or hashtags", people: "People", posts: "Posts", tags: "Hashtags", trendingTags: "Trending hashtags", suggested: "Suggested for you", noResults: "No matching results" },
   messages: {
