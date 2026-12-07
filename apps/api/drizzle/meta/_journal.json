@@ -43,6 +43,13 @@
       "when": 1796549867963,
       "tag": "0005_creator_subscription_tx",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796600000000,
+      "tag": "0006_chess_domino_games",
+      "breakpoints": true
     }
   ]
 }

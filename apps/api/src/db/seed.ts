@@ -35,6 +35,8 @@ const ACHIEVEMENTS: Array<[string, ReturnType<typeof L>, ReturnType<typeof L>, s
 const GAMES: Array<[string, ReturnType<typeof L>, number, number, number]> = [
   ["tictactoe", L("إكس-أو", "Tic-Tac-Toe", "Morpion"), 2, 2, 0],
   ["connect4", L("أربعة في صف", "Connect Four", "Puissance 4"), 2, 2, 0],
+  ["chess", L("شطرنج", "Chess", "Échecs"), 2, 2, 0],
+  ["domino", L("دومينو", "Dominoes", "Dominos"), 2, 2, 0],
   ["reflex", L("ردّة الفعل", "Reflex", "Réflexe"), 1, 1, 50],
   ["quiz", L("اختبار سريع", "Quick Quiz", "Quiz rapide"), 1, 1, 20],
 ];

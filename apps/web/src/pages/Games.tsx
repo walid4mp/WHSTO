@@ -8,14 +8,17 @@ import { fmtDay, fmtNum } from "../lib/format";
 import { getSocket } from "../lib/realtime";
 import { Async, Avatar, Empty, ErrorState, Field, Loading, Modal, Tabs, UserLine, useAsync, useToast } from "../components/ui";
 import { Icon } from "../components/Icon";
+import { ChessBoard, type ChessView } from "../components/games/ChessBoard";
+import { DominoTable, type DominoView } from "../components/games/DominoTable";
 
 type Loc = { ar: string; en: string; fr: string };
 type Game = { id: string; slug: string; name: Loc; minPlayers: number; maxPlayers: number };
 type Player = { id: string; username: string; displayName: string; avatarUrl: string | null; seat: number; state: string };
-type Session = { id: string; game: string; status: string; state: { board: Array<number | null>; turn: number; winnerSeat: number | null; draw: boolean }; winnerId: string | null; players: Player[] };
+type GridView = { board: Array<number | null>; turn: number; winnerSeat: number | null; draw: boolean; reason?: string | null; check?: boolean };
+type Session = { id: string; game: string; status: string; state: GridView; winnerId: string | null; players: Player[] };
 type UserCard = { id: string; username: string; displayName: string; avatarUrl: string | null; verifiedType: string | null };
 
-const CLIENTS = new Set(["tictactoe", "connect4", "reflex"]);
+const CLIENTS = new Set(["tictactoe", "connect4", "chess", "domino", "reflex"]);
 
 export default function Games() {
   const { t } = useI18n();
@@ -127,21 +130,26 @@ export function GameSession() {
   const myTurn = v.status === "playing" && mine && st.turn === mine.seat;
   const result = !over ? null : st.draw && !v.winnerId ? t("games.draw") : v.winnerId === user?.id ? t("games.won") : t("games.lost");
   const c4 = v.game === "connect4";
+  const isChess = v.game === "chess", isDomino = v.game === "domino";
+  const reasonText = st.reason && st.reason !== "domino" ? (isChess ? t(`games.chess.${st.reason}`) : t(`games.domino.${st.reason}`)) : null;
+  const seatMark = (seat: number) => isChess ? (seat === 0 ? t("games.chess.white") : t("games.chess.black")) : isDomino ? "" : c4 ? <span className={`disc s${seat}`} style={{ width: 12, height: 12, display: "inline-block" }} /> : seat === 0 ? "X" : "O";
   const mark = (x: number | null) => x === null ? "" : c4 ? <span className={`disc s${x}`} /> : x === 0 ? "X" : "O";
   return (
     <main className="page">
       <div className="page-head"><h1 className="h3">{t(`games.names.${v.game}`)}</h1><Link to="/games" className="btn btn-ghost btn-sm">{t("common.back")}</Link></div>
       <div className="row between card">
-        {v.players.map((p) => <div key={p.id} className={`row-2 ${v.status === "playing" && st.turn === p.seat ? "turn-on" : ""}`}><Avatar src={p.avatarUrl} name={p.displayName} size={36} /><div><b className="small">{p.displayName}</b><div className="xs muted">{c4 ? <span className={`disc s${p.seat}`} style={{ width: 12, height: 12, display: "inline-block" }} /> : p.seat === 0 ? "X" : "O"}</div></div></div>)}
+        {v.players.map((p) => <div key={p.id} className={`row-2 ${v.status === "playing" && st.turn === p.seat ? "turn-on" : ""}`}><Avatar src={p.avatarUrl} name={p.displayName} size={36} /><div><b className="small">{p.displayName}</b><div className="xs muted">{isDomino && v.status !== "waiting" ? t("games.domino.tiles", { n: (st as unknown as DominoView).handCounts[p.seat] }) : seatMark(p.seat)}</div></div></div>)}
       </div>
-      <div className="alert alert-info" role="status">{result ?? (v.status === "waiting" ? t("games.waiting") : myTurn ? t("games.yourTurn") : t("games.theirTurn"))}</div>
+      <div className="alert alert-info" role="status">{result ? <>{result}{reasonText && ` · ${reasonText}`}</> : v.status === "waiting" ? t("games.waiting") : <>{myTurn ? t("games.yourTurn") : t("games.theirTurn")}{isChess && st.check && ` · ${t("games.chess.check")}`}</>}</div>
       {v.status === "waiting" && mine?.state === "invited" && <button className="btn btn-primary" disabled={busy} onClick={() => act("accept")}>{t("games.accept")}</button>}
-      <div className="board" style={{ gridTemplateColumns: `repeat(${c4 ? 7 : 3}, 1fr)`, maxWidth: c4 ? 448 : 320 }}>
+      {isChess && mine && v.status !== "waiting" ? <ChessBoard state={st as unknown as ChessView} seat={mine.seat} canMove={!!myTurn && !busy} onMove={(m) => act("move", m)} />
+      : isDomino && mine && v.status !== "waiting" ? <DominoTable state={st as unknown as DominoView} seat={mine.seat} canMove={!!myTurn && !busy} onMove={(m) => act("move", m)} />
+      : !isChess && !isDomino && <div className="board" style={{ gridTemplateColumns: `repeat(${c4 ? 7 : 3}, 1fr)`, maxWidth: c4 ? 448 : 320 }}>
         {st.board.map((x, i) => (
           <button key={i} className="cell" style={c4 ? { fontSize: 0 } : undefined} disabled={!myTurn || busy || (c4 ? st.board[i % 7] !== null : x !== null)}
             onClick={() => act("move", c4 ? { column: i % 7 } : { cell: i })} aria-label={`${i}`}>{mark(x)}</button>
         ))}
-      </div>
+      </div>}
       {v.status === "playing" && mine && <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => confirm(t("games.resign") + "؟") && act("resign")}>{t("games.resign")}</button>}
       {over && other && <p className="small muted" style={{ textAlign: "center" }}>{other.displayName}</p>}
     </main>

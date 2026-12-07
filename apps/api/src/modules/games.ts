@@ -11,7 +11,7 @@ import { notify } from "../lib/notify.js";
 import { applyTx } from "../lib/wallet.js";
 import { requirePermission } from "../lib/rbac.js";
 import { adminAudit as audit } from "../lib/audit.js";
-import { engines, isTurnBased, type TurnState } from "../lib/game-engines.js";
+import { engineFor, isTurnBased, stateFor, type BaseState } from "../lib/game-engines.js";
 
 const G = schema.games, GS = schema.gameSessions, GP = schema.gamePlayers, CP = schema.competitions, CE = schema.competitionEntries;
 const zL = z.object({ ar: z.string().min(1).max(200), en: z.string().min(1).max(200), fr: z.string().min(1).max(200) });
@@ -118,7 +118,7 @@ export default async function gameRoutes(app: FastifyInstance) {
     const [g] = await db.select().from(G).where(and(eq(G.slug, slug), eq(G.active, true)));
     if (!g) throw notFound("game_not_found");
     const s = await db.transaction(async (tx) => {
-      const [s] = await tx.insert(GS).values({ gameId: g.id, hostId: uid, state: engines[slug].init() as unknown as Record<string, unknown> }).returning();
+      const [s] = await tx.insert(GS).values({ gameId: g.id, hostId: uid, state: engineFor(slug).init() as unknown as Record<string, unknown> }).returning();
       await tx.insert(GP).values([{ sessionId: s.id, userId: uid, seat: 0, state: "joined" }, { sessionId: s.id, userId: opponentId, seat: 1, state: "invited" }]);
       return s;
     });
@@ -134,7 +134,10 @@ export default async function gameRoutes(app: FastifyInstance) {
     if (!mine) throw forbidden();
     return { ...s, players, mine };
   };
-  const view = (x: Awaited<ReturnType<typeof loadSession>>) => ({ ...x.s, game: x.slug, players: x.players.map((p) => ({ ...p.user, seat: p.p.seat, state: p.p.state, score: p.p.score })) });
+  type Loaded = Awaited<ReturnType<typeof loadSession>>;
+  const view = (x: Loaded, seat: number = x.mine.p.seat) => ({ ...x.s, state: stateFor(x.slug, x.s.state, seat), game: x.slug, players: x.players.map((p) => ({ ...p.user, seat: p.p.seat, state: p.p.state, score: p.p.score })) });
+  /** كل لاعب يستلم نسخته الخاصة من الحالة */
+  const broadcast = (x: Loaded) => { for (const p of x.players) emitToUser(p.p.userId, "game:update", view(x, p.p.seat)); };
   app.get("/game-sessions/:id", { preHandler: requireAuth }, async (req) => view(await loadSession(parse(idParam, req.params).id, me(req).id)));
   app.post("/game-sessions/:id/accept", { preHandler: requireVerified }, async (req) => {
     const { id } = parse(idParam, req.params);
@@ -142,13 +145,17 @@ export default async function gameRoutes(app: FastifyInstance) {
     if (x.s.status !== "waiting" || x.mine.p.state !== "invited") throw conflict("invalid_state");
     await db.update(GP).set({ state: "joined" }).where(and(eq(GP.sessionId, id), eq(GP.userId, me(req).id)));
     await db.update(GS).set({ status: "playing", startedAt: new Date() }).where(eq(GS.id, id));
-    const v = view(await loadSession(id, me(req).id));
-    for (const p of x.players) emitToUser(p.p.userId, "game:update", v);
-    return { session: v };
+    const y = await loadSession(id, me(req).id);
+    broadcast(y);
+    return { session: view(y) };
   });
   app.post("/game-sessions/:id/move", { preHandler: requireVerified, config: { rateLimit: { max: 120, timeWindow: "1 minute" } } }, async (req) => {
     const { id } = parse(idParam, req.params);
-    const move = parse(z.object({ cell: z.number().int().optional(), column: z.number().int().optional() }), req.body);
+    const move = parse(z.object({
+      cell: z.number().int().optional(), column: z.number().int().optional(),
+      from: z.string().regex(/^[a-h][1-8]$/).optional(), to: z.string().regex(/^[a-h][1-8]$/).optional(), promotion: z.enum(["q", "r", "b", "n"]).optional(),
+      action: z.enum(["play", "draw", "pass"]).optional(), tile: z.array(z.number().int().min(0).max(6)).length(2).optional(), side: z.enum(["left", "right"]).optional(),
+    }), req.body);
     const uid = me(req).id;
     const result = await db.transaction(async (tx) => {
       const [s] = await tx.select({ s: GS, slug: G.slug }).from(GS).innerJoin(G, eq(G.id, GS.gameId)).where(eq(GS.id, id)).for("update", { of: GS });
@@ -157,8 +164,8 @@ export default async function gameRoutes(app: FastifyInstance) {
       const [p] = await tx.select().from(GP).where(and(eq(GP.sessionId, id), eq(GP.userId, uid)));
       if (!p) throw forbidden();
       if (!isTurnBased(s.slug)) throw badRequest("not_multiplayer");
-      let next: TurnState;
-      try { next = engines[s.slug].move(s.s.state as unknown as TurnState, p.seat, move); } catch (e) { throw badRequest((e as Error).message); }
+      let next: BaseState;
+      try { next = engineFor(s.slug).move(s.s.state as unknown as BaseState, p.seat, move); } catch (e) { throw badRequest((e as Error).message); }
       const done = next.winnerSeat !== null || next.draw;
       let winnerId: string | null = null;
       if (next.winnerSeat !== null) {
@@ -171,9 +178,9 @@ export default async function gameRoutes(app: FastifyInstance) {
       return { winnerId };
     });
     if (result.winnerId) await awardAchievement(result.winnerId, "first_win");
-    const v = view(await loadSession(id, uid));
-    for (const p of v.players) emitToUser(p.id, "game:update", v);
-    return { session: v };
+    const y = await loadSession(id, uid);
+    broadcast(y);
+    return { session: view(y) };
   });
   app.post("/game-sessions/:id/resign", { preHandler: requireAuth }, async (req) => {
     const { id } = parse(idParam, req.params);
@@ -182,14 +189,14 @@ export default async function gameRoutes(app: FastifyInstance) {
     const other = x.players.find((p) => p.p.userId !== me(req).id);
     const winnerId = x.s.status === "playing" ? other?.p.userId ?? null : null;
     await db.update(GS).set({ status: x.s.status === "waiting" ? "abandoned" : "finished", finishedAt: new Date(), winnerId }).where(eq(GS.id, id));
-    const v = view(await loadSession(id, me(req).id));
-    for (const p of v.players) emitToUser(p.id, "game:update", v);
-    return { session: v };
+    const y = await loadSession(id, me(req).id);
+    broadcast(y);
+    return { session: view(y) };
   });
   app.get("/game-sessions", { preHandler: requireAuth }, async (req) => {
-    const rows = await db.select({ s: GS, slug: G.slug }).from(GP).innerJoin(GS, eq(GS.id, GP.sessionId)).innerJoin(G, eq(G.id, GS.gameId))
+    const rows = await db.select({ s: GS, slug: G.slug, seat: GP.seat }).from(GP).innerJoin(GS, eq(GS.id, GP.sessionId)).innerJoin(G, eq(G.id, GS.gameId))
       .where(eq(GP.userId, me(req).id)).orderBy(desc(GS.createdAt)).limit(50);
-    return { items: rows.map((r) => ({ ...r.s, game: r.slug })) };
+    return { items: rows.map((r) => ({ ...r.s, state: stateFor(r.slug, r.s.state, r.seat), game: r.slug })) };
   });
 
   // ── لوحات الصدارة ──

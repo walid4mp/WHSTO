@@ -1,4 +1,7 @@
 /** محركات ألعاب يتحكم بها الخادم بالكامل (مضادة للغش: العميل يرسل الحركة فقط) */
+import { chess } from "./chess.js";
+import { domino } from "./domino.js";
+
 export type Board = (number | null)[];
 export interface TurnState { board: Board; turn: number; moves: number; winnerSeat: number | null; draw: boolean }
 
@@ -40,6 +43,19 @@ export const engines = {
       return { board, turn: 1 - seat, moves, winnerSeat: won ? seat : null, draw: !won && moves === 42 };
     },
   },
-} as const;
-export type EngineSlug = keyof typeof engines;
-export const isTurnBased = (slug: string): slug is EngineSlug => slug in engines;
+  chess,
+  domino,
+};
+
+/** الحد الأدنى المشترك بين حالات كل المحركات */
+export interface BaseState { turn: number; winnerSeat: number | null; draw: boolean }
+export interface MoveInput { cell?: number; column?: number; from?: string; to?: string; promotion?: string; action?: "play" | "draw" | "pass"; tile?: number[]; side?: "left" | "right" }
+interface Engine { init(): BaseState; move(s: BaseState, seat: number, m: MoveInput): BaseState; redact?(s: BaseState, seat: number | null): unknown }
+
+export const isTurnBased = (slug: string): boolean => Object.prototype.hasOwnProperty.call(engines, slug);
+export const engineFor = (slug: string): Engine => engines[slug as keyof typeof engines] as unknown as Engine;
+/** حالة اللعبة كما يجب أن يراها لاعب بعينه (يُخفي الأيدي السرية في الدومينو) */
+export const stateFor = (slug: string, state: unknown, seat: number | null): unknown => {
+  const e = isTurnBased(slug) ? engineFor(slug) : null;
+  return e?.redact ? e.redact(state as BaseState, seat) : state;
+};
