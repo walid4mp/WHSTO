@@ -1,0 +1,406 @@
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { and, desc, eq, gt, ilike, inArray, lt, ne, notInArray, or, sql } from "drizzle-orm";
+import { db, schema } from "../db/index.js";
+import { requireAuth, requireVerified, optionalAuth, me } from "../lib/auth.js";
+import { parse, idParam, zUsername, zLocale, likeEscape } from "../lib/validate.js";
+import { badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
+import { areFriends, isBlockedEither, isFollowing, pair, userCard } from "../lib/social.js";
+import { notify } from "../lib/notify.js";
+import { decodeCursor, encodeCursor, pageQuery } from "../lib/pagination.js";
+import { isOnline } from "../lib/realtime.js";
+import { publicMediaUrl } from "../lib/storage.js";
+
+const U = schema.users, F = schema.follows, FR = schema.friendships;
+
+async function getUserBy(where: ReturnType<typeof eq> | ReturnType<typeof sql>) {
+  const [u] = await db.select().from(U).where(and(where, ne(U.status, "deleted"))).limit(1);
+  return u;
+}
+
+async function profileView(u: typeof U.$inferSelect, viewerId: string | null) {
+  const own = viewerId === u.id;
+  let rel = { following: false, followRequested: false, followsYou: false, friendStatus: "none" as string, blockedByYou: false, closeFriend: false };
+  if (viewerId && !own) {
+    const [[f], [fb], [fr], [bl], [cf]] = await Promise.all([
+      db.select({ s: F.status }).from(F).where(and(eq(F.followerId, viewerId), eq(F.followeeId, u.id))),
+      db.select({ s: F.status }).from(F).where(and(eq(F.followerId, u.id), eq(F.followeeId, viewerId), eq(F.status, "accepted"))),
+      db.select().from(FR).where(and(eq(FR.userA, pair(viewerId, u.id)[0]), eq(FR.userB, pair(viewerId, u.id)[1]))),
+      db.select({ x: sql`1` }).from(schema.blocks).where(and(eq(schema.blocks.blockerId, viewerId), eq(schema.blocks.blockedId, u.id))),
+      db.select({ x: sql`1` }).from(schema.closeFriends).where(and(eq(schema.closeFriends.userId, viewerId), eq(schema.closeFriends.friendId, u.id))),
+    ]);
+    rel = {
+      following: f?.s === "accepted", followRequested: f?.s === "pending", followsYou: !!fb,
+      friendStatus: !fr ? "none" : fr.status === "accepted" ? "friends" : fr.requestedBy === viewerId ? "request_sent" : "request_received",
+      blockedByYou: !!bl, closeFriend: !!cf,
+    };
+  }
+  const [settings] = await db.select({ showOnline: schema.userSettings.showOnline, showLastSeen: schema.userSettings.showLastSeen }).from(schema.userSettings).where(eq(schema.userSettings.userId, u.id));
+  const canSeeContent = own || !u.isPrivate || rel.following;
+  // حالة العلاقة العاطفية تظهر فقط بموافقة الطرفين
+  const [love] = await db.select().from(schema.relationships).where(and(
+    or(eq(schema.relationships.userA, u.id), eq(schema.relationships.userB, u.id)), eq(schema.relationships.status, "active"),
+    eq(schema.relationships.publicConsentA, true), eq(schema.relationships.publicConsentB, true))).limit(1);
+  let partner = null;
+  if (love) {
+    const pid = love.userA === u.id ? love.userB : love.userA;
+    [partner] = await db.select(userCard).from(U).where(eq(U.id, pid));
+  }
+  return {
+    id: u.id, username: u.username, displayName: u.displayName, bio: u.bio, avatarUrl: u.avatarUrl, coverUrl: u.coverUrl,
+    website: u.website, verifiedType: u.verifiedType, isVip: u.isVip, isPrivate: u.isPrivate, level: u.level, xp: u.xp,
+    followerCount: u.followerCount, followingCount: u.followingCount, postCount: u.postCount, createdAt: u.createdAt,
+    online: settings?.showOnline !== false ? isOnline(u.id) : null,
+    lastSeenAt: settings?.showLastSeen !== false ? u.lastSeenAt : null,
+    relationship: partner ? { partner, since: love!.since } : null,
+    canSeeContent, ...rel, isSelf: own,
+  };
+}
+
+async function setFollowCounts(followerId: string, followeeId: string, delta: number) {
+  await db.update(U).set({ followingCount: sql`greatest(${U.followingCount} + ${delta}, 0)` }).where(eq(U.id, followerId));
+  await db.update(U).set({ followerCount: sql`greatest(${U.followerCount} + ${delta}, 0)` }).where(eq(U.id, followeeId));
+}
+
+export async function removeFollow(followerId: string, followeeId: string) {
+  const del = await db.delete(F).where(and(eq(F.followerId, followerId), eq(F.followeeId, followeeId))).returning();
+  if (del[0]?.status === "accepted") await setFollowCounts(followerId, followeeId, -1);
+}
+
+export default async function userRoutes(app: FastifyInstance) {
+  app.get("/users/:username", { preHandler: optionalAuth }, async (req) => {
+    const { username } = parse(z.object({ username: z.string().min(1).max(40) }), req.params);
+    const u = /^[0-9a-f-]{36}$/.test(username) ? await getUserBy(eq(U.id, username)) : await getUserBy(sql`lower(${U.username}) = lower(${username})`);
+    if (!u || u.status === "banned") throw notFound("user_not_found");
+    if (req.user && req.user.id !== u.id && (await isBlockedEither(req.user.id, u.id))) {
+      const [b] = await db.select({ x: sql`1` }).from(schema.blocks).where(and(eq(schema.blocks.blockerId, req.user.id), eq(schema.blocks.blockedId, u.id)));
+      if (!b) throw notFound("user_not_found");
+    }
+    return { profile: await profileView(u, req.user?.id ?? null) };
+  });
+
+  app.patch("/me/profile", { preHandler: requireAuth }, async (req) => {
+    const b = parse(z.object({
+      displayName: z.string().trim().min(1).max(64).optional(), bio: z.string().max(500).optional(),
+      website: z.string().url().max(200).nullable().optional(), username: zUsername.optional(),
+      avatarMediaId: z.string().uuid().nullable().optional(), coverMediaId: z.string().uuid().nullable().optional(),
+      isPrivate: z.boolean().optional(), locale: zLocale.optional(),
+    }), req.body);
+    const uid = me(req).id;
+    const patch: Partial<typeof U.$inferInsert> = { updatedAt: new Date() };
+    if (b.displayName !== undefined) patch.displayName = b.displayName;
+    if (b.bio !== undefined) patch.bio = b.bio;
+    if (b.website !== undefined) patch.website = b.website;
+    if (b.isPrivate !== undefined) patch.isPrivate = b.isPrivate;
+    if (b.locale) patch.locale = b.locale;
+    if (b.username) {
+      const [t] = await db.select({ id: U.id }).from(U).where(and(sql`lower(${U.username}) = lower(${b.username})`, ne(U.id, uid)));
+      if (t) throw conflict("username_taken");
+      patch.username = b.username;
+    }
+    for (const [field, col] of [["avatarMediaId", "avatarUrl"], ["coverMediaId", "coverUrl"]] as const) {
+      const mid = b[field];
+      if (mid === null) patch[col] = null;
+      else if (mid) {
+        const [m] = await db.select().from(schema.media).where(and(eq(schema.media.id, mid), eq(schema.media.ownerId, uid), eq(schema.media.kind, "image")));
+        if (!m || m.isPrivate) throw badRequest("invalid_media");
+        patch[col] = publicMediaUrl(m.id, field === "avatarMediaId" ? "md" : "lg");
+      }
+    }
+    const [u] = await db.update(U).set(patch).where(eq(U.id, uid)).returning();
+    // التحويل من خاص إلى عام: قبول طلبات المتابعة المعلقة
+    if (b.isPrivate === false) {
+      const pend = await db.update(F).set({ status: "accepted" }).where(and(eq(F.followeeId, uid), eq(F.status, "pending"))).returning();
+      for (const p of pend) await setFollowCounts(p.followerId, uid, 1);
+    }
+    return { profile: await profileView(u, uid) };
+  });
+
+  app.get("/me/settings", { preHandler: requireAuth }, async (req) => {
+    const [s] = await db.select().from(schema.userSettings).where(eq(schema.userSettings.userId, me(req).id));
+    return { settings: s };
+  });
+  app.patch("/me/settings", { preHandler: requireAuth }, async (req) => {
+    const b = parse(z.object({
+      showOnline: z.boolean(), showLastSeen: z.boolean(), readReceipts: z.boolean(),
+      messagesFrom: z.enum(["everyone", "following", "friends", "none"]), personalization: z.boolean(),
+      sensitiveContentFilter: z.boolean(), shareFriendActivity: z.boolean(), adPersonalization: z.boolean(),
+      notificationPrefs: z.record(z.string(), z.boolean()), interests: z.array(z.string().max(32)).max(30),
+    }).partial(), req.body);
+    const [s] = await db.update(schema.userSettings).set({ ...b, updatedAt: new Date() }).where(eq(schema.userSettings.userId, me(req).id)).returning();
+    return { settings: s };
+  });
+
+  // ── المتابعة ──
+  app.post("/users/:id/follow", { preHandler: requireVerified, config: { rateLimit: { max: 120, timeWindow: "1 hour" } } }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const uid = me(req).id;
+    if (id === uid) throw badRequest("cannot_follow_self");
+    const target = await getUserBy(eq(U.id, id));
+    if (!target) throw notFound();
+    if (await isBlockedEither(uid, id)) throw forbidden("blocked");
+    const status = target.isPrivate ? "pending" : "accepted";
+    const ins = await db.insert(F).values({ followerId: uid, followeeId: id, status }).onConflictDoNothing().returning();
+    if (ins.length && status === "accepted") await setFollowCounts(uid, id, 1);
+    if (ins.length) await notify({ userId: id, type: status === "accepted" ? "follow" : "follow_request", actorId: uid, entityType: "user", entityId: uid });
+    return { status: ins[0]?.status ?? (await db.select({ s: F.status }).from(F).where(and(eq(F.followerId, uid), eq(F.followeeId, id))))[0]?.s };
+  });
+  app.delete("/users/:id/follow", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    await removeFollow(me(req).id, id);
+    return { ok: true };
+  });
+  app.delete("/users/:id/follower", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    await removeFollow(id, me(req).id);
+    return { ok: true };
+  });
+  app.get("/me/follow-requests", { preHandler: requireAuth }, async (req) => {
+    const rows = await db.select({ ...userCard, requestedAt: F.createdAt }).from(F).innerJoin(U, eq(U.id, F.followerId))
+      .where(and(eq(F.followeeId, me(req).id), eq(F.status, "pending"))).orderBy(desc(F.createdAt)).limit(200);
+    return { items: rows };
+  });
+  app.post("/me/follow-requests/:id/:action", { preHandler: requireAuth }, async (req) => {
+    const { id, action } = parse(z.object({ id: z.string().uuid(), action: z.enum(["accept", "decline"]) }), req.params);
+    const uid = me(req).id;
+    if (action === "accept") {
+      const r = await db.update(F).set({ status: "accepted" }).where(and(eq(F.followerId, id), eq(F.followeeId, uid), eq(F.status, "pending"))).returning();
+      if (!r.length) throw notFound();
+      await setFollowCounts(id, uid, 1);
+      await notify({ userId: id, type: "follow", actorId: uid, entityType: "user", entityId: uid, data: { accepted: true } });
+    } else await db.delete(F).where(and(eq(F.followerId, id), eq(F.followeeId, uid), eq(F.status, "pending")));
+    return { ok: true };
+  });
+
+  const listFollows = (dir: "followers" | "following") => async (req: import("fastify").FastifyRequest) => {
+    const { id } = parse(idParam, req.params);
+    const q = parse(pageQuery, req.query);
+    const target = await getUserBy(eq(U.id, id));
+    if (!target) throw notFound();
+    const viewer = req.user?.id ?? null;
+    if (target.isPrivate && viewer !== id && !(viewer && (await isFollowing(viewer, id)))) throw forbidden("private_account");
+    const c = decodeCursor(q.cursor);
+    const joinCol = dir === "followers" ? F.followerId : F.followeeId;
+    const whereCol = dir === "followers" ? F.followeeId : F.followerId;
+    const rows = await db.select({ ...userCard, createdAt: F.createdAt }).from(F).innerJoin(U, eq(U.id, joinCol))
+      .where(and(eq(whereCol, id), eq(F.status, "accepted"), ne(U.status, "deleted"),
+        c ? or(lt(F.createdAt, c.date), and(eq(F.createdAt, c.date), lt(U.id, c.id))) : undefined))
+      .orderBy(desc(F.createdAt), desc(U.id)).limit(q.limit + 1);
+    const items = rows.slice(0, q.limit);
+    return { items, nextCursor: rows.length > q.limit ? encodeCursor(items[items.length - 1].createdAt, items[items.length - 1].id) : null };
+  };
+  app.get("/users/:id/followers", { preHandler: optionalAuth }, listFollows("followers"));
+  app.get("/users/:id/following", { preHandler: optionalAuth }, listFollows("following"));
+
+  // ── الحظر والكتم ──
+  app.post("/users/:id/block", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const uid = me(req).id;
+    if (id === uid) throw badRequest("cannot_block_self");
+    await db.insert(schema.blocks).values({ blockerId: uid, blockedId: id }).onConflictDoNothing();
+    await removeFollow(uid, id); await removeFollow(id, uid);
+    const [a, b] = pair(uid, id);
+    await db.delete(FR).where(and(eq(FR.userA, a), eq(FR.userB, b)));
+    await db.delete(schema.closeFriends).where(or(and(eq(schema.closeFriends.userId, uid), eq(schema.closeFriends.friendId, id)), and(eq(schema.closeFriends.userId, id), eq(schema.closeFriends.friendId, uid))));
+    return { ok: true };
+  });
+  app.delete("/users/:id/block", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    await db.delete(schema.blocks).where(and(eq(schema.blocks.blockerId, me(req).id), eq(schema.blocks.blockedId, id)));
+    return { ok: true };
+  });
+  app.get("/me/blocks", { preHandler: requireAuth }, async (req) => {
+    return { items: await db.select(userCard).from(schema.blocks).innerJoin(U, eq(U.id, schema.blocks.blockedId)).where(eq(schema.blocks.blockerId, me(req).id)) };
+  });
+  app.post("/users/:id/mute", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    await db.insert(schema.mutes).values({ userId: me(req).id, mutedId: id }).onConflictDoNothing();
+    return { ok: true };
+  });
+  app.delete("/users/:id/mute", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    await db.delete(schema.mutes).where(and(eq(schema.mutes.userId, me(req).id), eq(schema.mutes.mutedId, id)));
+    return { ok: true };
+  });
+
+  // ── الأصدقاء ──
+  app.post("/friends/:id/request", { preHandler: requireVerified, config: { rateLimit: { max: 60, timeWindow: "1 hour" } } }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const uid = me(req).id;
+    if (id === uid) throw badRequest("cannot_friend_self");
+    if (!(await getUserBy(eq(U.id, id)))) throw notFound();
+    if (await isBlockedEither(uid, id)) throw forbidden("blocked");
+    const [a, b] = pair(uid, id);
+    const [existing] = await db.select().from(FR).where(and(eq(FR.userA, a), eq(FR.userB, b)));
+    if (existing) {
+      if (existing.status === "pending" && existing.requestedBy !== uid) {
+        await db.update(FR).set({ status: "accepted", acceptedAt: new Date() }).where(and(eq(FR.userA, a), eq(FR.userB, b)));
+        await notify({ userId: id, type: "friend_accept", actorId: uid, entityType: "user", entityId: uid });
+        return { status: "friends" };
+      }
+      return { status: existing.status === "accepted" ? "friends" : "request_sent" };
+    }
+    await db.insert(FR).values({ userA: a, userB: b, requestedBy: uid });
+    await notify({ userId: id, type: "friend_request", actorId: uid, entityType: "user", entityId: uid });
+    return { status: "request_sent" };
+  });
+  app.post("/friends/:id/accept", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const uid = me(req).id;
+    const [a, b] = pair(uid, id);
+    const r = await db.update(FR).set({ status: "accepted", acceptedAt: new Date() })
+      .where(and(eq(FR.userA, a), eq(FR.userB, b), eq(FR.status, "pending"), eq(FR.requestedBy, id))).returning();
+    if (!r.length) throw notFound("no_pending_request");
+    await notify({ userId: id, type: "friend_accept", actorId: uid, entityType: "user", entityId: uid });
+    return { status: "friends" };
+  });
+  app.delete("/friends/:id", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const [a, b] = pair(me(req).id, id);
+    await db.delete(FR).where(and(eq(FR.userA, a), eq(FR.userB, b)));
+    return { ok: true };
+  });
+  app.get("/friends", { preHandler: requireAuth }, async (req) => {
+    const uid = me(req).id;
+    const rows = await db.select({ ...userCard, since: FR.acceptedAt, lastSeenAt: U.lastSeenAt, birthDate: U.birthDate }).from(FR)
+      .innerJoin(U, sql`${U.id} = CASE WHEN ${FR.userA} = ${uid} THEN ${FR.userB} ELSE ${FR.userA} END`)
+      .where(and(or(eq(FR.userA, uid), eq(FR.userB, uid)), eq(FR.status, "accepted"), ne(U.status, "deleted")))
+      .orderBy(U.displayName).limit(2000);
+    return { items: rows.map(({ birthDate, ...r }) => ({ ...r, online: isOnline(r.id) })) };
+  });
+  app.get("/friends/requests", { preHandler: requireAuth }, async (req) => {
+    const uid = me(req).id;
+    const rows = await db.select({ ...userCard, requestedBy: FR.requestedBy, createdAt: FR.createdAt }).from(FR)
+      .innerJoin(U, sql`${U.id} = CASE WHEN ${FR.userA} = ${uid} THEN ${FR.userB} ELSE ${FR.userA} END`)
+      .where(and(or(eq(FR.userA, uid), eq(FR.userB, uid)), eq(FR.status, "pending"))).orderBy(desc(FR.createdAt));
+    return { incoming: rows.filter((r) => r.requestedBy !== uid), outgoing: rows.filter((r) => r.requestedBy === uid) };
+  });
+  app.get("/friends/birthdays", { preHandler: requireAuth }, async (req) => {
+    const uid = me(req).id;
+    // أعياد الميلاد خلال 30 يوماً (اليوم والشهر فقط، دون كشف السنة)
+    const rows = await db.execute(sql`
+      SELECT u.id, u.username, u.display_name AS "displayName", u.avatar_url AS "avatarUrl",
+        to_char(u.birth_date, 'MM-DD') AS day,
+        ((make_date(extract(year from now())::int + CASE WHEN to_char(u.birth_date,'MM-DD') < to_char(now(),'MM-DD') THEN 1 ELSE 0 END,
+          extract(month from u.birth_date)::int, LEAST(extract(day from u.birth_date)::int, 28)) - current_date)) AS "inDays"
+      FROM friendships f JOIN users u ON u.id = CASE WHEN f.user_a = ${uid} THEN f.user_b ELSE f.user_a END
+      WHERE (f.user_a = ${uid} OR f.user_b = ${uid}) AND f.status = 'accepted' AND u.birth_date IS NOT NULL AND u.status = 'active'
+      ORDER BY "inDays" LIMIT 50`);
+    return { items: rows.rows.filter((r) => Number(r.inDays) <= 30) };
+  });
+
+  // مجموعات الأصدقاء
+  app.get("/friend-groups", { preHandler: requireAuth }, async (req) => {
+    const groups = await db.select().from(schema.friendGroups).where(eq(schema.friendGroups.ownerId, me(req).id));
+    const members = groups.length ? await db.select({ groupId: schema.friendGroupMembers.groupId, ...userCard }).from(schema.friendGroupMembers)
+      .innerJoin(U, eq(U.id, schema.friendGroupMembers.userId)).where(inArray(schema.friendGroupMembers.groupId, groups.map((g) => g.id))) : [];
+    return { items: groups.map((g) => ({ ...g, members: members.filter((m) => m.groupId === g.id) })) };
+  });
+  app.post("/friend-groups", { preHandler: requireAuth }, async (req) => {
+    const b = parse(z.object({ name: z.string().trim().min(1).max(60), memberIds: z.array(z.string().uuid()).max(200).default([]) }), req.body);
+    const uid = me(req).id;
+    for (const m of b.memberIds) if (!(await areFriends(uid, m))) throw badRequest("not_a_friend");
+    const [g] = await db.insert(schema.friendGroups).values({ ownerId: uid, name: b.name }).returning();
+    if (b.memberIds.length) await db.insert(schema.friendGroupMembers).values(b.memberIds.map((userId) => ({ groupId: g.id, userId })));
+    return { group: g };
+  });
+  app.delete("/friend-groups/:id", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    await db.delete(schema.friendGroups).where(and(eq(schema.friendGroups.id, id), eq(schema.friendGroups.ownerId, me(req).id)));
+    return { ok: true };
+  });
+
+  // الأصدقاء المقربون
+  app.get("/me/close-friends", { preHandler: requireAuth }, async (req) => ({
+    items: await db.select(userCard).from(schema.closeFriends).innerJoin(U, eq(U.id, schema.closeFriends.friendId)).where(eq(schema.closeFriends.userId, me(req).id)),
+  }));
+  app.put("/me/close-friends/:id", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    if (id === me(req).id) throw badRequest("invalid");
+    await db.insert(schema.closeFriends).values({ userId: me(req).id, friendId: id }).onConflictDoNothing();
+    return { ok: true };
+  });
+  app.delete("/me/close-friends/:id", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    await db.delete(schema.closeFriends).where(and(eq(schema.closeFriends.userId, me(req).id), eq(schema.closeFriends.friendId, id)));
+    return { ok: true };
+  });
+
+  // ── البحث والاقتراحات ──
+  app.get("/search/users", { preHandler: optionalAuth }, async (req) => {
+    const q = parse(z.object({ q: z.string().trim().min(1).max(64), limit: z.coerce.number().min(1).max(50).default(20), verified: z.enum(["true", "false"]).optional() }), req.query);
+    const term = q.q.replace(/^@/, "").toLowerCase();
+    const viewer = req.user?.id;
+    const rows = await db.select({ ...userCard, followerCount: U.followerCount }).from(U).where(and(
+      eq(U.status, "active"),
+      or(ilike(U.username, `%${likeEscape(term)}%`), ilike(U.displayName, `%${likeEscape(term)}%`)),
+      q.verified === "true" ? sql`${U.verifiedType} IS NOT NULL` : undefined,
+      viewer ? sql`NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = ${U.id} AND b.blocked_id = ${viewer}) OR (b.blocker_id = ${viewer} AND b.blocked_id = ${U.id}))` : undefined,
+    )).orderBy(sql`(lower(${U.username}) = ${term}) DESC`, sql`similarity(lower(${U.username}) || ' ' || lower(${U.displayName}), ${term}) DESC`, desc(U.followerCount)).limit(q.limit);
+    return { items: rows };
+  });
+
+  app.get("/suggestions/users", { preHandler: requireAuth }, async (req) => {
+    const uid = me(req).id;
+    // أصدقاء الأصدقاء ومتابَعو المتابَعين، ثم الحسابات الرائجة. شفافية: نعيد سبب الاقتراح.
+    const rows = await db.execute(sql`
+      WITH mine AS (SELECT followee_id AS id FROM follows WHERE follower_id = ${uid} AND status='accepted'),
+      cand AS (
+        SELECT f2.followee_id AS id, count(*)::int AS score, 'followed_by_people_you_follow' AS reason
+        FROM follows f1 JOIN follows f2 ON f2.follower_id = f1.followee_id AND f2.status='accepted'
+        WHERE f1.follower_id = ${uid} AND f1.status='accepted' GROUP BY f2.followee_id
+        UNION ALL
+        SELECT id, 0, 'popular' FROM (SELECT id FROM users WHERE status='active' ORDER BY follower_count DESC LIMIT 50) p
+      )
+      SELECT u.id, u.username, u.display_name AS "displayName", u.avatar_url AS "avatarUrl", u.verified_type AS "verifiedType",
+        u.follower_count AS "followerCount", max(c.score) AS score, (array_agg(c.reason ORDER BY c.score DESC))[1] AS reason
+      FROM cand c JOIN users u ON u.id = c.id
+      WHERE u.id <> ${uid} AND u.status='active' AND u.id NOT IN (SELECT id FROM mine)
+        AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id=u.id AND b.blocked_id=${uid}) OR (b.blocker_id=${uid} AND b.blocked_id=u.id))
+      GROUP BY u.id ORDER BY max(c.score) DESC, u.follower_count DESC LIMIT 20`);
+    return { items: rows.rows };
+  });
+
+  // ── الإبلاغ ──
+  app.post("/reports", { preHandler: requireAuth, config: { rateLimit: { max: 30, timeWindow: "1 hour" } } }, async (req) => {
+    const b = parse(z.object({
+      targetType: z.enum(["user", "post", "comment", "message", "story", "live", "community", "ad", "channel_message"]),
+      targetId: z.string().uuid(),
+      reason: z.enum(["spam", "harassment", "hate", "violence", "nudity", "self_harm", "misinformation", "scam", "impersonation", "minor_safety", "ip_violation", "other"]),
+      details: z.string().max(2000).default(""),
+    }), req.body);
+    const [r] = await db.insert(schema.reports).values({ ...b, reporterId: me(req).id }).returning({ id: schema.reports.id });
+    return { id: r.id };
+  });
+
+  // ── رموز الإشعارات الفورية ──
+  app.post("/me/push-tokens", { preHandler: requireAuth }, async (req) => {
+    const b = parse(z.object({ token: z.string().min(10).max(4096), platform: z.enum(["android", "ios", "web"]) }), req.body);
+    await db.insert(schema.pushTokens).values({ ...b, userId: me(req).id }).onConflictDoUpdate({ target: schema.pushTokens.token, set: { userId: me(req).id, platform: b.platform } });
+    return { ok: true };
+  });
+  // عند تسجيل الخروج: يتوقف هذا الجهاز عن تلقي إشعارات الحساب
+  app.delete("/me/push-tokens", { preHandler: requireAuth }, async (req) => {
+    const b = parse(z.object({ token: z.string().min(10).max(4096) }), req.body);
+    await db.delete(schema.pushTokens).where(and(eq(schema.pushTokens.token, b.token), eq(schema.pushTokens.userId, me(req).id)));
+    return { ok: true };
+  });
+
+  // ── تصدير البيانات (حق الوصول) ──
+  app.get("/me/export", { preHandler: requireAuth, config: { rateLimit: { max: 3, timeWindow: "1 hour" } } }, async (req) => {
+    const uid = me(req).id;
+    const [user] = await db.select().from(U).where(eq(U.id, uid));
+    const { passwordHash, totpSecretEnc, recoveryCodesHash, ...safeUser } = user;
+    const [settings, posts, comments, following, followers, txs, sessions, msgs] = await Promise.all([
+      db.select().from(schema.userSettings).where(eq(schema.userSettings.userId, uid)),
+      db.select().from(schema.posts).where(eq(schema.posts.authorId, uid)),
+      db.select().from(schema.comments).where(eq(schema.comments.authorId, uid)),
+      db.select().from(F).where(eq(F.followerId, uid)),
+      db.select().from(F).where(eq(F.followeeId, uid)),
+      db.select().from(schema.walletTransactions).where(eq(schema.walletTransactions.userId, uid)),
+      db.select({ id: schema.sessions.id, deviceName: schema.sessions.deviceName, createdAt: schema.sessions.createdAt, ip: schema.sessions.ip }).from(schema.sessions).where(eq(schema.sessions.userId, uid)),
+      db.select().from(schema.messages).where(eq(schema.messages.senderId, uid)),
+    ]);
+    return { exportedAt: new Date().toISOString(), user: safeUser, settings, posts, comments, following, followers, walletTransactions: txs, sessions, sentMessages: msgs };
+  });
+}

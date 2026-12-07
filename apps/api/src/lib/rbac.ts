@@ -1,0 +1,38 @@
+import type { FastifyReply, FastifyRequest } from "fastify";
+import { requireAuth } from "./auth.js";
+import { forbidden } from "./errors.js";
+
+/** مصفوفة صلاحيات أدوار الإدارة */
+export const PERMISSIONS = [
+  "dashboard.view", "users.view", "users.manage", "users.ban", "users.roles", "users.vip",
+  "content.view", "content.moderate", "content.feature", "reports.handle",
+  "live.monitor", "live.moderate",
+  "finance.view", "finance.manage", "finance.refund", "payouts.manage",
+  "gifts.manage", "stickers.manage", "competitions.manage",
+  "verification.view", "verification.decide", "verification.documents",
+  "promotions.review", "ads.view", "ads.manage", "ads.review",
+  "ai.view", "ai.manage",
+  "site.manage", "flags.manage", "audit.view", "announcements.manage",
+] as const;
+export type Permission = (typeof PERMISSIONS)[number];
+
+const ROLE_PERMS: Record<string, readonly Permission[]> = {
+  super_admin: PERMISSIONS,
+  admin: PERMISSIONS.filter((p) => p !== "users.roles"),
+  moderator: ["dashboard.view", "users.view", "users.ban", "content.view", "content.moderate", "reports.handle", "live.monitor", "live.moderate"],
+  support: ["dashboard.view", "users.view", "content.view", "reports.handle", "finance.view", "verification.view"],
+  finance_manager: ["dashboard.view", "users.view", "finance.view", "finance.manage", "finance.refund", "payouts.manage", "gifts.manage", "audit.view"],
+  ads_manager: ["dashboard.view", "users.view", "promotions.review", "ads.view", "ads.manage", "ads.review", "content.view"],
+  verification_manager: ["dashboard.view", "users.view", "verification.view", "verification.decide", "verification.documents"],
+  content_manager: ["dashboard.view", "content.view", "content.moderate", "content.feature", "stickers.manage", "competitions.manage", "site.manage", "announcements.manage", "reports.handle"],
+};
+
+export const permissionsFor = (role: string | null | undefined): Permission[] => (role ? [...(ROLE_PERMS[role] ?? [])] : []);
+export const hasPermission = (role: string | null | undefined, p: Permission) => !!role && (ROLE_PERMS[role] ?? []).includes(p);
+
+export function requirePermission(p: Permission) {
+  return async (req: FastifyRequest, reply: FastifyReply) => {
+    await requireAuth(req, reply);
+    if (!hasPermission(req.user!.adminRole, p)) throw forbidden("missing_permission", p);
+  };
+}

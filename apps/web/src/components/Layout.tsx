@@ -1,0 +1,84 @@
+import { Suspense, useEffect, useState } from "react";
+import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
+import { useI18n, LOCALES, type Locale } from "../lib/i18n";
+import { useAuth } from "../lib/auth";
+import { api } from "../lib/api";
+import { getSocket, closeSocket } from "../lib/realtime";
+import { Icon } from "./Icon";
+import { Avatar, Loading, useToast } from "./ui";
+
+export function Brand() {
+  return <Link to="/" className="brand"><img src="/brand/whsto-icon-64.png" alt="" width={36} height={36} /><span>WHSTO</span></Link>;
+}
+export function LangSelect() {
+  const { locale, setLocale, t } = useI18n();
+  return (
+    <select className="select" aria-label={t("common.language")} value={locale} onChange={(e) => setLocale(e.target.value as Locale)} style={{ height: 36, width: "auto", padding: "0 8px" }}>
+      {LOCALES.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
+    </select>
+  );
+}
+
+export default function Layout() {
+  const { t } = useI18n();
+  const { user, logout } = useAuth();
+  const nav = useNavigate();
+  const toast = useToast();
+  const [unread, setUnread] = useState({ notif: 0, msg: 0 });
+
+  useEffect(() => {
+    if (!user) return;
+    let alive = true;
+    const load = () => Promise.all([api<{ count: number }>("/notifications/unread-count"), api<{ items: Array<{ unread: number }> }>("/conversations")])
+      .then(([n, c]) => alive && setUnread({ notif: n.count, msg: c.items.reduce((s, x) => s + (x.unread > 0 ? 1 : 0), 0) })).catch(() => {});
+    load();
+    const s = getSocket();
+    const onNotif = () => setUnread((u) => ({ ...u, notif: u.notif + 1 }));
+    const onMsg = () => load();
+    const onCall = (p: { from?: { displayName?: string } }) => toast(`${t("messages.call")} — ${p.from?.displayName ?? ""}`);
+    s?.on("notification", onNotif); s?.on("message:new", onMsg); s?.on("call:incoming", onCall);
+    const iv = setInterval(load, 60_000);
+    return () => { alive = false; clearInterval(iv); s?.off("notification", onNotif); s?.off("message:new", onMsg); s?.off("call:incoming", onCall); };
+  }, [user, t, toast]);
+
+  const links: Array<[string, string, string, number?]> = [
+    ["/home", "home", t("nav.home")], ["/explore", "search", t("nav.explore")], ["/reels", "reels", t("nav.reels")],
+    ["/messages", "chat", t("nav.messages"), unread.msg], ["/notifications", "bell", t("nav.notifications"), unread.notif],
+    ["/communities", "users", t("nav.communities")], ["/live", "live", t("nav.live")], ["/games", "game", t("nav.games")],
+    ["/wallet", "wallet", t("nav.wallet")], ["/love", "heart", t("nav.love")], ["/ai", "spark", t("nav.ai")],
+    ["/creator", "chart", t("nav.creator")], ["/ads", "megaphone", t("nav.ads")], ["/settings", "settings", t("nav.settings")],
+  ];
+  if (user?.adminRole) links.push(["/admin", "shield", t("nav.admin")]);
+  const doLogout = async () => { closeSocket(); await logout(); nav("/"); };
+
+  return (
+    <div className="shell">
+      <aside className="sidenav" aria-label="main">
+        <Brand />
+        <nav style={{ display: "grid", gap: 2, overflowY: "auto" }}>
+          {links.map(([to, icon, label, count]) => (
+            <NavLink key={to} to={to} className={({ isActive }) => `navlink ${isActive ? "active" : ""}`} onClick={() => to === "/notifications" && setUnread((u) => ({ ...u, notif: 0 }))}>
+              <Icon name={icon} /> <span>{label}</span>{count ? <span className="count">{count > 99 ? "99+" : count}</span> : null}
+            </NavLink>
+          ))}
+        </nav>
+        <div style={{ marginTop: "auto", display: "grid", gap: 8 }}>
+          {user && <Link to={`/u/${user.username}`} className="navlink"><Avatar src={user.avatarUrl} name={user.displayName} size={28} /><span className="ellipsis">{user.displayName}</span></Link>}
+          <div className="row between"><LangSelect /><button className="icon-btn" onClick={doLogout} aria-label={t("nav.logout")} title={t("nav.logout")}><Icon name="logout" /></button></div>
+        </div>
+      </aside>
+      <div className="main">
+        <header className="topbar">
+          <Brand />
+          <div className="row"><Link to="/notifications" className="icon-btn" aria-label={t("nav.notifications")}><Icon name="bell" />{unread.notif > 0 && <span className="dot" style={{ position: "absolute", marginTop: -14, marginInlineStart: 14 }} />}</Link><Link to="/settings" className="icon-btn" aria-label={t("nav.settings")}><Icon name="settings" /></Link></div>
+        </header>
+        <Suspense fallback={<main className="page"><Loading lines={2} /></main>}><Outlet /></Suspense>
+        <nav className="bottomnav" aria-label="mobile">
+          {[["/home", "home"], ["/explore", "search"], ["/reels", "reels"], ["/messages", "chat"], [`/u/${user?.username ?? ""}`, "user"]].map(([to, icon]) => (
+            <NavLink key={icon} to={to} className={({ isActive }) => (isActive ? "active" : "")} aria-label={icon}><Icon name={icon} />{icon === "chat" && unread.msg > 0 && <span className="dot" style={{ position: "absolute", top: 14, marginInlineStart: 18 }} />}</NavLink>
+          ))}
+        </nav>
+      </div>
+    </div>
+  );
+}

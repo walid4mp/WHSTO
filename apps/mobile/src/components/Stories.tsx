@@ -1,0 +1,68 @@
+import { useCallback, useState, type ReactNode } from "react";
+import { Pressable, ScrollView, View } from "react-native";
+import { router, useFocusEffect } from "expo-router";
+import { LinearGradient } from "expo-linear-gradient";
+import { api } from "../lib/api";
+import { useAuth } from "../lib/auth";
+import { useI18n } from "../lib/i18n";
+import { C, G, S } from "../lib/theme";
+import { Avatar, Skeleton, Txt } from "./ui";
+import { Icon } from "./Icon";
+
+export type Story = Record<string, any> & { id: string; type: "image" | "video" | "text"; seen: boolean; createdAt: string };
+export type StoryGroup = { author: { id: string; username: string; displayName: string; avatarUrl: string | null; verifiedType?: string | null }; stories: Story[]; hasUnseen: boolean; isSelf: boolean };
+
+/** آخر نسخة من شريط القصص — يقرؤها العارض حتى ينتقل بين الحسابات بنفس الترتيب */
+let cache: StoryGroup[] = [];
+export const storyCache = {
+  get: () => cache,
+  /** تعليم قصة كمشاهدة (نسخة جديدة من البيانات بدل التعديل في المكان) */
+  markSeen(storyId: string) {
+    cache = cache.map((g) => (g.stories.some((s) => s.id === storyId) ? { ...g, stories: g.stories.map((s) => (s.id === storyId ? { ...s, seen: true } : s)), hasUnseen: g.stories.some((s) => s.id !== storyId && !s.seen) } : g));
+    return cache;
+  },
+  remove(storyId: string) {
+    cache = cache.map((g) => ({ ...g, stories: g.stories.filter((s) => s.id !== storyId) })).filter((g) => g.stories.length);
+    return cache;
+  },
+};
+export async function fetchStories() {
+  const r = await api<{ items: StoryGroup[] }>("/stories/feed");
+  cache = r.items;
+  return r.items;
+}
+
+/** شريط القصص أعلى الرئيسية: "قصتك" أولاً ثم الحسابات غير المشاهدة */
+export function StoriesRow() {
+  const { t, rtl } = useI18n();
+  const { user } = useAuth();
+  const [groups, setGroups] = useState<StoryGroup[] | null>(null);
+  const load = useCallback(() => { fetchStories().then(setGroups).catch(() => setGroups((g) => g ?? [])); }, []);
+  // يُحمَّل عند ظهور الشاشة، ويتحدّث عند العودة من العارض أو بعد نشر قصة
+  useFocusEffect(load);
+  const mine = groups?.find((g) => g.isSelf);
+  const others = groups?.filter((g) => !g.isSelf) ?? [];
+  const bubble = (key: string, label: string, onPress: () => void, avatar: ReactNode) => (
+    <Pressable key={key} onPress={onPress} accessibilityRole="button" accessibilityLabel={label} style={{ alignItems: "center", width: 74, gap: 6 }}>
+      {avatar}
+      <Txt variant="faint" numberOfLines={1} style={{ color: C.text, maxWidth: 72 }}>{label}</Txt>
+    </Pressable>
+  );
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ direction: rtl ? "rtl" : "ltr", flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: S(1.5), paddingVertical: S(1), gap: S(0.5) }}>
+      {bubble("me", t("stories.yours"), () => (mine ? router.push(`/story/${mine.author.id}`) : router.push("/story-new")), (
+        <View>
+          <Avatar uri={user?.avatarUrl} name={user?.displayName} size={64} ring={mine ? (mine.hasUnseen ? "story" : "seen") : undefined} />
+          <Pressable onPress={() => router.push("/story-new")} accessibilityRole="button" accessibilityLabel={t("stories.add")} hitSlop={8} style={{ position: "absolute", bottom: -2, end: -2 }}>
+            <LinearGradient colors={G.primary} style={{ width: 24, height: 24, borderRadius: 12, alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: C.bg }}>
+              <Icon name="plus" size={14} color="#fff" />
+            </LinearGradient>
+          </Pressable>
+        </View>
+      ))}
+      {groups === null
+        ? [0, 1, 2, 3].map((i) => <View key={i} style={{ alignItems: "center", width: 74, gap: 6 }}><Skeleton width={64} height={64} radius={32} /><Skeleton width={48} height={10} /></View>)
+        : others.map((g) => bubble(g.author.id, g.author.displayName, () => router.push(`/story/${g.author.id}`), <Avatar uri={g.author.avatarUrl} name={g.author.displayName} size={64} ring={g.hasUnseen ? "story" : "seen"} />))}
+    </ScrollView>
+  );
+}

@@ -1,0 +1,523 @@
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { z } from "zod";
+import { and, desc, eq, inArray, isNull, lt, or, sql, ne } from "drizzle-orm";
+import { db, schema } from "../db/index.js";
+import { requireAuth, requireVerified, optionalAuth, me } from "../lib/auth.js";
+import { parse, idParam } from "../lib/validate.js";
+import { badRequest, forbidden, notFound } from "../lib/errors.js";
+import { canViewPostSql, isBlockedEither, addXp, userCard } from "../lib/social.js";
+import { attachTags, hydratePosts, type PostRow } from "../lib/posts.js";
+import { notify } from "../lib/notify.js";
+import { decodeCursor, encodeCursor, pageQuery } from "../lib/pagination.js";
+import { hasPermission } from "../lib/rbac.js";
+import { injectSponsored } from "../lib/ads.js";
+import { moderateText } from "../lib/moderation.js";
+
+const P = schema.posts, C = schema.comments, R = schema.reactions;
+const REACTIONS = ["like", "love", "haha", "wow", "sad", "angry", "fire", "clap"] as const;
+
+const createSchema = z.object({
+  type: z.enum(["text", "photo", "video", "poll", "reel"]),
+  body: z.string().max(5000).default(""),
+  mediaIds: z.array(z.string().uuid()).max(10).default([]),
+  altTexts: z.array(z.string().max(300)).max(10).optional(),
+  visibility: z.enum(["public", "followers", "friends", "close_friends", "private"]).default("public"),
+  poll: z.object({ question: z.string().trim().min(1).max(300), options: z.array(z.string().trim().min(1).max(100)).min(2).max(6), durationHours: z.number().int().min(1).max(168).default(24), multiple: z.boolean().default(false) }).optional(),
+  quoteOfId: z.string().uuid().optional(),
+  communityId: z.string().uuid().optional(),
+  status: z.enum(["published", "draft", "scheduled"]).default("published"),
+  scheduledAt: z.string().datetime().optional(),
+  allowComments: z.boolean().default(true),
+  allowDownload: z.boolean().default(true),
+  allowDuet: z.boolean().default(true),
+  audioTitle: z.string().max(120).optional(),
+  captionsVtt: z.string().max(100_000).optional(),
+  coverMediaId: z.string().uuid().optional(),
+  location: z.string().max(120).optional(),
+  isSensitive: z.boolean().default(false),
+});
+
+async function loadVisiblePost(id: string, viewerId: string | null) {
+  const [p] = await db.select().from(P).where(and(eq(P.id, id), isNull(P.deletedAt),
+    or(eq(P.status, "published"), viewerId ? eq(P.authorId, viewerId) : sql`false`), canViewPostSql(viewerId)));
+  if (!p) throw notFound("post_not_found");
+  return p;
+}
+
+export async function publishSideEffects(p: PostRow) {
+  void import("../lib/ai.js").then((m) => m.aiModerateAsync("post", p.id, p.body));
+  await db.update(schema.users).set({ postCount: sql`${schema.users.postCount} + 1` }).where(eq(schema.users.id, p.authorId));
+  const mentioned = await attachTags(p.id, p.authorId, p.body);
+  for (const uid of mentioned) await notify({ userId: uid, type: "mention", actorId: p.authorId, entityType: "post", entityId: p.id });
+  await addXp(p.authorId, p.type === "reel" ? 15 : 10, "post_published", p.id);
+}
+
+function cursorWhere(q: { cursor?: string }, col = P.publishedAt) {
+  const c = decodeCursor(q.cursor);
+  return c ? or(lt(col, c.date), and(eq(col, c.date), lt(P.id, c.id))) : undefined;
+}
+function pageOut<T extends PostRow>(rows: T[], limit: number) {
+  const items = rows.slice(0, limit);
+  const last = items[items.length - 1];
+  return { rows: items, nextCursor: rows.length > limit && last ? encodeCursor(last.publishedAt ?? last.createdAt, last.id) : null };
+}
+const mutedSql = (viewer: string) => sql`NOT EXISTS (SELECT 1 FROM mutes m WHERE m.user_id = ${viewer} AND m.muted_id = ${P.authorId})`;
+
+export default async function postRoutes(app: FastifyInstance) {
+  // ── إنشاء منشور ──
+  app.post("/posts", { preHandler: requireVerified, config: { rateLimit: { max: 60, timeWindow: "1 hour" } } }, async (req) => {
+    const b = parse(createSchema, req.body);
+    const uid = me(req).id;
+    const mediaRows = b.mediaIds.length ? await db.select().from(schema.media).where(and(inArray(schema.media.id, b.mediaIds), eq(schema.media.ownerId, uid))) : [];
+    if (mediaRows.length !== b.mediaIds.length) throw badRequest("invalid_media");
+    if (mediaRows.some((m) => m.status !== "ready")) throw badRequest("media_not_ready");
+    if (mediaRows.some((m) => m.isPrivate)) throw badRequest("invalid_media");
+    const kinds = mediaRows.map((m) => m.kind);
+    if (b.type === "text" && (kinds.length || !b.body.trim())) throw badRequest("text_post_requires_body_only");
+    if (b.type === "photo" && (!kinds.length || kinds.some((k) => k !== "image"))) throw badRequest("photo_post_requires_images");
+    if ((b.type === "video" || b.type === "reel") && (kinds.length !== 1 || kinds[0] !== "video")) throw badRequest("video_post_requires_one_video");
+    if (b.type === "reel" && (mediaRows[0].durationMs ?? 0) > 180_000) throw badRequest("reel_too_long");
+    if (b.type === "poll" && (!b.poll || kinds.length)) throw badRequest("poll_required");
+    if (b.status === "scheduled") {
+      if (!b.scheduledAt || new Date(b.scheduledAt) <= new Date()) throw badRequest("invalid_schedule");
+      if (new Date(b.scheduledAt).getTime() > Date.now() + 90 * 86400_000) throw badRequest("invalid_schedule");
+    }
+    if (b.quoteOfId) await loadVisiblePost(b.quoteOfId, uid);
+    if (b.communityId) {
+      const [m] = await db.select().from(schema.communityMembers).where(and(eq(schema.communityMembers.communityId, b.communityId), eq(schema.communityMembers.userId, uid), eq(schema.communityMembers.status, "member")));
+      if (!m) throw forbidden("not_a_member");
+    }
+    const mod = await moderateText(b.body + " " + (b.poll?.question ?? ""), uid);
+    if (mod.blocked) throw badRequest("content_policy_violation", mod.reason ?? undefined);
+    const now = new Date();
+    const post = await db.transaction(async (tx) => {
+      const [p] = await tx.insert(P).values({
+        authorId: uid, type: b.type, body: b.body, visibility: b.visibility, status: b.status,
+        scheduledAt: b.scheduledAt ? new Date(b.scheduledAt) : null, publishedAt: b.status === "published" ? now : null,
+        quoteOfId: b.quoteOfId, communityId: b.communityId, allowComments: b.allowComments, allowDownload: b.allowDownload,
+        allowDuet: b.allowDuet, audioTitle: b.audioTitle, captionsVtt: b.captionsVtt, location: b.location,
+        isSensitive: b.isSensitive || mod.sensitive, coverMediaId: b.coverMediaId,
+      }).returning();
+      if (b.mediaIds.length) await tx.insert(schema.postMedia).values(b.mediaIds.map((mediaId, i) => ({ postId: p.id, mediaId, position: i, altText: b.altTexts?.[i] })));
+      if (b.poll) {
+        await tx.insert(schema.polls).values({ postId: p.id, question: b.poll.question, multiple: b.poll.multiple, closesAt: new Date(now.getTime() + b.poll.durationHours * 3600_000) });
+        await tx.insert(schema.pollOptions).values(b.poll.options.map((text, i) => ({ postId: p.id, text, position: i })));
+      }
+      return p;
+    });
+    if (post.status === "published") await publishSideEffects(post);
+    const [h] = await hydratePosts([post], uid);
+    return { post: h };
+  });
+
+  app.get("/posts/:id", { preHandler: optionalAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const p = await loadVisiblePost(id, req.user?.id ?? null);
+    const [h] = await hydratePosts([p], req.user?.id ?? null);
+    return { post: h };
+  });
+
+  app.patch("/posts/:id", { preHandler: requireVerified }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const b = parse(z.object({ body: z.string().max(5000), allowComments: z.boolean(), allowDownload: z.boolean(), visibility: createSchema.shape.visibility, isSensitive: z.boolean(), publishNow: z.boolean() }).partial(), req.body);
+    const [p] = await db.select().from(P).where(and(eq(P.id, id), eq(P.authorId, me(req).id), isNull(P.deletedAt)));
+    if (!p) throw notFound();
+    if (b.body !== undefined) {
+      const mod = await moderateText(b.body, me(req).id);
+      if (mod.blocked) throw badRequest("content_policy_violation");
+    }
+    const { publishNow, ...rest } = b;
+    const publish = publishNow && p.status !== "published" && p.status !== "removed";
+    const [u] = await db.update(P).set({ ...rest, updatedAt: new Date(), ...(publish ? { status: "published", publishedAt: new Date(), scheduledAt: null } : {}) }).where(eq(P.id, id)).returning();
+    if (publish) await publishSideEffects(u);
+    return { post: (await hydratePosts([u], me(req).id))[0] };
+  });
+
+  app.delete("/posts/:id", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const [p] = await db.select().from(P).where(and(eq(P.id, id), isNull(P.deletedAt)));
+    if (!p) throw notFound();
+    const isMod = hasPermission(me(req).adminRole, "content.moderate");
+    if (p.authorId !== me(req).id && !isMod) throw forbidden();
+    await db.update(P).set({ deletedAt: new Date(), status: "removed" }).where(eq(P.id, id));
+    if (p.status === "published") await db.update(schema.users).set({ postCount: sql`greatest(${schema.users.postCount} - 1, 0)` }).where(eq(schema.users.id, p.authorId));
+    if (p.repostOfId) await db.update(P).set({ repostCount: sql`greatest(${P.repostCount} - 1, 0)` }).where(eq(P.id, p.repostOfId));
+    return { ok: true };
+  });
+
+  app.get("/me/drafts", { preHandler: requireAuth }, async (req) => {
+    const rows = await db.select().from(P).where(and(eq(P.authorId, me(req).id), inArray(P.status, ["draft", "scheduled"]), isNull(P.deletedAt))).orderBy(desc(P.createdAt)).limit(100);
+    return { items: await hydratePosts(rows, me(req).id) };
+  });
+
+  // ── الخلاصات ──
+  app.get("/feed/following", { preHandler: requireAuth }, async (req) => {
+    const q = parse(pageQuery, req.query);
+    const uid = me(req).id;
+    const rows = await db.select().from(P).where(and(
+      eq(P.status, "published"), isNull(P.deletedAt), isNull(P.communityId),
+      or(eq(P.authorId, uid), sql`${P.authorId} IN (SELECT followee_id FROM follows WHERE follower_id = ${uid} AND status = 'accepted')`),
+      canViewPostSql(uid), mutedSql(uid), cursorWhere(q),
+    )).orderBy(desc(P.publishedAt), desc(P.id)).limit(q.limit + 1);
+    const { rows: items, nextCursor } = pageOut(rows, q.limit);
+    const hydrated = await hydratePosts(items, uid);
+    return { items: await injectSponsored(hydrated, uid, "feed", !q.cursor), nextCursor };
+  });
+
+  /**
+   * خلاصة "لك" المخصصة: درجة = تفاعل موزون / تقادم زمني، مع تعزيز الاهتمامات
+   * والحسابات القريبة اجتماعياً، واستبعاد ما شوهد وما وُسم "غير مهتم".
+   * إن عطّل المستخدم التخصيص تُعرض الرائجة فقط. كل عنصر يحمل سبب ظهوره.
+   */
+  async function rankedFeed(req: FastifyRequest, types: Array<PostRow["type"]>) {
+    const q = parse(z.object({ limit: z.coerce.number().min(1).max(30).default(15), page: z.coerce.number().min(0).max(50).default(0) }), req.query);
+    const uid = req.user?.id ?? null;
+    let personalize = !!uid;
+    let interests: string[] = [];
+    if (uid) {
+      const [s] = await db.select().from(schema.userSettings).where(eq(schema.userSettings.userId, uid));
+      personalize = s?.personalization !== false;
+      interests = s?.interests ?? [];
+    }
+    // مصفوفة كمعامل واحد (وإلا يفكّها Drizzle إلى قائمة معاملات فتفشل ANY)
+    const interestsParam = sql.param(interests);
+    const typeList = sql.join(types.map((t) => sql`${t}`), sql`, `);
+    const rows = await db.execute(sql`
+      SELECT p.id,
+        (p.like_count + 2*p.comment_count + 3*p.repost_count + 2*p.save_count + p.share_count*2
+          + CASE WHEN p.view_count > 0 THEN 10.0 * (SELECT count(*) FILTER (WHERE completed)::float / greatest(count(*),1) FROM post_views pv WHERE pv.post_id = p.id) ELSE 0 END
+          + 1) / power(extract(epoch FROM (now() - p.published_at))/3600 + 2, 1.4)
+        * (CASE WHEN p.is_featured THEN 2 ELSE 1 END)
+        ${personalize && uid ? sql`
+        * (1 + CASE WHEN EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ${uid} AND f.followee_id = p.author_id AND f.status='accepted') THEN 1.5 ELSE 0 END
+             + CASE WHEN EXISTS (SELECT 1 FROM follows f1 JOIN follows f2 ON f2.follower_id = f1.followee_id WHERE f1.follower_id = ${uid} AND f2.followee_id = p.author_id) THEN 0.5 ELSE 0 END
+             + CASE WHEN EXISTS (SELECT 1 FROM post_hashtags ph JOIN hashtags h ON h.id = ph.hashtag_id WHERE ph.post_id = p.id AND h.tag = ANY(${interestsParam}::text[])) THEN 1 ELSE 0 END
+             + CASE WHEN EXISTS (SELECT 1 FROM post_hashtags ph WHERE ph.post_id = p.id AND ph.hashtag_id IN (
+                 SELECT ph2.hashtag_id FROM reactions r JOIN post_hashtags ph2 ON ph2.post_id = r.target_id WHERE r.user_id = ${uid} AND r.target_type='post' ORDER BY r.created_at DESC LIMIT 50)) THEN 0.8 ELSE 0 END)` : sql``}
+        AS score,
+        ${personalize && uid ? sql`CASE
+          WHEN EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ${uid} AND f.followee_id = p.author_id AND f.status='accepted') THEN 'you_follow_author'
+          WHEN EXISTS (SELECT 1 FROM post_hashtags ph JOIN hashtags h ON h.id = ph.hashtag_id WHERE ph.post_id = p.id AND h.tag = ANY(${interestsParam}::text[])) THEN 'matches_your_interests'
+          WHEN EXISTS (SELECT 1 FROM follows f1 JOIN follows f2 ON f2.follower_id = f1.followee_id WHERE f1.follower_id = ${uid} AND f2.followee_id = p.author_id) THEN 'followed_by_people_you_follow'
+          ELSE 'popular' END` : sql`'popular'`} AS reason
+      FROM posts p JOIN users au ON au.id = p.author_id AND au.status = 'active'
+      WHERE p.status = 'published' AND p.deleted_at IS NULL AND p.community_id IS NULL AND p.type IN (${typeList})
+        AND p.visibility = 'public' AND NOT au.is_private
+        AND p.published_at > now() - interval '30 days'
+        ${uid ? sql`AND p.author_id <> ${uid}
+          AND NOT EXISTS (SELECT 1 FROM not_interested ni WHERE ni.user_id = ${uid} AND ni.post_id = p.id)
+          AND NOT EXISTS (SELECT 1 FROM mutes m WHERE m.user_id = ${uid} AND m.muted_id = p.author_id)
+          AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = p.author_id AND b.blocked_id = ${uid}) OR (b.blocker_id = ${uid} AND b.blocked_id = p.author_id))
+          AND NOT (p.is_sensitive AND COALESCE((SELECT sensitive_content_filter FROM user_settings WHERE user_id = ${uid}), true))
+          ${personalize ? sql`AND NOT EXISTS (SELECT 1 FROM post_views pv WHERE pv.user_id = ${uid} AND pv.post_id = p.id AND (pv.completed OR pv.updated_at < now() - interval '1 day'))` : sql``}` : sql`AND NOT p.is_sensitive`}
+      ORDER BY score DESC, p.published_at DESC
+      LIMIT ${q.limit} OFFSET ${q.page * q.limit}`);
+    const ids = rows.rows.map((r) => r.id as string);
+    const posts = ids.length ? await db.select().from(P).where(inArray(P.id, ids)) : [];
+    const ordered = ids.map((id) => posts.find((p) => p.id === id)!).filter(Boolean);
+    const extra = Object.fromEntries(rows.rows.map((r) => [r.id as string, { reason: r.reason as string }]));
+    const hydrated = await hydratePosts(ordered, uid, extra);
+    return { items: uid ? await injectSponsored(hydrated, uid, types.includes("reel") ? "reels" : "explore", q.page === 0) : hydrated, nextPage: ids.length === q.limit ? q.page + 1 : null, personalized: personalize };
+  }
+  app.get("/feed/discover", { preHandler: optionalAuth }, (req) => rankedFeed(req, ["text", "photo", "video", "poll", "reel"]));
+  app.get("/feed/reels", { preHandler: optionalAuth }, (req) => rankedFeed(req, ["reel"]));
+
+  app.get("/feed/trending", { preHandler: optionalAuth }, async (req) => {
+    const uid = req.user?.id ?? null;
+    const rows = await db.select().from(P).where(and(eq(P.status, "published"), isNull(P.deletedAt), eq(P.visibility, "public"),
+      sql`${P.publishedAt} > now() - interval '48 hours'`, canViewPostSql(uid), eq(P.isSensitive, false)))
+      .orderBy(desc(sql`${P.likeCount} + 2*${P.commentCount} + 3*${P.repostCount} + ${P.viewCount} / 20`)).limit(30);
+    return { items: await hydratePosts(rows, uid) };
+  });
+
+  app.get("/users/:id/posts", { preHandler: optionalAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const q = parse(pageQuery.extend({ type: z.enum(["all", "media", "reel", "text"]).default("all") }), req.query);
+    const uid = req.user?.id ?? null;
+    const typeFilter = q.type === "media" ? inArray(P.type, ["photo", "video"]) : q.type === "reel" ? eq(P.type, "reel") : q.type === "text" ? inArray(P.type, ["text", "poll"]) : undefined;
+    const rows = await db.select().from(P).where(and(eq(P.authorId, id), eq(P.status, "published"), isNull(P.deletedAt), isNull(P.communityId), typeFilter, canViewPostSql(uid), cursorWhere(q)))
+      .orderBy(desc(P.publishedAt), desc(P.id)).limit(q.limit + 1);
+    const { rows: items, nextCursor } = pageOut(rows, q.limit);
+    return { items: await hydratePosts(items, uid), nextCursor };
+  });
+
+  app.get("/hashtags/:tag/posts", { preHandler: optionalAuth }, async (req) => {
+    const { tag } = parse(z.object({ tag: z.string().min(1).max(100) }), req.params);
+    const q = parse(pageQuery, req.query);
+    const uid = req.user?.id ?? null;
+    const [h] = await db.select().from(schema.hashtags).where(eq(schema.hashtags.tag, tag.toLowerCase()));
+    if (!h || h.isBlocked) return { hashtag: null, items: [], nextCursor: null };
+    const rows = await db.select().from(P).where(and(eq(P.status, "published"), isNull(P.deletedAt), canViewPostSql(uid), cursorWhere(q),
+      sql`${P.id} IN (SELECT post_id FROM post_hashtags WHERE hashtag_id = ${h.id})`)).orderBy(desc(P.publishedAt), desc(P.id)).limit(q.limit + 1);
+    const { rows: items, nextCursor } = pageOut(rows, q.limit);
+    return { hashtag: h, items: await hydratePosts(items, uid), nextCursor };
+  });
+
+  app.get("/hashtags/trending", async () => {
+    const rows = await db.execute(sql`
+      SELECT h.tag, count(*)::int AS recent FROM post_hashtags ph JOIN hashtags h ON h.id = ph.hashtag_id
+      WHERE ph.created_at > now() - interval '72 hours' AND NOT h.is_blocked GROUP BY h.tag ORDER BY recent DESC LIMIT 20`);
+    return { items: rows.rows };
+  });
+
+  app.get("/search/posts", { preHandler: optionalAuth }, async (req) => {
+    const q = parse(z.object({ q: z.string().trim().min(1).max(100), type: z.enum(["all", "photo", "video", "reel", "text", "poll"]).default("all"), sort: z.enum(["relevant", "recent", "popular"]).default("relevant"), since: z.enum(["any", "day", "week", "month"]).default("any"), limit: z.coerce.number().min(1).max(50).default(20) }), req.query);
+    const uid = req.user?.id ?? null;
+    const term = q.q.toLowerCase();
+    const interval = { day: "1 day", week: "7 days", month: "30 days", any: null }[q.since];
+    const rows = await db.select().from(P).where(and(eq(P.status, "published"), isNull(P.deletedAt), canViewPostSql(uid),
+      q.type !== "all" ? eq(P.type, q.type) : undefined,
+      interval ? sql`${P.publishedAt} > now() - ${interval}::interval` : undefined,
+      term.startsWith("#") ? sql`${P.id} IN (SELECT ph.post_id FROM post_hashtags ph JOIN hashtags h ON h.id = ph.hashtag_id WHERE h.tag = ${term.slice(1)})`
+        : sql`lower(${P.body}) LIKE ${"%" + term.replace(/[%_\\]/g, "") + "%"}`))
+      .orderBy(q.sort === "recent" ? desc(P.publishedAt) : q.sort === "popular" ? desc(P.likeCount) : desc(sql`similarity(lower(${P.body}), ${term}) + ${P.likeCount} / 1000.0`))
+      .limit(q.limit);
+    return { items: await hydratePosts(rows, uid) };
+  });
+
+  // ── التفاعلات ──
+  app.post("/posts/:id/react", { preHandler: requireVerified, config: { rateLimit: { max: 600, timeWindow: "1 hour" } } }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const { type } = parse(z.object({ type: z.enum(REACTIONS).default("like") }), req.body ?? {});
+    const uid = me(req).id;
+    const p = await loadVisiblePost(id, uid);
+    const ins = await db.insert(R).values({ userId: uid, targetType: "post", targetId: id, type })
+      .onConflictDoUpdate({ target: [R.userId, R.targetType, R.targetId], set: { type } }).returning({ created: sql<boolean>`(xmax = 0)` });
+    if (ins[0]?.created) {
+      await db.update(P).set({ likeCount: sql`${P.likeCount} + 1` }).where(eq(P.id, id));
+      await notify({ userId: p.authorId, type: "like", actorId: uid, entityType: "post", entityId: id, data: { reaction: type } });
+    }
+    return { ok: true, reaction: type };
+  });
+  app.delete("/posts/:id/react", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const del = await db.delete(R).where(and(eq(R.userId, me(req).id), eq(R.targetType, "post"), eq(R.targetId, id))).returning();
+    if (del.length) await db.update(P).set({ likeCount: sql`greatest(${P.likeCount} - 1, 0)` }).where(eq(P.id, id));
+    return { ok: true };
+  });
+  app.get("/posts/:id/reactions", { preHandler: optionalAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    await loadVisiblePost(id, req.user?.id ?? null);
+    const rows = await db.select({ ...userCard, reaction: R.type }).from(R).innerJoin(schema.users, eq(schema.users.id, R.userId))
+      .where(and(eq(R.targetType, "post"), eq(R.targetId, id))).orderBy(desc(R.createdAt)).limit(100);
+    return { items: rows };
+  });
+
+  app.post("/posts/:id/repost", { preHandler: requireVerified }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const uid = me(req).id;
+    const p = await loadVisiblePost(id, uid);
+    if (p.visibility !== "public") throw badRequest("cannot_repost_non_public");
+    const target = p.repostOfId ?? p.id;
+    const [exists] = await db.select({ id: P.id }).from(P).where(and(eq(P.authorId, uid), eq(P.repostOfId, target), eq(P.status, "published"), isNull(P.deletedAt)));
+    if (exists) return { ok: true, id: exists.id };
+    const [r] = await db.insert(P).values({ authorId: uid, type: "text", repostOfId: target, status: "published", publishedAt: new Date() }).returning();
+    await db.update(P).set({ repostCount: sql`${P.repostCount} + 1` }).where(eq(P.id, target));
+    await notify({ userId: p.authorId, type: "like", actorId: uid, entityType: "post", entityId: target, data: { repost: true } });
+    return { ok: true, id: r.id };
+  });
+  app.delete("/posts/:id/repost", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const del = await db.update(P).set({ deletedAt: new Date(), status: "removed" }).where(and(eq(P.authorId, me(req).id), eq(P.repostOfId, id), isNull(P.deletedAt))).returning();
+    if (del.length) await db.update(P).set({ repostCount: sql`greatest(${P.repostCount} - 1, 0)` }).where(eq(P.id, id));
+    return { ok: true };
+  });
+
+  app.post("/posts/:id/bookmark", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const { collectionId } = parse(z.object({ collectionId: z.string().uuid().optional() }), req.body ?? {});
+    await loadVisiblePost(id, me(req).id);
+    if (collectionId) {
+      const [c] = await db.select().from(schema.collections).where(and(eq(schema.collections.id, collectionId), eq(schema.collections.userId, me(req).id)));
+      if (!c) throw notFound("collection_not_found");
+    }
+    const ins = await db.insert(schema.bookmarks).values({ userId: me(req).id, postId: id, collectionId }).onConflictDoUpdate({ target: [schema.bookmarks.userId, schema.bookmarks.postId], set: { collectionId: collectionId ?? null } }).returning({ created: sql<boolean>`(xmax = 0)` });
+    if (ins[0]?.created) await db.update(P).set({ saveCount: sql`${P.saveCount} + 1` }).where(eq(P.id, id));
+    return { ok: true };
+  });
+  app.delete("/posts/:id/bookmark", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const del = await db.delete(schema.bookmarks).where(and(eq(schema.bookmarks.userId, me(req).id), eq(schema.bookmarks.postId, id))).returning();
+    if (del.length) await db.update(P).set({ saveCount: sql`greatest(${P.saveCount} - 1, 0)` }).where(eq(P.id, id));
+    return { ok: true };
+  });
+  app.get("/me/bookmarks", { preHandler: requireAuth }, async (req) => {
+    const q = parse(pageQuery.extend({ collectionId: z.string().uuid().optional() }), req.query);
+    const uid = me(req).id;
+    const c = decodeCursor(q.cursor);
+    const rows = await db.select({ p: P, savedAt: schema.bookmarks.createdAt }).from(schema.bookmarks).innerJoin(P, eq(P.id, schema.bookmarks.postId))
+      .where(and(eq(schema.bookmarks.userId, uid), q.collectionId ? eq(schema.bookmarks.collectionId, q.collectionId) : undefined, isNull(P.deletedAt), canViewPostSql(uid),
+        c ? or(lt(schema.bookmarks.createdAt, c.date), and(eq(schema.bookmarks.createdAt, c.date), lt(P.id, c.id))) : undefined))
+      .orderBy(desc(schema.bookmarks.createdAt), desc(P.id)).limit(q.limit + 1);
+    const items = rows.slice(0, q.limit);
+    const last = items[items.length - 1];
+    return { items: await hydratePosts(items.map((r) => r.p), uid), nextCursor: rows.length > q.limit && last ? encodeCursor(last.savedAt, last.p.id) : null };
+  });
+  app.get("/me/collections", { preHandler: requireAuth }, async (req) => ({
+    items: await db.select({ id: schema.collections.id, name: schema.collections.name, count: sql<number>`(SELECT count(*)::int FROM bookmarks b WHERE b.collection_id = ${schema.collections.id})` }).from(schema.collections).where(eq(schema.collections.userId, me(req).id)),
+  }));
+  app.post("/me/collections", { preHandler: requireAuth }, async (req) => {
+    const { name } = parse(z.object({ name: z.string().trim().min(1).max(60) }), req.body);
+    const [c] = await db.insert(schema.collections).values({ userId: me(req).id, name }).returning();
+    return { collection: c };
+  });
+  app.delete("/me/collections/:id", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    await db.delete(schema.collections).where(and(eq(schema.collections.id, id), eq(schema.collections.userId, me(req).id)));
+    return { ok: true };
+  });
+
+  app.post("/posts/:id/poll/vote", { preHandler: requireVerified }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const { optionIds } = parse(z.object({ optionIds: z.array(z.string().uuid()).min(1).max(6) }), req.body);
+    const uid = me(req).id;
+    await loadVisiblePost(id, uid);
+    const [poll] = await db.select().from(schema.polls).where(eq(schema.polls.postId, id));
+    if (!poll) throw notFound("poll_not_found");
+    if (poll.closesAt && poll.closesAt < new Date()) throw badRequest("poll_closed");
+    if (!poll.multiple && optionIds.length > 1) throw badRequest("single_choice_poll");
+    const opts = await db.select().from(schema.pollOptions).where(and(eq(schema.pollOptions.postId, id), inArray(schema.pollOptions.id, optionIds)));
+    if (opts.length !== optionIds.length) throw badRequest("invalid_option");
+    await db.transaction(async (tx) => {
+      const [already] = await tx.select().from(schema.pollVotes).where(and(eq(schema.pollVotes.postId, id), eq(schema.pollVotes.userId, uid))).limit(1);
+      if (already) throw badRequest("already_voted");
+      await tx.insert(schema.pollVotes).values(optionIds.map((optionId) => ({ postId: id, optionId, userId: uid })));
+      await tx.update(schema.pollOptions).set({ voteCount: sql`${schema.pollOptions.voteCount} + 1` }).where(inArray(schema.pollOptions.id, optionIds));
+    });
+    const [h] = await hydratePosts([(await db.select().from(P).where(eq(P.id, id)))[0]], uid);
+    return { poll: h.poll };
+  });
+
+  // مشاهدات حقيقية فريدة لكل مستخدم مع وقت المشاهدة (لا تضخيم)
+  app.post("/posts/:id/view", { preHandler: requireAuth, config: { rateLimit: { max: 2000, timeWindow: "1 hour" } } }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const b = parse(z.object({ watchMs: z.number().int().min(0).max(3_600_000).default(0), completed: z.boolean().default(false) }), req.body ?? {});
+    const uid = me(req).id;
+    const p = await loadVisiblePost(id, uid);
+    if (p.authorId === uid) return { ok: true };
+    const [m] = await db.select({ d: schema.media.durationMs }).from(schema.postMedia).innerJoin(schema.media, eq(schema.media.id, schema.postMedia.mediaId)).where(eq(schema.postMedia.postId, id)).limit(1);
+    const cap = m?.d ? m.d * 3 : 600_000;
+    const watch = Math.min(b.watchMs, cap);
+    const r = await db.insert(schema.postViews).values({ postId: id, userId: uid, watchMs: watch, completed: b.completed })
+      .onConflictDoUpdate({ target: [schema.postViews.postId, schema.postViews.userId], set: {
+        watchMs: sql`least(${schema.postViews.watchMs} + ${watch}, ${cap * 5})`, completed: sql`${schema.postViews.completed} OR ${b.completed}`, updatedAt: new Date() } })
+      .returning({ created: sql<boolean>`(xmax = 0)` });
+    await db.update(P).set({ viewCount: r[0]?.created ? sql`${P.viewCount} + 1` : P.viewCount, watchTimeMs: sql`${P.watchTimeMs} + ${watch}` }).where(eq(P.id, id));
+    return { ok: true };
+  });
+  app.post("/posts/:id/share", { preHandler: requireAuth, config: { rateLimit: { max: 200, timeWindow: "1 hour" } } }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    await loadVisiblePost(id, me(req).id);
+    await db.update(P).set({ shareCount: sql`${P.shareCount} + 1` }).where(eq(P.id, id));
+    return { ok: true, url: `https://www.whsto.com/p/${id}` };
+  });
+  app.post("/posts/:id/not-interested", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    await db.insert(schema.notInterested).values({ userId: me(req).id, postId: id }).onConflictDoNothing();
+    return { ok: true };
+  });
+
+  // تحليلات المحتوى للمؤلف (من بيانات حقيقية فقط)
+  app.get("/posts/:id/analytics", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const [p] = await db.select().from(P).where(and(eq(P.id, id), eq(P.authorId, me(req).id)));
+    if (!p) throw notFound();
+    const [m] = await db.select({ d: schema.media.durationMs }).from(schema.postMedia).innerJoin(schema.media, eq(schema.media.id, schema.postMedia.mediaId)).where(eq(schema.postMedia.postId, id)).limit(1);
+    const dur = m?.d ?? 0;
+    const [agg] = (await db.execute(sql`
+      SELECT count(*)::int AS "uniqueViewers", coalesce(avg(watch_ms),0)::int AS "avgWatchMs",
+        coalesce(avg(CASE WHEN completed THEN 1 ELSE 0 END),0)::float AS "completionRate",
+        count(*) FILTER (WHERE ${dur} > 0 AND watch_ms >= ${dur} * 0.25)::int AS q25,
+        count(*) FILTER (WHERE ${dur} > 0 AND watch_ms >= ${dur} * 0.50)::int AS q50,
+        count(*) FILTER (WHERE ${dur} > 0 AND watch_ms >= ${dur} * 0.75)::int AS q75
+      FROM post_views WHERE post_id = ${id}`)).rows;
+    const daily = (await db.execute(sql`SELECT to_char(date_trunc('day', created_at), 'YYYY-MM-DD') AS day, count(*)::int AS views FROM post_views WHERE post_id = ${id} GROUP BY 1 ORDER BY 1`)).rows;
+    return {
+      counts: { likes: p.likeCount, comments: p.commentCount, reposts: p.repostCount, saves: p.saveCount, shares: p.shareCount, views: p.viewCount },
+      watchTimeMs: p.watchTimeMs, durationMs: dur, ...agg,
+      retention: dur ? [{ at: 0.25, viewers: agg.q25 }, { at: 0.5, viewers: agg.q50 }, { at: 0.75, viewers: agg.q75 }, { at: 1, viewers: Math.round(Number(agg.completionRate) * Number(agg.uniqueViewers)) }] : [],
+      daily,
+    };
+  });
+
+  // ── التعليقات المتداخلة ──
+  app.get("/posts/:id/comments", { preHandler: optionalAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const q = parse(pageQuery.extend({ parentId: z.string().uuid().optional() }), req.query);
+    const uid = req.user?.id ?? null;
+    await loadVisiblePost(id, uid);
+    const c = decodeCursor(q.cursor);
+    const rows = await db.select({ c: C, author: userCard }).from(C).innerJoin(schema.users, eq(schema.users.id, C.authorId))
+      .where(and(eq(C.postId, id), q.parentId ? eq(C.parentId, q.parentId) : isNull(C.parentId), eq(C.status, "visible"), isNull(C.deletedAt),
+        uid ? sql`NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = ${C.authorId} AND b.blocked_id = ${uid}) OR (b.blocker_id = ${uid} AND b.blocked_id = ${C.authorId}))` : undefined,
+        c ? (q.parentId ? or(sql`${C.createdAt} > ${c.date}`, and(eq(C.createdAt, c.date), sql`${C.id} > ${c.id}`)) : or(lt(C.createdAt, c.date), and(eq(C.createdAt, c.date), lt(C.id, c.id)))) : undefined))
+      .orderBy(...(q.parentId ? [C.createdAt, C.id] : [desc(C.createdAt), desc(C.id)])).limit(q.limit + 1);
+    const items = rows.slice(0, q.limit);
+    const mine = uid && items.length ? await db.select().from(R).where(and(eq(R.userId, uid), eq(R.targetType, "comment"), inArray(R.targetId, items.map((i) => i.c.id)))) : [];
+    const last = items[items.length - 1];
+    return {
+      items: items.map(({ c, author }) => ({ id: c.id, body: c.body, parentId: c.parentId, author, likeCount: c.likeCount, replyCount: c.replyCount, createdAt: c.createdAt, editedAt: c.editedAt, liked: mine.some((m) => m.targetId === c.id) })),
+      nextCursor: rows.length > q.limit && last ? encodeCursor(last.c.createdAt, last.c.id) : null,
+    };
+  });
+  app.post("/posts/:id/comments", { preHandler: requireVerified, config: { rateLimit: { max: 120, timeWindow: "1 hour" } } }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const b = parse(z.object({ body: z.string().trim().min(1).max(2000), parentId: z.string().uuid().optional() }), req.body);
+    const uid = me(req).id;
+    const p = await loadVisiblePost(id, uid);
+    if (!p.allowComments && p.authorId !== uid) throw forbidden("comments_disabled");
+    const mod = await moderateText(b.body, uid);
+    if (mod.blocked) throw badRequest("content_policy_violation");
+    let parent: typeof C.$inferSelect | undefined;
+    if (b.parentId) {
+      [parent] = await db.select().from(C).where(and(eq(C.id, b.parentId), eq(C.postId, id), isNull(C.deletedAt)));
+      if (!parent) throw notFound("parent_not_found");
+      if (parent.parentId) b.parentId = parent.parentId; // عمق مستويين للتنظيم
+    }
+    const [c] = await db.insert(C).values({ postId: id, authorId: uid, body: b.body, parentId: b.parentId }).returning();
+    await db.update(P).set({ commentCount: sql`${P.commentCount} + 1` }).where(eq(P.id, id));
+    if (b.parentId) await db.update(C).set({ replyCount: sql`${C.replyCount} + 1` }).where(eq(C.id, b.parentId));
+    await notify({ userId: p.authorId, type: "comment", actorId: uid, entityType: "post", entityId: id, data: { commentId: c.id, preview: b.body.slice(0, 80) } });
+    if (parent && parent.authorId !== p.authorId) await notify({ userId: parent.authorId, type: "reply", actorId: uid, entityType: "post", entityId: id, data: { commentId: c.id } });
+    const { mentions } = (await import("../lib/posts.js")).extractTags(b.body);
+    if (mentions.length) {
+      const us = await db.select({ id: schema.users.id }).from(schema.users).where(inArray(sql`lower(${schema.users.username})`, mentions));
+      for (const u of us) await notify({ userId: u.id, type: "mention", actorId: uid, entityType: "post", entityId: id, data: { commentId: c.id } });
+    }
+    const [author] = await db.select(userCard).from(schema.users).where(eq(schema.users.id, uid));
+    return { comment: { ...c, author, liked: false } };
+  });
+  app.patch("/comments/:id", { preHandler: requireVerified }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const { body } = parse(z.object({ body: z.string().trim().min(1).max(2000) }), req.body);
+    const r = await db.update(C).set({ body, editedAt: new Date() }).where(and(eq(C.id, id), eq(C.authorId, me(req).id), isNull(C.deletedAt))).returning();
+    if (!r.length) throw notFound();
+    return { comment: r[0] };
+  });
+  app.delete("/comments/:id", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const [c] = await db.select().from(C).where(and(eq(C.id, id), isNull(C.deletedAt)));
+    if (!c) throw notFound();
+    const [p] = await db.select({ authorId: P.authorId }).from(P).where(eq(P.id, c.postId));
+    if (c.authorId !== me(req).id && p?.authorId !== me(req).id && !hasPermission(me(req).adminRole, "content.moderate")) throw forbidden();
+    await db.update(C).set({ deletedAt: new Date() }).where(eq(C.id, id));
+    await db.update(P).set({ commentCount: sql`greatest(${P.commentCount} - 1, 0)` }).where(eq(P.id, c.postId));
+    if (c.parentId) await db.update(C).set({ replyCount: sql`greatest(${C.replyCount} - 1, 0)` }).where(eq(C.id, c.parentId));
+    return { ok: true };
+  });
+  app.post("/comments/:id/react", { preHandler: requireVerified }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const [c] = await db.select().from(C).where(and(eq(C.id, id), isNull(C.deletedAt)));
+    if (!c) throw notFound();
+    await loadVisiblePost(c.postId, me(req).id);
+    const ins = await db.insert(R).values({ userId: me(req).id, targetType: "comment", targetId: id }).onConflictDoNothing().returning();
+    if (ins.length) await db.update(C).set({ likeCount: sql`${C.likeCount} + 1` }).where(eq(C.id, id));
+    return { ok: true };
+  });
+  app.delete("/comments/:id/react", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const del = await db.delete(R).where(and(eq(R.userId, me(req).id), eq(R.targetType, "comment"), eq(R.targetId, id))).returning();
+    if (del.length) await db.update(C).set({ likeCount: sql`greatest(${C.likeCount} - 1, 0)` }).where(eq(C.id, id));
+    return { ok: true };
+  });
+}
