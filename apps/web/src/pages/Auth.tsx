@@ -57,7 +57,7 @@ export function Login() {
         ) : (<>
           <Field label={t("auth.identifier")}><input className="input" autoComplete="username" value={identifier} onChange={(e) => setId(e.target.value)} required autoFocus /></Field>
           <Field label={t("auth.password")}><input className="input" type="password" autoComplete="current-password" value={password} onChange={(e) => setPw(e.target.value)} required /></Field>
-          <div style={{ textAlign: "end", marginTop: -8, marginBottom: 16 }}><Link to="/forgot" className="small" style={{ color: "#8DB6F5" }}>{t("auth.forgot")}</Link></div>
+          <div style={{ textAlign: "end", marginTop: -8, marginBottom: 16 }}><Link to="/forgot" className="small" style={{ color: "var(--link)" }}>{t("auth.forgot")}</Link></div>
         </>)}
         <button className="btn btn-primary btn-lg btn-block" disabled={busy || (mfa ? code.length < 6 : !identifier || !password)}>{busy ? t("common.loading") : mfa ? t("auth.verify") : t("auth.login")}</button>
       </form>
@@ -115,7 +115,7 @@ export function Register() {
         <Field label={t("auth.username")} error={errs.username} hint={t("auth.usernameHint")}><input className="input" autoComplete="username" value={f.username} onChange={set("username")} maxLength={30} aria-invalid={!!errs.username} dir="ltr" /></Field>
         <Field label={t("auth.password")} error={errs.password} hint={t("auth.passwordHint")}><input className="input" type="password" autoComplete="new-password" value={f.password} onChange={set("password")} aria-invalid={!!errs.password} /></Field>
         <Field label={t("auth.birthDate")} error={errs.birthDate} hint={t("auth.ageHint")}><input className="input" type="date" value={f.birthDate} onChange={set("birthDate")} max={new Date().toISOString().slice(0, 10)} aria-invalid={!!errs.birthDate} /></Field>
-        <label className="checkbox" style={{ marginBottom: 24 }}><input type="checkbox" checked={f.acceptTerms} onChange={set("acceptTerms")} /> <span>{t("auth.acceptTerms")} — <Link to="/p/terms" style={{ color: "#8DB6F5" }}>terms</Link> · <Link to="/p/privacy" style={{ color: "#8DB6F5" }}>privacy</Link></span></label>
+        <label className="checkbox" style={{ marginBottom: 24 }}><input type="checkbox" checked={f.acceptTerms} onChange={set("acceptTerms")} /> <span>{t("auth.acceptTerms")} — <Link to="/p/terms" style={{ color: "var(--link)" }}>terms</Link> · <Link to="/p/privacy" style={{ color: "var(--link)" }}>privacy</Link></span></label>
         <button className="btn btn-primary btn-lg btn-block" disabled={busy || !f.acceptTerms}>{busy ? t("common.loading") : t("auth.register")}</button>
       </form>
       <p className="muted small" style={{ textAlign: "center", marginTop: 24 }}>{t("auth.haveAccount")} <Link to="/login" className="bold" style={{ color: "var(--text)" }}>{t("auth.login")}</Link></p>

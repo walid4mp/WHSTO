@@ -1,15 +1,39 @@
-/* نظام تصميم WHSTO — وضع داكن فاخر، شبكة 8 نقاط */
-:root {
-  --bg: #101114; --surface: #1B1C22; --surface-2: #24252D; --surface-3: #2D2E38;
-  --purple: #7652D6; --blue: #4285E8; --text: #FFFFFF; --text-2: #A7A9B4; --text-3: #70727E;
-  --border: rgba(255,255,255,0.07); --border-strong: rgba(255,255,255,0.14);
-  --danger: #E5566B; --success: #3FB58A; --warning: #E3A73B;
-  --grad: linear-gradient(135deg, var(--purple), var(--blue));
-  --s1: 8px; --s2: 16px; --s3: 24px; --s4: 32px; --s5: 40px; --s6: 48px; --s8: 64px;
-  --r-sm: 8px; --r-md: 12px; --r-lg: 16px; --r-xl: 24px; --r-full: 999px;
+/* نظام تصميم WHSTO — نفس لوحة تطبيق الجوال: داكن فاخر (افتراضي) وفاتح، بنفسجي مضيء ولمسات ذهبية، شبكة 8 نقاط */
+:root, [data-theme="dark"] {
+  --bg: #0D0C12; --bg-elevated: #101114; --surface: #17161F; --surface-2: #221F2E; --surface-3: #2C2840;
+  --purple: #7652D6; --violet: #A06BFF; --blue: #4285E8; --gold: #F5B83D; --pink: #FF4D8D;
+  --text: #FFFFFF; --text-2: #A7A9B4; --text-3: #6E6B80; --on-primary: #FFFFFF;
+  --border: rgba(167,139,250,0.14); --border-strong: rgba(167,139,250,0.30);
+  --purple-soft: rgba(118,82,214,0.18); --gold-soft: rgba(245,184,61,0.16);
+  --danger: #F0506E; --success: #34C38F; --warning: #E3A73B;
+  --link: #8DB6F5; --overlay: rgba(8,6,14,0.72);
+  --grad: linear-gradient(135deg, #7652D6, #A06BFF);
+  --grad-brand: linear-gradient(135deg, #7652D6, #4285E8);
+  --grad-gold: linear-gradient(135deg, #FFD978, #E9A317);
+  --glow: 0 8px 28px rgba(118,82,214,0.45);
+  --glow-soft: 0 6px 24px rgba(118,82,214,0.14);
+  --page-glow: radial-gradient(900px 420px at 50% -120px, rgba(118,82,214,0.28), transparent 70%);
   --shadow: 0 8px 24px rgba(0,0,0,0.35);
+  color-scheme: dark;
+}
+[data-theme="light"] {
+  --bg: #F6F3FD; --bg-elevated: #FFFFFF; --surface: #FFFFFF; --surface-2: #F0EBFB; --surface-3: #E5DDF8;
+  --purple: #7652D6; --violet: #8B4DFF; --blue: #2F74DC; --gold: #D9971C; --pink: #E8336F;
+  --text: #16131F; --text-2: #5E5A72; --text-3: #8F8AA6; --on-primary: #FFFFFF;
+  --border: rgba(118,82,214,0.14); --border-strong: rgba(118,82,214,0.32);
+  --purple-soft: rgba(118,82,214,0.10); --gold-soft: rgba(217,151,28,0.14);
+  --danger: #D93556; --success: #1E9E6E; --warning: #B7791F;
+  --link: #2F74DC; --overlay: rgba(22,19,31,0.55);
+  --glow: 0 8px 24px rgba(118,82,214,0.30);
+  --glow-soft: 0 6px 20px rgba(118,82,214,0.10);
+  --page-glow: radial-gradient(900px 420px at 50% -120px, rgba(155,123,234,0.30), transparent 70%);
+  --shadow: 0 8px 24px rgba(40,20,90,0.12);
+  color-scheme: light;
+}
+:root {
+  --s1: 8px; --s2: 16px; --s3: 24px; --s4: 32px; --s5: 40px; --s6: 48px; --s8: 64px;
+  --r-sm: 10px; --r-md: 14px; --r-lg: 20px; --r-xl: 28px; --r-full: 999px;
   --font: "IBM Plex Sans Arabic", "Segoe UI", system-ui, -apple-system, "Noto Sans Arabic", Roboto, sans-serif;
   --fs-xs: 12px; --fs-sm: 14px; --fs-md: 16px; --fs-lg: 20px; --fs-xl: 24px; --fs-2xl: 32px; --fs-3xl: 48px;
   --nav-w: 248px; --content-w: 640px; --aside-w: 320px;
-  color-scheme: dark;
 }

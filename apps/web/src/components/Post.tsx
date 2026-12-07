@@ -121,7 +121,7 @@ export function PostCard({ post: initial, onRemoved, compact }: { post: Post; on
         <Link to={`/u/${a.username}`}><Avatar src={a.avatarUrl} name={a.displayName ?? post.advertiser} size={44} /></Link>
         <div className="grow">
           <div className="row"><Link to={`/u/${a.username}`} className="bold ellipsis">{a.displayName ?? post.advertiser}</Link><Verified type={a.verifiedType} /></div>
-          <div className="faint xs">{sp ? <span className="sponsored">{t("feed.sponsored")}</span> : <Link to={`/post/${realId}`}>{a.username && `@${a.username} · `}{timeAgo(post.publishedAt ?? post.createdAt, t)}</Link>}</div>
+          <div className="faint xs">{sp ? <span className="sponsored">{t("feed.sponsored")}</span> : <Link to={`/post/${realId}`}>{a.username && <><bdi dir="ltr">@{a.username}</bdi> · </>}{timeAgo(post.publishedAt ?? post.createdAt, t)}</Link>}</div>
         </div>
         <div style={{ position: "relative" }}>
           <button className="icon-btn" aria-label={t("common.more")} aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon name="more" /></button>

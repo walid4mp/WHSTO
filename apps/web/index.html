@@ -3,7 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#101114" />
+    <meta name="theme-color" content="#0D0C12" />
+    <script>
+      /* تطبيق المظهر المحفوظ قبل أول رسم لتجنّب وميض الألوان */
+      try { var p = localStorage.getItem("whsto.appearance"); var m = p === "light" ? "light" : p === "system" && matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"; document.documentElement.dataset.theme = m; } catch (e) {}
+    </script>
     <meta name="description" content="WHSTO — Connect. Create. Belong." />
     <link rel="icon" type="image/png" sizes="32x32" href="/brand/whsto-icon-32.png" />
     <link rel="apple-touch-icon" href="/brand/whsto-icon-180.png" />

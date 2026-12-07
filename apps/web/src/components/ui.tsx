@@ -7,7 +7,7 @@ import { Icon } from "./Icon";
 export function Avatar({ src, name, size = 40, online }: { src?: string | null; name?: string; size?: number; online?: boolean }) {
   const [bad, setBad] = useState(false);
   return (
-    <span className="avatar" style={{ width: size, height: size, fontSize: size * 0.4 }}>
+    <span className={`avatar${src && !bad ? "" : " avatar-initial"}`} style={{ width: size, height: size, fontSize: size * 0.4 }}>
       {src && !bad ? <img src={src} alt="" width={size} height={size} style={{ width: "100%", height: "100%", objectFit: "cover" }} onError={() => setBad(true)} /> : (name ?? "?").slice(0, 1).toUpperCase()}
       {online && <i className="online-dot" />}
     </span>

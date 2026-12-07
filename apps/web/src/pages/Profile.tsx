@@ -75,7 +75,7 @@ export default function Profile() {
           <h1 className="h2 row" style={{ marginTop: 12 }}>{p.displayName}<Verified type={p.verifiedType} />{p.isVip && <span className="badge badge-purple">VIP</span>}</h1>
           <div className="muted">@{p.username} · {t("profile.level")} {p.level}{p.followsYou && <span className="badge" style={{ marginInlineStart: 8 }}>{t("common.following")}</span>}</div>
           {p.bio && <p dir="auto" style={{ whiteSpace: "pre-wrap" }}>{p.bio}</p>}
-          {p.website && <a href={p.website} target="_blank" rel="noopener noreferrer nofollow" style={{ color: "#8DB6F5" }} className="small">{p.website.replace(/^https?:\/\//, "")}</a>}
+          {p.website && <a href={p.website} target="_blank" rel="noopener noreferrer nofollow" style={{ color: "var(--link)" }} className="small">{p.website.replace(/^https?:\/\//, "")}</a>}
           {p.relationship && <div className="small muted" style={{ marginTop: 8 }}>♥ <Link to={`/u/${p.relationship.partner.username}`}>@{p.relationship.partner.username}</Link></div>}
           <div className="row-2" style={{ marginTop: 16 }}>
             <span><b>{fmtNum(p.postCount, locale)}</b> <span className="muted small">{t("profile.posts")}</span></span>

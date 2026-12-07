@@ -11,13 +11,14 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@fontsource/ibm-plex-sans-arabic": "^5.3.1",
+    "@whsto/i18n": "workspace:*",
+    "@whsto/icons": "workspace:*",
     "livekit-client": "^2.26.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7",
-    "socket.io-client": "^4.8.4",
-    "@whsto/i18n": "workspace:*",
-    "@whsto/icons": "workspace:*"
+    "socket.io-client": "^4.8.4"
   },
   "devDependencies": {
     "@types/react": "^19.3.3",

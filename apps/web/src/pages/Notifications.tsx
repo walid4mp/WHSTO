@@ -28,7 +28,7 @@ export default function Notifications() {
       <Tabs value={tab} onChange={setTab} items={[["all", t("notifications.all")], ["unread", t("notifications.unread")]]} />
       <Async s={s}>{(d) => d.items.length === 0 ? <Empty icon="bell" title={t("notifications.empty")} /> : (
         <div className="stack-1">{d.items.map((n) => (
-          <Link key={n.id} to={href(n)} className="card row-2" style={{ background: n.readAt ? "var(--surface)" : "rgba(118,82,214,.08)", margin: 0 }}>
+          <Link key={n.id} to={href(n)} className="card row-2" style={{ background: n.readAt ? "var(--surface)" : "var(--purple-soft)", margin: 0 }}>
             {n.actor ? <Avatar src={n.actor.avatarUrl} name={n.actor.displayName} size={44} /> : <span className="state-icon" style={{ width: 44, height: 44, margin: 0 }}><Icon name="bell" /></span>}
             <div className="grow"><span className="bold">{n.actor?.displayName ?? ""}</span> <span className="muted">{label(n)}</span><div className="faint xs">{timeAgo(n.createdAt, t)}</div></div>
             {!n.readAt && <span className="dot" style={{ background: "var(--purple)" }} />}
