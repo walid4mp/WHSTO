@@ -49,7 +49,7 @@ const en: Dict = {
     sponsored: "Sponsored", like: "Like", comment: "Comment", repost: "Repost", reposted: "Reposted", save: "Save", saved: "Saved", views: "views",
     addMedia: "Add photo or video", addPoll: "Add poll", pollQuestion: "Poll question", option: "Option", addOption: "Add option",
     visibility: "Who can see this", public: "Everyone", followers: "Followers", friends: "Friends", private: "Only me",
-    comments: "Comments", writeComment: "Write a comment…", noComments: "No comments yet", reply: "Reply", deletePost: "Delete post", deleted: "Deleted",
+    comments: "Comments", writeComment: "Write a comment…", noComments: "No comments yet", reply: "Reply", deletePost: "Delete post", deleted: "Deleted", viewReplies: "View replies ({n})", hideReplies: "Hide replies", deleteComment: "Delete comment", deleteCommentConfirm: "This comment will be permanently deleted", commentOptions: "Comment options", replyingTo: "Replying to {name}",
     notInterested: "Not interested", votes: "votes", processing: "Processing media…", removed: "This content isn't available",
     reasons: { you_follow_author: "Because you follow this account", matches_your_interests: "Matches your interests", followed_by_people_you_follow: "Followed by people you follow", popular: "Popular right now" },
   },

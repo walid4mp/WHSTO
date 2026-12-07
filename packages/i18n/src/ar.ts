@@ -49,7 +49,7 @@ const ar = {
     sponsored: "مُموَّل", like: "إعجاب", comment: "تعليق", repost: "إعادة نشر", reposted: "أعدتَ النشر", save: "حفظ", saved: "محفوظ", views: "مشاهدة",
     addMedia: "إضافة صورة أو فيديو", addPoll: "إضافة استطلاع", pollQuestion: "سؤال الاستطلاع", option: "خيار", addOption: "إضافة خيار",
     visibility: "من يمكنه الرؤية", public: "الجميع", followers: "المتابعون", friends: "الأصدقاء", private: "أنا فقط",
-    comments: "التعليقات", writeComment: "اكتب تعليقاً…", noComments: "لا تعليقات بعد", reply: "رد", deletePost: "حذف المنشور", deleted: "تم الحذف",
+    comments: "التعليقات", writeComment: "اكتب تعليقاً…", noComments: "لا تعليقات بعد", reply: "رد", deletePost: "حذف المنشور", deleted: "تم الحذف", viewReplies: "عرض الردود ({n})", hideReplies: "إخفاء الردود", deleteComment: "حذف التعليق", deleteCommentConfirm: "سيُحذف هذا التعليق نهائياً", commentOptions: "خيارات التعليق", replyingTo: "رد على {name}",
     notInterested: "غير مهتم", votes: "صوت", processing: "جارٍ معالجة الوسائط…", removed: "هذا المحتوى غير متاح",
     reasons: { you_follow_author: "لأنك تتابع هذا الحساب", matches_your_interests: "يطابق اهتماماتك", followed_by_people_you_follow: "يتابعه أشخاص تتابعهم", popular: "منشور رائج الآن" },
   },

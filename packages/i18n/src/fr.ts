@@ -49,7 +49,7 @@ const fr: Dict = {
     sponsored: "Sponsorisé", like: "J'aime", comment: "Commenter", repost: "Republier", reposted: "Republié", save: "Enregistrer", saved: "Enregistré", views: "vues",
     addMedia: "Ajouter photo ou vidéo", addPoll: "Ajouter un sondage", pollQuestion: "Question du sondage", option: "Option", addOption: "Ajouter une option",
     visibility: "Qui peut voir", public: "Tout le monde", followers: "Abonnés", friends: "Amis", private: "Moi uniquement",
-    comments: "Commentaires", writeComment: "Écrire un commentaire…", noComments: "Aucun commentaire", reply: "Répondre", deletePost: "Supprimer la publication", deleted: "Supprimé",
+    comments: "Commentaires", writeComment: "Écrire un commentaire…", noComments: "Aucun commentaire", reply: "Répondre", deletePost: "Supprimer la publication", deleted: "Supprimé", viewReplies: "Voir les réponses ({n})", hideReplies: "Masquer les réponses", deleteComment: "Supprimer le commentaire", deleteCommentConfirm: "Ce commentaire sera définitivement supprimé", commentOptions: "Options du commentaire", replyingTo: "Réponse à {name}",
     notInterested: "Pas intéressé", votes: "votes", processing: "Traitement du média…", removed: "Ce contenu n'est pas disponible",
     reasons: { you_follow_author: "Parce que vous suivez ce compte", matches_your_interests: "Correspond à vos centres d'intérêt", followed_by_people_you_follow: "Suivi par des personnes que vous suivez", popular: "Populaire en ce moment" },
   },
