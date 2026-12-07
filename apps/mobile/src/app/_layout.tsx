@@ -9,8 +9,15 @@ import { ToastProvider } from "../components/ui";
 import { Connecting } from "../components/Connecting";
 import { usePushRegistration } from "../lib/push";
 import { C } from "../lib/theme";
+import { AppearanceProvider, useAppearance } from "../lib/appearance";
+import { useFonts, IBMPlexSansArabic_400Regular, IBMPlexSansArabic_500Medium, IBMPlexSansArabic_600SemiBold, IBMPlexSansArabic_700Bold } from "@expo-google-fonts/ibm-plex-sans-arabic";
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
+
+function ThemedStatusBar() {
+  const { mode } = useAppearance();
+  return <StatusBar style={mode === "light" ? "dark" : "light"} />;
+}
 
 function RootNav() {
   const { user, ready, verified, connecting, connectError, retry } = useAuth();
@@ -39,22 +46,29 @@ function RootNav() {
         <Stack.Screen name="settings" />
         <Stack.Screen name="edit-profile" options={{ presentation: "modal" }} />
         <Stack.Screen name="search" />
+        <Stack.Screen name="story/[userId]" options={{ animation: "fade", contentStyle: { backgroundColor: "#000" } }} />
+        <Stack.Screen name="story-new" options={{ presentation: "modal" }} />
       </Stack.Protected>
     </Stack>
   );
 }
 
 export default function RootLayout() {
+  // الخط الموحّد مع الويب؛ عند فشل التحميل نتابع بخط النظام بدل تعليق الشاشة
+  const [fontsLoaded, fontError] = useFonts({ IBMPlexSansArabic_400Regular, IBMPlexSansArabic_500Medium, IBMPlexSansArabic_600SemiBold, IBMPlexSansArabic_700Bold });
+  if (!fontsLoaded && !fontError) return null;
   return (
     <SafeAreaProvider>
-      <I18nProvider>
-        <AuthProvider>
-          <ToastProvider>
-            <StatusBar style="light" />
-            <RootNav />
-          </ToastProvider>
-        </AuthProvider>
-      </I18nProvider>
+      <AppearanceProvider>
+        <I18nProvider>
+          <AuthProvider>
+            <ToastProvider>
+              <ThemedStatusBar />
+              <RootNav />
+            </ToastProvider>
+          </AuthProvider>
+        </I18nProvider>
+      </AppearanceProvider>
     </SafeAreaProvider>
   );
 }

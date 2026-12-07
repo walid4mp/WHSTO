@@ -53,7 +53,10 @@ const en: Dict = {
     notInterested: "Not interested", votes: "votes", processing: "Processing media…", removed: "This content isn't available",
     reasons: { you_follow_author: "Because you follow this account", matches_your_interests: "Matches your interests", followed_by_people_you_follow: "Followed by people you follow", popular: "Popular right now" },
   },
-  stories: { yours: "Your story", add: "Add story", reply: "Send a reply…", views: "Views", expired: "This story has expired" },
+  stories: { yours: "Your story", add: "Add story", reply: "Send a reply…", views: "Views", expired: "This story has expired", write: "Type something…", textStory: "Text", mediaStory: "Photo or video", publish: "Share story", published: "Your story is live", remove: "Delete story", viewers: "Viewers", noViewers: "No views yet", allowReplies: "Allow replies", closeFriends: "Close friends", replySent: "Reply sent", background: "Background" },
+  postMenu: { edit: "Edit post", editComment: "Edit comment", copyLink: "Copy link", linkCopied: "Link copied", edited: "edited", updated: "Changes saved", audience: "Audience", options: "Post options" },
+  report: { title: "Report content", sent: "Report sent, thank you", reasons: { spam: "Spam", harassment: "Harassment or bullying", hate: "Hate speech", violence: "Violence", nudity: "Nudity or sexual content", self_harm: "Self-harm", misinformation: "False information", scam: "Scam", impersonation: "Impersonation", minor_safety: "Child safety", ip_violation: "Intellectual property", other: "Something else" } },
+  appearance: { title: "Appearance", system: "Device setting", dark: "Dark", light: "Light" },
   profile: {
     posts: "Posts", followers: "Followers", following: "Following", editProfile: "Edit profile", message: "Message", privateAccount: "This account is private",
     privateSub: "Follow this account to see its posts", noPosts: "No posts yet", level: "Level", bio: "Bio", website: "Website", avatar: "Profile photo", notFound: "This account doesn't exist",

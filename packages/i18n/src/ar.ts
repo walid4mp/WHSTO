@@ -53,7 +53,10 @@ const ar = {
     notInterested: "غير مهتم", votes: "صوت", processing: "جارٍ معالجة الوسائط…", removed: "هذا المحتوى غير متاح",
     reasons: { you_follow_author: "لأنك تتابع هذا الحساب", matches_your_interests: "يطابق اهتماماتك", followed_by_people_you_follow: "يتابعه أشخاص تتابعهم", popular: "منشور رائج الآن" },
   },
-  stories: { yours: "قصتك", add: "إضافة قصة", reply: "أرسل رداً…", views: "المشاهدات", expired: "انتهت هذه القصة" },
+  stories: { yours: "قصتك", add: "إضافة قصة", reply: "أرسل رداً…", views: "المشاهدات", expired: "انتهت هذه القصة", write: "اكتب شيئاً…", textStory: "نص", mediaStory: "صورة أو فيديو", publish: "نشر القصة", published: "تم نشر قصتك", remove: "حذف القصة", viewers: "المشاهدون", noViewers: "لا مشاهدات بعد", allowReplies: "السماح بالردود", closeFriends: "الأصدقاء المقرّبون", replySent: "تم إرسال الرد", background: "الخلفية" },
+  postMenu: { edit: "تعديل المنشور", editComment: "تعديل التعليق", copyLink: "نسخ الرابط", linkCopied: "تم نسخ الرابط", edited: "معدَّل", updated: "تم حفظ التعديل", audience: "الجمهور", options: "خيارات المنشور" },
+  report: { title: "الإبلاغ عن محتوى", sent: "تم إرسال البلاغ، شكراً لك", reasons: { spam: "رسائل مزعجة", harassment: "تحرّش أو تنمّر", hate: "خطاب كراهية", violence: "عنف", nudity: "عُري أو محتوى جنسي", self_harm: "إيذاء النفس", misinformation: "معلومات مضللة", scam: "احتيال", impersonation: "انتحال شخصية", minor_safety: "سلامة القاصرين", ip_violation: "انتهاك حقوق الملكية", other: "سبب آخر" } },
+  appearance: { title: "المظهر", system: "حسب الجهاز", dark: "داكن", light: "فاتح" },
   profile: {
     posts: "منشورات", followers: "متابِعون", following: "يتابِع", editProfile: "تعديل الملف", message: "مراسلة", privateAccount: "هذا الحساب خاص",
     privateSub: "تابع هذا الحساب لرؤية منشوراته", noPosts: "لا منشورات بعد", level: "المستوى", bio: "النبذة", website: "الموقع", avatar: "الصورة الشخصية", notFound: "هذا الحساب غير موجود",

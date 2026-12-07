@@ -53,7 +53,10 @@ const fr: Dict = {
     notInterested: "Pas intéressé", votes: "votes", processing: "Traitement du média…", removed: "Ce contenu n'est pas disponible",
     reasons: { you_follow_author: "Parce que vous suivez ce compte", matches_your_interests: "Correspond à vos centres d'intérêt", followed_by_people_you_follow: "Suivi par des personnes que vous suivez", popular: "Populaire en ce moment" },
   },
-  stories: { yours: "Votre story", add: "Ajouter une story", reply: "Envoyer une réponse…", views: "Vues", expired: "Cette story a expiré" },
+  stories: { yours: "Votre story", add: "Ajouter une story", reply: "Envoyer une réponse…", views: "Vues", expired: "Cette story a expiré", write: "Écrivez quelque chose…", textStory: "Texte", mediaStory: "Photo ou vidéo", publish: "Publier la story", published: "Votre story est en ligne", remove: "Supprimer la story", viewers: "Spectateurs", noViewers: "Aucune vue pour l'instant", allowReplies: "Autoriser les réponses", closeFriends: "Amis proches", replySent: "Réponse envoyée", background: "Arrière-plan" },
+  postMenu: { edit: "Modifier la publication", editComment: "Modifier le commentaire", copyLink: "Copier le lien", linkCopied: "Lien copié", edited: "modifié", updated: "Modifications enregistrées", audience: "Audience", options: "Options de la publication" },
+  report: { title: "Signaler un contenu", sent: "Signalement envoyé, merci", reasons: { spam: "Spam", harassment: "Harcèlement", hate: "Discours haineux", violence: "Violence", nudity: "Nudité ou contenu sexuel", self_harm: "Automutilation", misinformation: "Fausse information", scam: "Arnaque", impersonation: "Usurpation d'identité", minor_safety: "Sécurité des mineurs", ip_violation: "Propriété intellectuelle", other: "Autre chose" } },
+  appearance: { title: "Apparence", system: "Réglage de l'appareil", dark: "Sombre", light: "Clair" },
   profile: {
     posts: "Publications", followers: "Abonnés", following: "Abonnements", editProfile: "Modifier le profil", message: "Message", privateAccount: "Ce compte est privé",
     privateSub: "Suivez ce compte pour voir ses publications", noPosts: "Aucune publication", level: "Niveau", bio: "Bio", website: "Site web", avatar: "Photo de profil", notFound: "Ce compte n'existe pas",

@@ -12,6 +12,7 @@ import { WEB_URL } from "../lib/config";
 import { confirmAction } from "../lib/confirm";
 import { Button, Card, ErrorState, Field, Header, Loading, Notice, Row, Screen, Txt, useToast } from "../components/ui";
 import { C, R, S } from "../lib/theme";
+import { useAppearance, type AppearancePref } from "../lib/appearance";
 
 type Settings = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean> };
 type Sess = { id: string; deviceName: string | null; userAgent: string | null; lastUsedAt: string; current: boolean };
@@ -70,6 +71,7 @@ function DeleteAccount() {
 
 export default function SettingsScreen() {
   const { t, locale, setLocale } = useI18n();
+  const { pref, setPref } = useAppearance();
   const { user, reload, logout } = useAuth();
   const toast = useToast();
   const s = useAsync(() => api<{ settings: Settings }>("/me/settings"), []);
@@ -88,6 +90,9 @@ export default function SettingsScreen() {
     <Screen>
       <Header title={t("settings.title")} onBack={() => router.back()} />
       <ScrollView contentContainerStyle={{ padding: S(2), gap: S(3), paddingBottom: S(6) }}>
+        <Section title={t("appearance.title")}>
+          <Choice<AppearancePref> value={pref} options={[{ key: "dark", label: t("appearance.dark") }, { key: "light", label: t("appearance.light") }, { key: "system", label: t("appearance.system") }]} onChange={setPref} />
+        </Section>
         <Section title={t("common.language")}>
           <Choice value={locale} options={LOCALES.map((l) => ({ key: l.code, label: l.label }))} onChange={changeLocale} />
         </Section>
