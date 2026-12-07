@@ -9,7 +9,7 @@ import { z } from "zod";
 import { db, schema } from "../db/index.js";
 import { requireVerified, me, optionalAuth } from "../lib/auth.js";
 import { badRequest, forbidden, notFound } from "../lib/errors.js";
-import { abs, ensureDir, ffprobe, verifyMediaSig, publicMediaUrl, signedMediaUrl } from "../lib/storage.js";
+import { abs, ensureDir, ffprobe, mimeOf, openStored, verifyMediaSig, publicMediaUrl, signedMediaUrl } from "../lib/storage.js";
 import { enqueueMedia } from "../lib/media-processing.js";
 import { parse } from "../lib/validate.js";
 import { hasPermission } from "../lib/rbac.js";
@@ -107,26 +107,23 @@ export default async function mediaRoutes(app: FastifyInstance) {
     }
     const key = variant === "original" ? m.storageKey : m.variants?.[variant];
     if (!key) throw notFound();
-    const file = abs(key);
-    const stat = await fsp.stat(file).catch(() => null);
-    if (!stat) throw notFound();
-    const ext = path.extname(file).slice(1);
-    const types: Record<string, string> = { webp: "image/webp", jpg: "image/jpeg", png: "image/png", gif: "image/gif", mp4: "video/mp4", m4a: "audio/mp4", pdf: "application/pdf", webm: "video/webm", ogg: "audio/ogg", mp3: "audio/mpeg", wav: "audio/wav", heic: "image/heic" };
-    reply.header("Content-Type", types[ext] ?? "application/octet-stream");
+    reply.header("Content-Type", mimeOf(key));
     reply.header("Accept-Ranges", "bytes");
     reply.header("Cache-Control", m.isPrivate ? "private, max-age=600" : "public, max-age=31536000, immutable");
     reply.header("X-Content-Type-Options", "nosniff");
     if (m.kind === "document") reply.header("Content-Disposition", "attachment");
     const range = req.headers.range?.match(/^bytes=(\d*)-(\d*)$/);
-    if (range) {
-      const start = range[1] ? Number(range[1]) : 0;
-      const end = range[2] ? Math.min(Number(range[2]), stat.size - 1) : stat.size - 1;
-      if (start > end || start >= stat.size) return reply.status(416).header("Content-Range", `bytes */${stat.size}`).send();
-      reply.status(206).header("Content-Range", `bytes ${start}-${end}/${stat.size}`).header("Content-Length", end - start + 1);
-      return reply.send(fs.createReadStream(file, { start, end }));
+    const want = range && (range[1] || range[2]) ? { start: range[1] ? Number(range[1]) : 0, end: range[2] ? Number(range[2]) : undefined } : undefined;
+    const f = await openStored(key, want).catch((e) => { if ((e as { statusCode?: number }).statusCode === 416) return "416" as const; throw e; });
+    if (f === "416") return reply.status(416).send();
+    if (!f) throw notFound("media_file_missing");
+    if (want) {
+      if (f.start > f.end || f.start >= f.size) { f.stream.destroy(); return reply.status(416).header("Content-Range", `bytes */${f.size}`).send(); }
+      reply.status(206).header("Content-Range", `bytes ${f.start}-${f.end}/${f.size}`).header("Content-Length", f.end - f.start + 1);
+      return reply.send(f.stream);
     }
-    reply.header("Content-Length", stat.size);
-    return reply.send(fs.createReadStream(file));
+    reply.header("Content-Length", f.size);
+    return reply.send(f.stream);
   });
 
   app.delete("/media/:id", { preHandler: requireVerified }, async (req) => {

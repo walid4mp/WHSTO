@@ -1,8 +1,7 @@
-import fsp from "node:fs/promises";
 import sharp from "sharp";
 import { eq, inArray } from "drizzle-orm";
 import { db, schema } from "../db/index.js";
-import { abs, ffprobe, run } from "./storage.js";
+import { abs, ffprobe, persistFiles, removeStoredDir, run } from "./storage.js";
 
 const M = schema.media;
 const queue: string[] = [];
@@ -29,6 +28,11 @@ export async function processMedia(id: string) {
   if (!m || m.status === "ready") return;
   await db.update(M).set({ status: "processing" }).where(eq(M.id, id));
   const dir = m.storageKey.replace(/\/[^/]+$/, "");
+  /** رفع الملفات إلى التخزين الدائم أولاً، ثم إعلان الجاهزية */
+  const finish = async (variants: Record<string, string>, extra: Partial<typeof M.$inferInsert> = {}) => {
+    await persistFiles([m.storageKey, ...Object.values(variants)], dir);
+    await db.update(M).set({ status: "ready", variants, ...extra }).where(eq(M.id, id));
+  };
   try {
     if (m.kind === "image") {
       const src = abs(m.storageKey);
@@ -40,7 +44,7 @@ export async function processMedia(id: string) {
         variants[name] = key;
       }
       const w = meta.autoOrient?.width ?? meta.width, h = meta.autoOrient?.height ?? meta.height;
-      await db.update(M).set({ status: "ready", variants, width: w, height: h }).where(eq(M.id, id));
+      await finish(variants, { width: w, height: h });
     } else if (m.kind === "video") {
       const src = abs(m.storageKey);
       const probe = await ffprobe(src);
@@ -52,15 +56,15 @@ export async function processMedia(id: string) {
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-profile:v", "main", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", abs(out)]);
       await run("ffmpeg", ["-y", "-ss", String(Math.min(1, durationMs / 2000)), "-i", src, "-frames:v", "1", "-vf", "scale=720:-2", abs(poster)]);
-      await db.update(M).set({ status: "ready", variants: { mp4: out, poster }, width: v?.width, height: v?.height, durationMs }).where(eq(M.id, id));
+      await finish({ mp4: out, poster }, { width: v?.width, height: v?.height, durationMs });
     } else if (m.kind === "audio") {
       const src = abs(m.storageKey);
       const probe = await ffprobe(src);
       const out = `${dir}/audio.m4a`;
       await run("ffmpeg", ["-y", "-i", src, "-vn", "-c:a", "aac", "-b:a", "96k", abs(out)]);
-      await db.update(M).set({ status: "ready", variants: { audio: out }, durationMs: Math.round(Number(probe.format.duration ?? 0) * 1000) }).where(eq(M.id, id));
+      await finish({ audio: out }, { durationMs: Math.round(Number(probe.format.duration ?? 0) * 1000) });
     } else {
-      await db.update(M).set({ status: "ready", variants: { file: m.storageKey } }).where(eq(M.id, id));
+      await finish({ file: m.storageKey });
     }
   } catch (e) {
     await db.update(M).set({ status: "failed", error: (e as Error).message.slice(0, 500) }).where(eq(M.id, id));
@@ -68,5 +72,5 @@ export async function processMedia(id: string) {
 }
 
 export async function removeMediaFiles(storageKey: string) {
-  await fsp.rm(abs(storageKey.replace(/\/[^/]+$/, "")), { recursive: true, force: true });
+  await removeStoredDir(storageKey.replace(/\/[^/]+$/, ""));
 }

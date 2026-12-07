@@ -34,7 +34,9 @@ async function refresh(): Promise<boolean> {
 }
 
 type Q = Record<string, string | number | boolean | undefined | null>;
-type Opts = { method?: string; body?: unknown; form?: FormData; query?: Q; signal?: AbortSignal };
+type Opts = { method?: string; body?: unknown; form?: FormData; query?: Q; signal?: AbortSignal; timeoutMs?: number };
+/** مهلة افتراضية تتسع لاستيقاظ خادم نائم (خطة Render المجانية تحتاج 30–60 ثانية) */
+const DEFAULT_TIMEOUT = 75_000;
 export async function api<T = any>(path: string, o: Opts = {}, retried = false): Promise<T> {
   const entries = Object.entries(o.query ?? {}).filter(([, v]) => v !== undefined && v !== null && v !== "");
   const qs = entries.length ? "?" + entries.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`).join("&") : "";
@@ -42,12 +44,16 @@ export async function api<T = any>(path: string, o: Opts = {}, retried = false):
   if (access) headers.authorization = `Bearer ${access}`;
   if (o.body !== undefined) headers["content-type"] = "application/json";
   let res: Response;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), o.timeoutMs ?? (o.form ? 10 * 60_000 : DEFAULT_TIMEOUT));
+  const onAbort = () => ctl.abort();
+  o.signal?.addEventListener("abort", onAbort);
   try {
-    res = await fetch(`${API_URL}/v1${path}${qs}`, { method: o.method ?? (o.body !== undefined || o.form ? "POST" : "GET"), headers, body: o.form ?? (o.body !== undefined ? JSON.stringify(o.body) : undefined), signal: o.signal });
+    res = await fetch(`${API_URL}/v1${path}${qs}`, { method: o.method ?? (o.body !== undefined || o.form ? "POST" : "GET"), headers, body: o.form ?? (o.body !== undefined ? JSON.stringify(o.body) : undefined), signal: ctl.signal });
   } catch (e) {
-    if ((e as Error).name === "AbortError") throw e;
-    throw new ApiError(0, "network_error", "network");
-  }
+    if (o.signal?.aborted) throw e;
+    throw new ApiError(0, ctl.signal.aborted ? "timeout" : "network_error", "network");
+  } finally { clearTimeout(timer); o.signal?.removeEventListener("abort", onAbort); }
   if (res.status === 401 && !retried && refreshTok && !path.startsWith("/auth/refresh")) {
     if (await refresh()) return api<T>(path, o, true);
     logoutListeners.forEach((f) => f());

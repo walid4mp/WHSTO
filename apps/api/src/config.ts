@@ -5,7 +5,8 @@ const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().default(4000),
   HOST: z.string().default("0.0.0.0"),
-  PUBLIC_API_URL: z.string().default("http://localhost:4000"),
+  // على Render يُضبط RENDER_EXTERNAL_URL تلقائياً، فتكون روابط الوسائط صحيحة دون إعداد يدوي
+  PUBLIC_API_URL: z.string().default(process.env.RENDER_EXTERNAL_URL ?? "http://localhost:4000"),
   WEB_ORIGINS: z.string().default("http://localhost:5173,http://localhost:5174,http://localhost:5175"),
   DATABASE_URL: z.string().default("postgres://whsto:whsto_dev@localhost:5432/whsto"),
   REDIS_URL: z.string().optional(),
@@ -15,7 +16,10 @@ const schema = z.object({
   ACCESS_TOKEN_TTL_SEC: z.coerce.number().default(900),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().default(30),
   // البريد
-  MAIL_PROVIDER: z.enum(["smtp", "log"]).default("log"),
+  // smtp | resend | brevo | log — ملاحظة: خطط Render المجانية تحجب منافذ SMTP، فاستخدم resend أو brevo (عبر HTTPS)
+  MAIL_PROVIDER: z.enum(["smtp", "resend", "brevo", "log"]).default("log"),
+  RESEND_API_KEY: z.string().optional(),
+  BREVO_API_KEY: z.string().optional(),
   SMTP_HOST: z.string().optional(),
   SMTP_PORT: z.coerce.number().default(587),
   SMTP_USER: z.string().optional(),
@@ -23,6 +27,15 @@ const schema = z.object({
   MAIL_FROM: z.string().default("WHSTO <no-reply@whsto.com>"),
   // التخزين
   STORAGE_DIR: z.string().default("./storage"),
+  // تخزين دائم متوافق مع S3 (Cloudflare R2 / AWS S3 / Backblaze B2 …). بدونه تبقى الملفات على القرص المحلي
+  S3_BUCKET: z.string().optional(),
+  S3_ENDPOINT: z.string().optional(),
+  S3_REGION: z.string().default("auto"),
+  S3_ACCESS_KEY_ID: z.string().optional(),
+  S3_SECRET_ACCESS_KEY: z.string().optional(),
+  /** مسار ffmpeg/ffprobe مخصص؛ وإلا يُستخدم الموجود في PATH ثم النسخة المضمّنة */
+  FFMPEG_PATH: z.string().optional(),
+  FFPROBE_PATH: z.string().optional(),
   MAX_UPLOAD_MB: z.coerce.number().default(200),
   // Google
   GOOGLE_CLIENT_IDS: z.string().optional(),
@@ -69,5 +82,6 @@ if (isProd) {
   if (config.JWT_SECRET.startsWith("dev-only")) throw new Error("JWT_SECRET must be set in production");
   if (/^0+$/.test(config.DATA_ENCRYPTION_KEY)) throw new Error("DATA_ENCRYPTION_KEY must be set in production");
   // مزود "log" يكتب رموز التحقق في السجلات: ممنوع في الإنتاج
-  if (config.MAIL_PROVIDER !== "smtp" || !config.SMTP_HOST) throw new Error("MAIL_PROVIDER=smtp with SMTP_HOST is required in production");
+  const mailOk = (config.MAIL_PROVIDER === "smtp" && config.SMTP_HOST) || (config.MAIL_PROVIDER === "resend" && config.RESEND_API_KEY) || (config.MAIL_PROVIDER === "brevo" && config.BREVO_API_KEY);
+  if (!mailOk) throw new Error("A real mail provider is required in production: MAIL_PROVIDER=smtp (SMTP_HOST), resend (RESEND_API_KEY) or brevo (BREVO_API_KEY)");
 }

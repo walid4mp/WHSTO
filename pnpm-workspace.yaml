@@ -5,3 +5,4 @@ onlyBuiltDependencies:
   - esbuild
   - sharp
   - "@node-rs/argon2"
+  - ffmpeg-static

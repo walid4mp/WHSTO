@@ -2,7 +2,7 @@ import type { ConfigContext, ExpoConfig } from "expo/config";
 
 /**
  * إعدادات تعتمد على بيئة البناء (تُضبط في EAS أو محلياً):
- *  - WHSTO_API_URL: عنوان الخادم (افتراضياً https://api.whsto.com)
+ *  - WHSTO_API_URL: عنوان الخادم (يتجاوز extra.apiUrl في app.json)
  *  - GOOGLE_SERVICES_JSON: مسار google-services.json لإشعارات Android (FCM)
  *  (معرّف مشروع EAS ثابت في app.json ← extra.eas.projectId، ولا يُستبدل من البيئة)
  */

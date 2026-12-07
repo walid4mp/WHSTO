@@ -7,7 +7,7 @@
     "base": {
       "node": "22.23.5",
       "pnpm": "10.28.0",
-      "env": { "WHSTO_API_URL": "https://api.whsto.com" }
+      "env": { "WHSTO_API_URL": "https://whsto-api-new.onrender.com" }
     },
     "development": {
       "extends": "base",

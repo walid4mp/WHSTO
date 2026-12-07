@@ -48,8 +48,8 @@
       "typedRoutes": true
     },
     "extra": {
-      "apiUrl": "https://api.whsto.com",
-      "webUrl": "https://www.whsto.com",
+      "apiUrl": "https://whsto-api-new.onrender.com",
+      "webUrl": "https://whsto-2d89.onrender.com",
       "eas": {
         "projectId": "a35a065a-be0c-4344-b8b4-d286817b6eff"
       }

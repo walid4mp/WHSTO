@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import * as SplashScreen from "expo-splash-screen";
@@ -6,16 +6,20 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { AuthProvider, useAuth } from "../lib/auth";
 import { I18nProvider } from "../lib/i18n";
 import { ToastProvider } from "../components/ui";
+import { Connecting } from "../components/Connecting";
 import { usePushRegistration } from "../lib/push";
 import { C } from "../lib/theme";
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
 function RootNav() {
-  const { user, ready, verified } = useAuth();
-  useEffect(() => { if (ready) SplashScreen.hideAsync().catch(() => {}); }, [ready]);
+  const { user, ready, verified, connecting, connectError, retry } = useAuth();
+  const [slow, setSlow] = useState(false);
+  useEffect(() => { const t = setTimeout(() => setSlow(true), 1500); return () => clearTimeout(t); }, []);
+  const showConnecting = !ready && (slow || connectError);
+  useEffect(() => { if (ready || showConnecting) SplashScreen.hideAsync().catch(() => {}); }, [ready, showConnecting]);
   usePushRegistration(verified);
-  if (!ready) return null;
+  if (!ready) return showConnecting ? <Connecting failed={connectError && !connecting} onRetry={retry} /> : null;
   return (
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.bg }, animation: "slide_from_right" }}>
       <Stack.Protected guard={!user}>
