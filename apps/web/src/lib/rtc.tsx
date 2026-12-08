@@ -22,10 +22,14 @@ export function useRtc(rtc: { url: string; token: string } | null, opts: Opts = 
   const [camOn, setCamOn] = useState(false);
   const [screenOn, setScreenOn] = useState(false);
   const [audioBlocked, setAudioBlocked] = useState(false);
+  // يزداد عند "إعادة المحاولة" فيُعاد إنشاء الاتصال بنفس الرمز
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!rtc) return;
     let cancelled = false;
+    // LiveKit يُطلق Disconnected أيضاً حين تفشل محاولة الاتصال الأولى؛ لا نعدّه إنهاءً من الخادم إلا بعد اتصال فعلي
+    let wasConnected = false;
     const r = new Room({ adaptiveStream: true, dynacast: true });
     room.current = r;
     const refresh = () => {
@@ -63,10 +67,11 @@ export function useRtc(rtc: { url: string; token: string } | null, opts: Opts = 
       .on(RoomEvent.AudioPlaybackStatusChanged, () => setAudioBlocked(!r.canPlaybackAudio))
       .on(RoomEvent.Reconnecting, () => setState("reconnecting"))
       .on(RoomEvent.Reconnected, () => { setState("connected"); refresh(); })
-      .on(RoomEvent.Disconnected, () => { if (cancelled) return; setState("idle"); onDisc.current?.(); });
+      .on(RoomEvent.Disconnected, () => { if (cancelled) return; setState("idle"); if (wasConnected) onDisc.current?.(); });
     setState("connecting");
     r.connect(rtc.url, rtc.token).then(async () => {
       if (cancelled) return;
+      wasConnected = true;
       setState("connected");
       setAudioBlocked(!r.canPlaybackAudio);
       const can = !!r.localParticipant.permissions?.canPublish;
@@ -81,7 +86,7 @@ export function useRtc(rtc: { url: string; token: string } | null, opts: Opts = 
       room.current = null;
       setPeers([]); setMicOn(false); setCamOn(false); setScreenOn(false);
     };
-  }, [rtc?.url, rtc?.token]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [rtc?.url, rtc?.token, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** كل مفتاح يعيد false عند رفض الإذن أو عدم توفر الجهاز */
   const toggle = useCallback(async (fn: (r: Room) => Promise<unknown>) => {
@@ -105,7 +110,8 @@ export function useRtc(rtc: { url: string; token: string } | null, opts: Opts = 
   }, []);
   const unlockAudio = useCallback(() => { room.current?.startAudio().then(() => setAudioBlocked(false), () => {}); }, []);
   const disconnect = useCallback(() => { room.current?.disconnect(); }, []);
-  return { state, peers, canPublish, micOn, camOn, screenOn, audioBlocked, audioBox, setMic, setCamera, setScreen, flipCamera, unlockAudio, disconnect };
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  return { state, peers, canPublish, micOn, camOn, screenOn, audioBlocked, audioBox, setMic, setCamera, setScreen, flipCamera, unlockAudio, disconnect, retry };
 }
 
 /** يعرض مسار فيديو (كاميرا أو شاشة) في عنصر video يديره React */

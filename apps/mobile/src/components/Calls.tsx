@@ -230,7 +230,7 @@ export function CallProvider({ enabled, children }: { enabled: boolean; children
       // مكالمة جارية في هذه المحادثة (أو يتصل بي الطرف الآخر الآن): ننضم إليها بدل بدء أخرى
       const callId = e instanceof ApiError && e.code === "call_in_progress" ? (e.details as { callId?: string } | undefined)?.callId : undefined;
       if (callId) { if (await join(callId)) go(callId); return; }
-      toast(errorText(e, t));
+      toast(e instanceof ApiError && e.code === "message_request_pending" ? t("calls.requestPending") : errorText(e, t));
     }
   }, [begin, join, t, toast]);
   const decline = useCallback(async (callId: string) => {

@@ -44,6 +44,7 @@ export default function RtcRoom({ url, token, video, onLeave, canScreenShare = t
       <div className="row between" style={{ marginBottom: 12 }}>
         <span className={`badge ${s.state === "connected" ? "badge-success" : s.state === "error" ? "badge-danger" : ""}`} role="status">● {status}{s.state === "connected" && mode === "call" ? ` · ${remoteCount + 1}` : ""}</span>
         {s.audioBlocked && <button className="btn btn-primary btn-sm" onClick={s.unlockAudio}><Icon name="volume" size={16} /> {t("rtc.unmuteAudio")}</button>}
+        {s.state === "error" && <button className="btn btn-ghost btn-sm" onClick={s.retry}><Icon name="refresh" size={16} /> {t("common.retry")}</button>}
       </div>
       <div ref={s.audioBox} hidden />
       {screens.map((p) => (
