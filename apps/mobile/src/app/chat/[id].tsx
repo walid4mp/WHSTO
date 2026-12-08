@@ -14,6 +14,7 @@ import { timeAgo } from "@whsto/i18n";
 import { Avatar, Empty, ErrorState, IconButton, Loading, Row, Screen, Txt, useToast } from "../../components/ui";
 import { VideoBlock } from "../../components/Post";
 import { convName } from "../../lib/chat";
+import { useCalls } from "../../components/Calls";
 import { C, R, S } from "../../lib/theme";
 
 type Msg = { id: string; conversationId: string; body: string | null; createdAt: string; editedAt?: string | null; deleted?: boolean; mine?: boolean; sender?: { id: string; displayName: string }; media?: { kind: string; urls: Record<string, string> } | null; sticker?: { url: string } | null; replyTo?: { body: string | null } | null };
@@ -23,6 +24,7 @@ export default function Chat() {
   const { t, rtl } = useI18n();
   const { user } = useAuth();
   const toast = useToast();
+  const calls = useCalls();
   const conv = useAsync(() => api<{ conversation: any }>(`/conversations/${id}`), [id]);
   const [msgs, setMsgs] = useState<Msg[]>([]); // الأحدث أولاً (قائمة مقلوبة)
   const [cursor, setCursor] = useState<string | null>(null);
@@ -88,6 +90,10 @@ export default function Chat() {
         {c && <Pressable style={{ flex: 1 }} onPress={() => others.length === 1 && router.push(`/u/${others[0].username}`)}>
           <Row><Avatar uri={c.avatarUrl ?? others[0]?.avatarUrl} name={title} size={40} /><View style={{ flex: 1 }}><Txt variant="bold" numberOfLines={1}>{title}</Txt><Txt variant="faint">{typing ? t("messages.typing") : others[0]?.online ? t("messages.online") : ""}</Txt></View></Row>
         </Pressable>}
+        {c && others.length > 0 && <>
+          <IconButton name="phone" label={t("messages.call")} onPress={() => calls.start(id, "voice")} />
+          <IconButton name="video" label={t("messages.video")} onPress={() => calls.start(id, "video")} />
+        </>}
       </Row>
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }} keyboardVerticalOffset={0}>
         {state === "loading" ? <Loading /> : state === "error" ? <ErrorState error={err} onRetry={() => load(null)} /> : (

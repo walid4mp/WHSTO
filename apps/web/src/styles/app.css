@@ -297,3 +297,43 @@ button.dtile:disabled { cursor: default; }
 .dhalf { display: grid; grid-template-columns: repeat(3, 6px); grid-template-rows: repeat(3, 6px); gap: 2px; padding: 2px; }
 .dhalf i { border-radius: 50%; }
 .dhalf i.on { background: #1C1726; }
+
+/* ── الغرف الصوتية ── */
+.vr-stage { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: var(--s2); }
+.vr-seat { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: var(--s1); background: none; border: 0; color: inherit; font: inherit; cursor: pointer; border-radius: var(--r-md); }
+.vr-seat:hover:not(:disabled) { background: var(--surface-2); }
+.vr-seat:disabled { cursor: default; opacity: .7; }
+.vr-avatar { border-radius: 50%; padding: 3px; border: 2px solid transparent; transition: border-color .15s, box-shadow .15s; display: grid; place-items: center; }
+.vr-seat.speaking .vr-avatar { border-color: var(--success); box-shadow: 0 0 0 4px color-mix(in srgb, var(--success) 25%, transparent); }
+.vr-empty { width: 70px; height: 70px; border: 2px dashed var(--border-strong); color: var(--text-3); }
+.vr-audience { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: var(--s1); }
+.vr-person { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: var(--s1); background: none; border: 0; color: inherit; font: inherit; cursor: pointer; border-radius: var(--r-md); }
+.vr-person:hover { background: var(--surface-2); }
+.vr-floats { position: absolute; inset: 0; pointer-events: none; }
+.vr-floats span { position: absolute; bottom: 8px; font-size: 28px; animation: vr-float 2.6s ease-out forwards; }
+@keyframes vr-float { from { transform: translateY(0) scale(.8); opacity: 1; } to { transform: translateY(-220px) scale(1.25); opacity: 0; } }
+.text-danger { color: var(--danger); }
+@media (max-width: 600px) {
+  .vr-stage { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s1); }
+  .vr-stage .avatar { width: 52px !important; height: 52px !important; font-size: 20px !important; }
+  .vr-empty { width: 56px; height: 56px; }
+  .vr-audience { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+/* ───── مربعات المكالمات والبث (LiveKit) ───── */
+.rtc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--s1); }
+.rtc-tile { position: relative; aspect-ratio: 4 / 3; border-radius: var(--r-md); overflow: hidden; background: #0b0a10; border: 2px solid transparent; transition: border-color .15s; }
+.rtc-tile.speaking { border-color: var(--success); box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 25%, transparent); }
+.rtc-screen { aspect-ratio: 16 / 9; margin-bottom: var(--s1); }
+.rtc-avatar { position: absolute; inset: 0; display: grid; place-items: center; background: radial-gradient(circle at 50% 40%, rgba(118,82,214,.35), transparent 65%), #120f1c; }
+.rtc-label { position: absolute; inset-inline-start: 8px; bottom: 8px; display: inline-flex; align-items: center; gap: 4px; max-width: calc(100% - 16px); padding: 2px 8px; border-radius: var(--r-full); background: rgba(0,0,0,.55); color: #fff; font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* المكالمة العائمة ونافذة الرنين: تبقيان فوق كل الصفحات أثناء التنقل */
+.call-dock { position: fixed; inset-inline-end: 16px; bottom: 16px; width: min(440px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; z-index: 95; border-radius: var(--r-xl); box-shadow: var(--shadow); background: var(--surface); border: 1px solid var(--border-strong); }
+.call-dock.expanded { inset: 16px; width: auto; }
+.call-dock .rtc-room { margin: 0; border: 0; }
+.call-head { display: flex; align-items: center; gap: var(--s1); padding: 12px var(--s2); border-bottom: 1px solid var(--border); }
+.call-ring { position: fixed; top: 16px; inset-inline-end: 16px; z-index: 96; width: min(360px, calc(100vw - 32px)); padding: var(--s2); border-radius: var(--r-xl); background: var(--surface); border: 1px solid var(--border-strong); box-shadow: var(--shadow); display: grid; gap: var(--s2); animation: rise .2s ease; }
+.call-ring .ring-avatar { animation: ring-pulse 1.4s ease-in-out infinite; border-radius: 50%; }
+@keyframes ring-pulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--success) 45%, transparent); } 50% { box-shadow: 0 0 0 12px transparent; } }
+.btn-success { background: var(--success); color: #fff; }
+@media (max-width: 600px) { .call-dock { inset: 8px; width: auto; } .rtc-grid { grid-template-columns: repeat(2, 1fr); } }

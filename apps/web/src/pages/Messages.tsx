@@ -8,7 +8,7 @@ import { timeAgo } from "../lib/format";
 import { getSocket } from "../lib/realtime";
 import { Avatar, Empty, ErrorState, Loading, Modal, Tabs, UserLine, useAsync, useToast } from "../components/ui";
 import { Icon } from "../components/Icon";
-import RtcRoom from "../components/RtcRoom";
+import { useCalls } from "../components/Calls";
 import { waitReady } from "../components/Composer";
 
 type Conv = { id: string; type: string; title: string | null; avatarUrl: string | null; unread: number; lastMessage: any; members: any[]; lastMessageAt: string | null };
@@ -44,7 +44,7 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
   const [err, setErr] = useState<unknown>(null);
   const [text, setText] = useState("");
   const [typing, setTyping] = useState(false);
-  const [call, setCall] = useState<{ url: string; token: string; video: boolean; id: string } | null>(null);
+  const calls = useCalls();
   const [replyTo, setReplyTo] = useState<Msg | null>(null);
   const body = useRef<HTMLDivElement>(null);
   const file = useRef<HTMLInputElement>(null);
@@ -84,11 +84,7 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
     catch (e) { toast(errorText(e, t)); }
   };
   const onType = (v: string) => { setText(v); if (Date.now() - lastTyping.current > 2500) { lastTyping.current = Date.now(); getSocket()?.emit("typing", { conversationId: id, typing: true }); } };
-  const startCall = async (video: boolean) => {
-    try { const r = await api<{ call: { id: string }; rtc: { url: string; token: string } }>("/calls", { body: { conversationId: id, media: video ? "video" : "voice" } }); setCall({ ...r.rtc, video, id: r.call.id }); }
-    catch (e) { toast(errorText(e, t)); }
-  };
-  const endCall = () => { if (call) api(`/calls/${call.id}/leave`, { method: "POST" }).catch(() => {}); setCall(null); };
+  const startCall = (video: boolean) => calls.start(id, video ? "video" : "voice");
   const del = async (m: Msg) => { try { await api(`/messages/${m.id}`, { method: "DELETE", query: { for: "everyone" } }); setMsgs((x) => x.map((y) => (y.id === m.id ? { ...y, deleted: true, body: null, media: null } : y))); } catch (e) { toast(errorText(e, t)); } };
   const c = conv.data?.conversation;
   const others = c?.members?.filter((m: any) => m.id !== user?.id) ?? [];
@@ -101,7 +97,6 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
           <button className="icon-btn" onClick={() => startCall(true)} aria-label={t("messages.video")}><Icon name="video" /></button></>}
       </header>
       <div className="thread-body" ref={body}>
-        {call && <RtcRoom url={call.url} token={call.token} video={call.video} onLeave={endCall} />}
         {cursor && <button className="btn btn-ghost btn-sm" style={{ alignSelf: "center" }} onClick={() => load(cursor)}>{t("common.loadMore")}</button>}
         {state === "loading" ? <Loading lines={2} /> : state === "error" ? <ErrorState error={err} onRetry={() => load(null)} /> : msgs.length === 0 ? <Empty icon="chat" title={t("messages.emptySub")} /> : msgs.map((m) => (
           <div key={m.id} className={`bubble ${m.mine ? "mine" : "theirs"}`} onDoubleClick={() => setReplyTo(m)}>

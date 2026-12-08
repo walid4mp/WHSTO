@@ -19,6 +19,8 @@ const Messages = lazy(() => import("./pages/Messages"));
 const Wallet = lazy(() => import("./pages/Wallet"));
 const LiveList = lazy(() => import("./pages/Live"));
 const LiveWatch = lazy(() => import("./pages/Live").then((m) => ({ default: m.LiveWatch })));
+const RoomsList = lazy(() => import("./pages/Rooms"));
+const RoomView = lazy(() => import("./pages/Rooms").then((m) => ({ default: m.RoomView })));
 const Communities = lazy(() => import("./pages/Communities"));
 const CommunityView = lazy(() => import("./pages/Communities").then((m) => ({ default: m.CommunityView })));
 const InviteAccept = lazy(() => import("./pages/Communities").then((m) => ({ default: m.InviteAccept })));
@@ -77,6 +79,8 @@ export default function App() {
                   <Route path="/wallet" element={<Wallet />} />
                   <Route path="/live" element={<LiveList />} />
                   <Route path="/live/:id" element={<LiveWatch />} />
+                  <Route path="/rooms" element={<RoomsList />} />
+                  <Route path="/rooms/:id" element={<RoomView />} />
                   <Route path="/communities" element={<Communities />} />
                   <Route path="/c/:id" element={<CommunityView />} />
                   <Route path="/c/:id/:channelId" element={<CommunityView />} />

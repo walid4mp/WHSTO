@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Animated, Easing, Modal, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions, type PressableProps, type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewProps, type ViewStyle } from "react-native";
+import { ActivityIndicator, Animated, Easing, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions, type PressableProps, type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewProps, type ViewStyle } from "react-native";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -77,7 +77,10 @@ export function Field({ label, error, hint, style, icon, right, multiline, ...p 
   return (
     <View style={{ gap: S(0.75) }}>
       {label && <Txt variant="label">{label}</Txt>}
-      <View style={[{ flexDirection: "row", alignItems: multiline ? "flex-start" : "center", minHeight: 52, borderRadius: R.md, borderWidth: 1, borderColor: error ? C.danger : focus ? C.purple : C.border, backgroundColor: C.surface, paddingHorizontal: S(1.5), gap: S(1) }, focus && !error && glow(C.purple, 10, 0.25)]}>
+      {/* collapsable={false} ضروري على Android (المعمارية الجديدة Fabric): توهّج التركيز يضيف elevation وshadowColor،
+          وهذا يغيّر "سياق التكديس" للحاوية فيُعاد تركيب حقل الإدخال الأصلي داخلها، فيفقد التركيز وينتقل Android
+          إلى الحقل التالي (المؤشر يقفز بين الحقول). تثبيت الحاوية كعرض أصلي دائم يمنع ذلك نهائياً. */}
+      <View collapsable={false} style={[{ flexDirection: "row", alignItems: multiline ? "flex-start" : "center", minHeight: 52, borderRadius: R.md, borderWidth: 1, borderColor: error ? C.danger : focus ? C.purple : C.border, backgroundColor: C.surface, paddingHorizontal: S(1.5), gap: S(1) }, focus && !error && glow(C.purple, 10, 0.25)]}>
         {icon && <View style={{ paddingTop: multiline ? 14 : 0 }}><Icon name={icon} size={20} color={focus ? C.violet : C.faint} /></View>}
         <TextInput placeholderTextColor={C.faint} selectionColor={C.purple} multiline={multiline} {...p} accessibilityLabel={p.accessibilityLabel ?? label}
           onFocus={(e) => { setFocus(true); p.onFocus?.(e); }} onBlur={(e) => { setFocus(false); p.onBlur?.(e); }}
@@ -260,6 +263,30 @@ export function ActionSheet({ visible, onClose, title, actions }: { visible: boo
           <Button title={t("common.cancel")} kind="secondary" onPress={onClose} style={{ marginTop: S(1) }} />
         </Pressable>
       </Pressable>
+    </Modal>
+  );
+}
+
+/* ───────────── لوحة سفلية عامة (نماذج قصيرة واختيارات) ───────────── */
+export function Sheet({ onClose, title, children, scroll = true }: { onClose: () => void; title?: string; children: ReactNode; scroll?: boolean }) {
+  const ins = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
+  const { t, rtl } = useI18n();
+  return (
+    <Modal visible transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={{ flex: 1 }}>
+        <Pressable style={{ flex: 1, backgroundColor: C.overlay }} onPress={onClose} accessibilityLabel={t("common.close")} />
+        <View style={{ direction: rtl ? "rtl" : "ltr", maxHeight: height * 0.88, backgroundColor: C.surface, borderTopLeftRadius: R.xl, borderTopRightRadius: R.xl, paddingTop: S(1), paddingBottom: ins.bottom + S(2), borderWidth: 1, borderColor: C.border }}>
+          <View style={{ alignSelf: "center", width: 40, height: 4, borderRadius: 2, backgroundColor: C.surface3, marginBottom: S(0.5) }} />
+          <Row style={{ paddingHorizontal: S(2), paddingBottom: S(1) }}>
+            <View style={{ flex: 1 }}>{title ? <Txt variant="title" numberOfLines={1} accessibilityRole="header">{title}</Txt> : null}</View>
+            <IconButton name="x" label={t("common.close")} onPress={onClose} />
+          </Row>
+          {scroll
+            ? <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: S(2), paddingBottom: S(1), gap: S(1.5) }}>{children}</ScrollView>
+            : <View style={{ paddingHorizontal: S(2), gap: S(1.5), flexShrink: 1 }}>{children}</View>}
+        </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

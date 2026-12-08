@@ -38,7 +38,7 @@ export function DominoTile({ t, vertical, onPress, disabled, dim, dot = 6 }: { t
 }
 
 /** طاولة الدومينو: الخادم يرسل يدك فقط، مع عدد قطع الخصم والمخزون */
-export function DominoTable({ state, seat, canMove, onMove }: { state: DominoView; seat: number; canMove: boolean; onMove: (m: { action: "play" | "draw" | "pass"; tile?: Tile; side?: "left" | "right" }) => void }) {
+export function DominoTable({ state, seat, canMove, onMove, spectator = false }: { state: DominoView; seat: number; canMove: boolean; onMove: (m: { action: "play" | "draw" | "pass"; tile?: Tile; side?: "left" | "right" }) => void; spectator?: boolean }) {
   const { t } = useI18n();
   const [choose, setChoose] = useState<Tile | null>(null);
   const ends = state.line.length ? [state.line[0][0], state.line[state.line.length - 1][1]] : null;
@@ -53,7 +53,7 @@ export function DominoTable({ state, seat, canMove, onMove }: { state: DominoVie
   return (
     <View style={{ gap: S(2) }}>
       <Txt variant="muted">{t("games.domino.boneyard", { n: state.boneyardCount })}</Txt>
-      {state.revealed && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, justifyContent: "center", direction: "ltr" }}>{state.revealed[opp].map((x, i) => <DominoTile key={i} t={x} vertical dim dot={4} />)}</View>}
+      {state.revealed && !spectator && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, justifyContent: "center", direction: "ltr" }}>{state.revealed[opp].map((x, i) => <DominoTile key={i} t={x} vertical dim dot={4} />)}</View>}
       <View style={{ minHeight: 76, borderRadius: R.lg, padding: S(1.5), backgroundColor: "rgba(52,195,143,0.14)", borderWidth: 1, borderColor: C.border, flexDirection: "row", flexWrap: "wrap", gap: 3, alignItems: "center", justifyContent: "center", direction: "ltr" }}>
         {state.line.length === 0 ? <Txt variant="faint">—</Txt> : state.line.map((x, i) => <DominoTile key={i} t={x} vertical={x[0] === x[1]} dot={4} />)}
       </View>
@@ -64,10 +64,14 @@ export function DominoTable({ state, seat, canMove, onMove }: { state: DominoVie
           <Button small kind="ghost" title={t("common.cancel")} onPress={() => setChoose(null)} />
         </Row>
       )}
-      <Txt variant="bold">{t("games.domino.yourHand")}</Txt>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, justifyContent: "center", direction: "ltr" }}>
-        {state.hand.map((x, i) => <DominoTile key={`${x[0]}${x[1]}${i}`} t={x} vertical onPress={() => play(x)} disabled={!canMove || !fits(x)} dim={canMove && !fits(x)} />)}
-      </View>
+      {spectator ? state.revealed?.map((h, k) => (
+        <View key={k} style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, justifyContent: "center", direction: "ltr" }}>{h.map((x, i) => <DominoTile key={i} t={x} vertical dim dot={4} />)}</View>
+      )) : <>
+        <Txt variant="bold">{t("games.domino.yourHand")}</Txt>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, justifyContent: "center", direction: "ltr" }}>
+          {state.hand.map((x, i) => <DominoTile key={`${x[0]}${x[1]}${i}`} t={x} vertical onPress={() => play(x)} disabled={!canMove || !fits(x)} dim={canMove && !fits(x)} />)}
+        </View>
+      </>}
       {canMove && !state.canPlay && (
         <View style={{ alignItems: "center", gap: S(1) }}>
           <Txt variant="muted">{t("games.domino.noMove")}</Txt>

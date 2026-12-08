@@ -6,7 +6,7 @@ import { db, schema } from "../db/index.js";
 import { requireAuth, requireVerified, optionalAuth, me } from "../lib/auth.js";
 import { parse, idParam } from "../lib/validate.js";
 import { AppError, badRequest, forbidden, notFound, conflict } from "../lib/errors.js";
-import { rtcToken, rtcRemoveParticipant, rtcDeleteRoom } from "../lib/rtc.js";
+import { rtcToken, rtcRemoveParticipant, rtcDeleteRoom, rtcTry } from "../lib/rtc.js";
 import { emitToRoom, onSocket } from "../lib/realtime.js";
 import { isBlockedEither, isFollowing, userCard } from "../lib/social.js";
 import { notify } from "../lib/notify.js";
@@ -71,7 +71,7 @@ export default async function liveRoutes(app: FastifyInstance) {
     if (l.hostId !== me(req).id) throw forbidden();
     if (l.status === "ended") throw badRequest("live_ended");
     const [other] = await db.select({ id: L.id }).from(L).where(and(eq(L.hostId, me(req).id), eq(L.status, "live"), sql`${L.id} <> ${id}`));
-    if (other) throw conflict("already_live", other.id);
+    if (other) throw conflict("already_live", undefined, { liveId: other.id });
     const rtc = await rtcToken({ identity: me(req).id, name: me(req).username, room: l.roomName, metadata: JSON.stringify({ role: "host" }) });
     if (l.status === "scheduled") {
       await db.update(L).set({ status: "live", startedAt: new Date() }).where(eq(L.id, id));
@@ -198,7 +198,7 @@ export default async function liveRoutes(app: FastifyInstance) {
     }
     await db.insert(LM).values({ liveId: id, userId, role: newRole }).onConflictDoUpdate({ target: [LM.liveId, LM.userId], set: { role: newRole } });
     if (action === "ban" || action === "remove_guest") await rtcRemoveParticipant(l.roomName, userId);
-    if (action === "invite_guest" || action === "invite_private") await notify({ userId, type: "live_started", actorId: l.hostId, entityType: "live", entityId: id, data: { invite: action } });
+    if (action === "invite_guest" || action === "invite_private") await notify({ userId, type: action === "invite_guest" ? "live_guest_invite" : "live_invite", actorId: l.hostId, entityType: "live", entityId: id, data: { invite: action, title: l.title } });
     emitToRoom(`live:${id}`, "live:member", { liveId: id, userId, role: newRole });
     return { ok: true, role: newRole };
   });
@@ -233,7 +233,7 @@ export default async function liveRoutes(app: FastifyInstance) {
     const o = await loadLive(opponentLiveId);
     if (l.hostId !== me(req).id) throw forbidden();
     if (l.status !== "live" || o.status !== "live" || l.battleWithId || o.battleWithId || id === opponentLiveId) throw badRequest("battle_unavailable");
-    await notify({ userId: o.hostId, type: "live_started", actorId: l.hostId, entityType: "live", entityId: id, data: { battleRequest: true, liveId: id } });
+    await notify({ userId: o.hostId, type: "live_battle", actorId: l.hostId, entityType: "live", entityId: id, data: { battleRequest: true, liveId: id } });
     return { ok: true, status: "requested" };
   });
   app.post("/live/:id/battle/accept", { preHandler: requireVerified }, async (req) => {
@@ -272,4 +272,38 @@ export default async function liveRoutes(app: FastifyInstance) {
     const [c] = (await db.execute(sql`SELECT count(*)::int AS comments FROM live_comments WHERE live_id = ${id}`)).rows;
     return { analytics: { status: l.status, startedAt: l.startedAt, endedAt: l.endedAt, durationSec: l.startedAt ? Math.round(((l.endedAt ?? new Date()).getTime() - l.startedAt.getTime()) / 1000) : 0, viewerPeak: l.viewerPeak, totalViewers: l.totalViewers, likes: l.likeCount, ...g, ...c } };
   });
+}
+
+/** مهلة عودة المضيف بعد انقطاع اتصاله (شبكة الجوال، الانتقال للخلفية) قبل إنهاء البث تلقائياً */
+export const HOST_GRACE_MS = 90_000;
+/** هل المضيف غائب فعلاً عن غرفة LiveKit؟ null = تعذّر التحقق (لا ننهي البث عند خطأ في الشبكة) */
+async function hostGone(roomName: string, hostId: string): Promise<boolean | null> {
+  const rooms = await rtcTry((svc) => svc.listRooms([roomName]));
+  if (rooms === null) return null;
+  if (!rooms.length) return true;
+  const ps = await rtcTry((svc) => svc.listParticipants(roomName));
+  return ps === null ? null : !ps.some((p) => p.identity === hostId);
+}
+
+/**
+ * أحداث LiveKit لغرف البث (live_*): مغادرة المشاهد تُحدّث العدد فوراً، وانقطاع المضيف يُنهي البث
+ * إن لم يعد خلال المهلة. والمحظور أو من انتهى بثّه لا يبقى في الغرفة برمز قديم.
+ */
+export async function rtcLiveEvent(event: string, roomName: string, identity: string, graceMs = HOST_GRACE_MS) {
+  const [l] = await db.select().from(L).where(eq(L.roomName, roomName));
+  if (!l) return;
+  if (event === "participant_joined") {
+    if (l.status !== "live" || (identity !== l.hostId && (await role(l.id, identity)) === "banned")) await rtcTry((svc) => svc.removeParticipant(roomName, identity));
+    return;
+  }
+  if (event !== "participant_left" || l.status !== "live") return;
+  if (identity === l.hostId) {
+    setTimeout(async () => {
+      const [cur] = await db.select({ status: L.status }).from(L).where(eq(L.id, l.id));
+      if (cur?.status === "live" && (await hostGone(roomName, identity)) === true) await endLive(l.id, "host_disconnected");
+    }, graceMs).unref();
+    return;
+  }
+  const r = await db.update(LM).set({ leftAt: new Date() }).where(and(eq(LM.liveId, l.id), eq(LM.userId, identity), isNull(LM.leftAt))).returning({ u: LM.userId });
+  if (r.length) emitToRoom(`live:${l.id}`, "live:viewers", { liveId: l.id, count: await viewerCount(l.id) });
 }

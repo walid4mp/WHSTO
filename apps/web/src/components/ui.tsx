@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useI18n } from "../lib/i18n";
 import { errorText } from "../lib/errors";
@@ -85,8 +85,18 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return <ToastCtx.Provider value={push}>{children}<div className="toast-host" aria-live="polite">{items.map((i) => <div key={i.id} className="toast">{i.msg}</div>)}</div></ToastCtx.Provider>;
 }
 export const useToast = () => useContext(ToastCtx);
+/** حقل نموذج: يربط العنوان بعنصر الإدخال (htmlFor/id) حتى تقرأه قارئات الشاشة ويُركَّز بالنقر على العنوان */
 export function Field({ label, error, hint, children }: { label: string; error?: string | null; hint?: string; children: ReactNode }) {
-  return <div className="field"><label>{label}</label>{children}{error ? <span className="field-error" role="alert">{error}</span> : hint ? <span className="field-hint">{hint}</span> : null}</div>;
+  const auto = useId();
+  const single = isValidElement<{ id?: string }>(children) ? children : null;
+  const id = single?.props.id ?? auto;
+  return (
+    <div className="field">
+      <label htmlFor={single ? id : undefined}>{label}</label>
+      {single && !single.props.id ? cloneElement(single, { id }) : children}
+      {error ? <span className="field-error" role="alert">{error}</span> : hint ? <span className="field-hint">{hint}</span> : null}
+    </div>
+  );
 }
 export function Tabs<T extends string>({ value, onChange, items }: { value: T; onChange: (v: T) => void; items: Array<[T, string]> }) {
   return <div className="tabs" role="tablist">{items.map(([k, l]) => <button key={k} role="tab" aria-selected={value === k} className={`tab ${value === k ? "active" : ""}`} onClick={() => onChange(k)}>{l}</button>)}</div>;

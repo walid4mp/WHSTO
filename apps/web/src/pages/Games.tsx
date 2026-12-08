@@ -15,7 +15,7 @@ type Loc = { ar: string; en: string; fr: string };
 type Game = { id: string; slug: string; name: Loc; minPlayers: number; maxPlayers: number };
 type Player = { id: string; username: string; displayName: string; avatarUrl: string | null; seat: number; state: string };
 type GridView = { board: Array<number | null>; turn: number; winnerSeat: number | null; draw: boolean; reason?: string | null; check?: boolean };
-type Session = { id: string; game: string; status: string; state: GridView; winnerId: string | null; players: Player[] };
+type Session = { id: string; game: string; status: string; state: GridView; winnerId: string | null; players: Player[]; mySeat?: number | null; voiceRoomId?: string | null };
 type UserCard = { id: string; username: string; displayName: string; avatarUrl: string | null; verifiedType: string | null };
 
 const CLIENTS = new Set(["tictactoe", "connect4", "chess", "domino", "reflex"]);
@@ -105,45 +105,64 @@ function Matches() {
 export function GameSession() {
   const { id = "" } = useParams();
   const { t } = useI18n();
+  const s = useAsync(() => api<Session>(`/game-sessions/${id}`), [id]);
+  return (
+    <main className="page">
+      <div className="page-head"><h1 className="h3">{s.data ? t(`games.names.${s.data.game}`) : t("games.title")}</h1><Link to="/games" className="btn btn-ghost btn-sm">{t("common.back")}</Link></div>
+      <GamePanel id={id} />
+    </main>
+  );
+}
+
+/**
+ * لوحة المباراة: للاعب (يلعب بدوره) أو للمشاهد داخل غرفة صوتية (للعرض فقط، بلا أيدٍ مخفية).
+ * اللاعب يستلم game:update بنسخته الخاصة، والمشاهد يستلم voice:game بنسخة المشاهد.
+ */
+export function GamePanel({ id }: { id: string }) {
+  const { t } = useI18n();
   const { user } = useAuth();
   const toast = useToast();
   const s = useAsync(() => api<Session>(`/game-sessions/${id}`), [id]);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     const so = getSocket();
-    const h = (v: Session) => { if (v.id === id) s.setData(v); };
-    so?.on("game:update", h);
-    return () => { so?.off("game:update", h); };
-  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+    const own = (v: Session) => { if (v.id === id) s.setData(v); };
+    // نسخة المشاهد لا تحلّ أبداً محل نسخة اللاعب (التي تحمل قطعه الخاصة)
+    const watch = (v: Session) => { if (v.id === id) s.setData((prev) => (prev && !prev.players.some((p) => p.id === user?.id) ? v : prev)); };
+    so?.on("game:update", own);
+    so?.on("voice:game", watch);
+    return () => { so?.off("game:update", own); so?.off("voice:game", watch); };
+  }, [id, user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const act = async (path: string, body: object = {}) => {
     setBusy(true);
     try { const r = await api<{ session: Session }>(`/game-sessions/${id}/${path}`, { body }); s.setData(r.session); }
     catch (x) { toast(errorText(x, t)); } finally { setBusy(false); }
   };
-  if (s.loading && !s.data) return <main className="page"><Loading /></main>;
-  if (s.error) return <main className="page"><ErrorState error={s.error} onRetry={s.reload} /></main>;
+  if (s.loading && !s.data) return <Loading />;
+  if (s.error) return <ErrorState error={s.error} onRetry={s.reload} />;
   const v = s.data!;
   const mine = v.players.find((p) => p.id === user?.id);
   const other = v.players.find((p) => p.id !== user?.id);
   const st = v.state;
   const over = v.status === "finished" || v.status === "abandoned";
   const myTurn = v.status === "playing" && mine && st.turn === mine.seat;
-  const result = !over ? null : st.draw && !v.winnerId ? t("games.draw") : v.winnerId === user?.id ? t("games.won") : t("games.lost");
+  const winner = v.players.find((p) => p.id === v.winnerId);
+  const turnName = v.players.find((p) => p.seat === st.turn)?.displayName ?? "";
+  const result = !over ? null : st.draw && !v.winnerId ? t("games.draw") : !mine ? (winner ? t("games.winnerIs", { name: winner.displayName }) : t("games.status.abandoned")) : v.winnerId === user?.id ? t("games.won") : t("games.lost");
   const c4 = v.game === "connect4";
   const isChess = v.game === "chess", isDomino = v.game === "domino";
   const reasonText = st.reason && st.reason !== "domino" ? (isChess ? t(`games.chess.${st.reason}`) : t(`games.domino.${st.reason}`)) : null;
   const seatMark = (seat: number) => isChess ? (seat === 0 ? t("games.chess.white") : t("games.chess.black")) : isDomino ? "" : c4 ? <span className={`disc s${seat}`} style={{ width: 12, height: 12, display: "inline-block" }} /> : seat === 0 ? "X" : "O";
   const mark = (x: number | null) => x === null ? "" : c4 ? <span className={`disc s${x}`} /> : x === 0 ? "X" : "O";
   return (
-    <main className="page">
-      <div className="page-head"><h1 className="h3">{t(`games.names.${v.game}`)}</h1><Link to="/games" className="btn btn-ghost btn-sm">{t("common.back")}</Link></div>
+    <div className="stack">
       <div className="row between card">
         {v.players.map((p) => <div key={p.id} className={`row-2 ${v.status === "playing" && st.turn === p.seat ? "turn-on" : ""}`}><Avatar src={p.avatarUrl} name={p.displayName} size={36} /><div><b className="small">{p.displayName}</b><div className="xs muted">{isDomino && v.status !== "waiting" ? t("games.domino.tiles", { n: (st as unknown as DominoView).handCounts[p.seat] }) : seatMark(p.seat)}</div></div></div>)}
       </div>
-      <div className="alert alert-info" role="status">{result ? <>{result}{reasonText && ` · ${reasonText}`}</> : v.status === "waiting" ? t("games.waiting") : <>{myTurn ? t("games.yourTurn") : t("games.theirTurn")}{isChess && st.check && ` · ${t("games.chess.check")}`}</>}</div>
+      <div className="alert alert-info" role="status">{result ? <>{result}{reasonText && ` · ${reasonText}`}</> : v.status === "waiting" ? t("games.waiting") : <>{!mine ? t("games.turnOf", { name: turnName }) : myTurn ? t("games.yourTurn") : t("games.theirTurn")}{isChess && st.check && ` · ${t("games.chess.check")}`}</>}</div>
       {v.status === "waiting" && mine?.state === "invited" && <button className="btn btn-primary" disabled={busy} onClick={() => act("accept")}>{t("games.accept")}</button>}
-      {isChess && mine && v.status !== "waiting" ? <ChessBoard state={st as unknown as ChessView} seat={mine.seat} canMove={!!myTurn && !busy} onMove={(m) => act("move", m)} />
-      : isDomino && mine && v.status !== "waiting" ? <DominoTable state={st as unknown as DominoView} seat={mine.seat} canMove={!!myTurn && !busy} onMove={(m) => act("move", m)} />
+      {isChess && v.status !== "waiting" ? <ChessBoard state={st as unknown as ChessView} seat={mine?.seat ?? 0} canMove={!!myTurn && !busy} onMove={(m) => act("move", m)} />
+      : isDomino && v.status !== "waiting" ? <DominoTable state={st as unknown as DominoView} seat={mine?.seat ?? 0} spectator={!mine} canMove={!!myTurn && !busy} onMove={(m) => act("move", m)} />
       : !isChess && !isDomino && <div className="board" style={{ gridTemplateColumns: `repeat(${c4 ? 7 : 3}, 1fr)`, maxWidth: c4 ? 448 : 320 }}>
         {st.board.map((x, i) => (
           <button key={i} className="cell" style={c4 ? { fontSize: 0 } : undefined} disabled={!myTurn || busy || (c4 ? st.board[i % 7] !== null : x !== null)}
@@ -151,8 +170,8 @@ export function GameSession() {
         ))}
       </div>}
       {v.status === "playing" && mine && <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => confirm(t("games.resign") + "؟") && act("resign")}>{t("games.resign")}</button>}
-      {over && other && <p className="small muted" style={{ textAlign: "center" }}>{other.displayName}</p>}
-    </main>
+      {over && mine && other && <p className="small muted" style={{ textAlign: "center" }}>{other.displayName}</p>}
+    </div>
   );
 }
 

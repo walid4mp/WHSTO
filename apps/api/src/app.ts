@@ -50,6 +50,20 @@ export async function buildApp(opts: { logger?: boolean } = {}): Promise<Fastify
   });
 
   app.get("/health", async () => ({ ok: true, service: "whsto-api", time: new Date().toISOString() }));
+  // حالة الخدمات الخارجية (قيم منطقية فقط، بلا أسرار) — تُخزَّن نتيجتها 30 ثانية حتى لا تُستنزف
+  let svcCache: { at: number; body: unknown } | null = null;
+  app.get("/health/services", async () => {
+    if (svcCache && Date.now() - svcCache.at < 30_000) return svcCache.body;
+    const { rtcHealth } = await import("./lib/rtc.js");
+    const body = {
+      rtc: await rtcHealth(),
+      storage: { driver: config.S3_BUCKET && config.S3_ACCESS_KEY_ID ? "s3" : "local_disk" },
+      mail: { provider: config.MAIL_PROVIDER },
+      time: new Date().toISOString(),
+    };
+    svcCache = { at: Date.now(), body };
+    return body;
+  });
   for (const m of modules) await app.register(m, { prefix: "/v1" });
   return app;
 }

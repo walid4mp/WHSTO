@@ -20,7 +20,7 @@ export function DominoTile({ t, vertical, onClick, disabled, dim }: { t: Tile; v
 }
 
 /** طاولة الدومينو: الخادم يرسل يدك فقط، وعدد قطع الخصم والمخزون */
-export function DominoTable({ state, seat, canMove, onMove }: { state: DominoView; seat: number; canMove: boolean; onMove: (m: { action: "play" | "draw" | "pass"; tile?: Tile; side?: "left" | "right" }) => void }) {
+export function DominoTable({ state, seat, canMove, onMove, spectator = false }: { state: DominoView; seat: number; canMove: boolean; onMove: (m: { action: "play" | "draw" | "pass"; tile?: Tile; side?: "left" | "right" }) => void; spectator?: boolean }) {
   const { t } = useI18n();
   const [choose, setChoose] = useState<Tile | null>(null);
   const ends = state.line.length ? [state.line[0][0], state.line[state.line.length - 1][1]] : null;
@@ -35,7 +35,7 @@ export function DominoTable({ state, seat, canMove, onMove }: { state: DominoVie
   return (
     <div className="stack">
       <div className="small muted">{t("games.domino.boneyard", { n: state.boneyardCount })}</div>
-      {state.revealed && <div className="dhand" dir="ltr">{state.revealed[opp].map((x, i) => <DominoTile key={i} t={x} vertical dim />)}</div>}
+      {state.revealed && !spectator && <div className="dhand" dir="ltr">{state.revealed[opp].map((x, i) => <DominoTile key={i} t={x} vertical dim />)}</div>}
       <div className="dline card" dir="ltr">
         {state.line.length === 0 ? <span className="muted small">—</span> : state.line.map((x, i) => <DominoTile key={i} t={x} vertical={x[0] === x[1]} />)}
       </div>
@@ -46,10 +46,11 @@ export function DominoTable({ state, seat, canMove, onMove }: { state: DominoVie
           <button className="btn btn-ghost btn-sm" onClick={() => setChoose(null)}>{t("common.cancel")}</button>
         </div>
       )}
+      {spectator ? state.revealed && state.revealed.map((h, k) => <div key={k} className="dhand" dir="ltr">{h.map((x, i) => <DominoTile key={i} t={x} vertical dim />)}</div>) : <>
       <div className="small"><b>{t("games.domino.yourHand")}</b></div>
       <div className="dhand" dir="ltr">
         {state.hand.map((x, i) => <DominoTile key={`${x[0]}${x[1]}${i}`} t={x} vertical onClick={() => play(x)} disabled={!canMove || !fits(x)} dim={canMove && !fits(x)} />)}
-      </div>
+      </div></>}
       {canMove && !state.canPlay && (
         <div className="row" style={{ justifyContent: "center" }}>
           <span className="small muted">{t("games.domino.noMove")}</span>

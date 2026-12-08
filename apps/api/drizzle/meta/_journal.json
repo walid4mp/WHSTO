@@ -50,6 +50,13 @@
       "when": 1796600000000,
       "tag": "0006_chess_domino_games",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796721428311,
+      "tag": "0007_voice_rooms",
+      "breakpoints": true
     }
   ]
 }
