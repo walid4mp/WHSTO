@@ -297,3 +297,25 @@ button.dtile:disabled { cursor: default; }
 .dhalf { display: grid; grid-template-columns: repeat(3, 6px); grid-template-rows: repeat(3, 6px); gap: 2px; padding: 2px; }
 .dhalf i { border-radius: 50%; }
 .dhalf i.on { background: #1C1726; }
+
+/* ── الغرف الصوتية ── */
+.vr-stage { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: var(--s2); }
+.vr-seat { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: var(--s1); background: none; border: 0; color: inherit; font: inherit; cursor: pointer; border-radius: var(--r-md); }
+.vr-seat:hover:not(:disabled) { background: var(--surface-2); }
+.vr-seat:disabled { cursor: default; opacity: .7; }
+.vr-avatar { border-radius: 50%; padding: 3px; border: 2px solid transparent; transition: border-color .15s, box-shadow .15s; display: grid; place-items: center; }
+.vr-seat.speaking .vr-avatar { border-color: var(--success); box-shadow: 0 0 0 4px color-mix(in srgb, var(--success) 25%, transparent); }
+.vr-empty { width: 70px; height: 70px; border: 2px dashed var(--border-strong); color: var(--text-3); }
+.vr-audience { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: var(--s1); }
+.vr-person { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: var(--s1); background: none; border: 0; color: inherit; font: inherit; cursor: pointer; border-radius: var(--r-md); }
+.vr-person:hover { background: var(--surface-2); }
+.vr-floats { position: absolute; inset: 0; pointer-events: none; }
+.vr-floats span { position: absolute; bottom: 8px; font-size: 28px; animation: vr-float 2.6s ease-out forwards; }
+@keyframes vr-float { from { transform: translateY(0) scale(.8); opacity: 1; } to { transform: translateY(-220px) scale(1.25); opacity: 0; } }
+.text-danger { color: var(--danger); }
+@media (max-width: 600px) {
+  .vr-stage { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s1); }
+  .vr-stage .avatar { width: 52px !important; height: 52px !important; font-size: 20px !important; }
+  .vr-empty { width: 56px; height: 56px; }
+  .vr-audience { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}

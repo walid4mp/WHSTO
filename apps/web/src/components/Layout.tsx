@@ -44,7 +44,7 @@ export default function Layout() {
   const links: Array<[string, string, string, number?]> = [
     ["/home", "home", t("nav.home")], ["/explore", "search", t("nav.explore")], ["/reels", "reels", t("nav.reels")],
     ["/messages", "chat", t("nav.messages"), unread.msg], ["/notifications", "bell", t("nav.notifications"), unread.notif],
-    ["/communities", "users", t("nav.communities")], ["/live", "live", t("nav.live")], ["/games", "game", t("nav.games")],
+    ["/communities", "users", t("nav.communities")], ["/live", "live", t("nav.live")], ["/rooms", "mic", t("nav.rooms")], ["/games", "game", t("nav.games")],
     ["/wallet", "wallet", t("nav.wallet")], ["/love", "heart", t("nav.love")], ["/ai", "spark", t("nav.ai")],
     ["/creator", "chart", t("nav.creator")], ["/ads", "megaphone", t("nav.ads")], ["/settings", "settings", t("nav.settings")],
   ];
