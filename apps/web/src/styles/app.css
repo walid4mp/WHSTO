@@ -128,8 +128,8 @@ img, video { max-width: 100%; display: block; }
 @media (max-width: 900px) {
   .shell { grid-template-columns: 1fr; }
   .sidenav { display: none; }
-  .topbar { display: flex; position: sticky; top: 0; z-index: 20; height: 56px; align-items: center; justify-content: space-between; padding: 0 var(--s2); background: rgba(16,17,20,.92); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
-  .bottomnav { display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; bottom: 0; inset-inline: 0; z-index: 20; height: calc(64px + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom); background: rgba(16,17,20,.96); backdrop-filter: blur(12px); border-top: 1px solid var(--border); }
+  .topbar { display: flex; position: sticky; top: 0; z-index: 20; height: 56px; align-items: center; justify-content: space-between; padding: 0 var(--s2); background: var(--bar-bg); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+  .bottomnav { display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; bottom: 0; inset-inline: 0; z-index: 20; height: calc(64px + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom); background: var(--bar-bg-strong); backdrop-filter: blur(12px); border-top: 1px solid var(--border); }
   .bottomnav a { display: grid; place-items: center; color: var(--text-3); position: relative; }
   .bottomnav a.active { color: var(--text); }
   .page, .page-wide { padding-top: var(--s2); }
@@ -234,12 +234,15 @@ table.table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
 .community-layout { display: grid; grid-template-columns: 240px 1fr; gap: var(--s2); }
 .community-channels { display: flex; flex-direction: column; gap: 2px; align-self: start; }
 .community-channels .navlink { width: 100%; background: none; border: 0; font: inherit; cursor: pointer; text-align: start; }
+.channel-group { display: flex; flex-direction: column; gap: 2px; }
+.channel-group + .channel-group { margin-top: 10px; }
+.channel-group-title { margin-bottom: 6px; }
 .community-main { min-height: 60vh; }
 .channel-chat { display: flex; flex-direction: column; gap: var(--s1); height: min(72vh, 720px); }
 .channel-head { padding-bottom: var(--s1); border-bottom: 1px solid var(--border); }
 .channel-msgs { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: var(--s2); padding: var(--s1) 0; }
 .channel-msg { align-items: flex-start; }
-@media (max-width: 760px) { .community-layout { grid-template-columns: 1fr; } .community-channels { flex-direction: row; overflow-x: auto; } .community-channels .navlink { width: auto; white-space: nowrap; } }
+@media (max-width: 760px) { .community-layout { grid-template-columns: 1fr; } .community-channels { flex-direction: row; overflow-x: auto; } .community-channels .navlink { width: auto; white-space: nowrap; } .channel-group { flex-direction: row; align-items: center; flex-shrink: 0; } .channel-group + .channel-group { margin-top: 0; margin-inline-start: 8px; } .channel-group-title { margin: 0 6px; white-space: nowrap; } }
 
 /* ── الألعاب ── */
 .progress { height: 6px; background: var(--surface-2); border-radius: var(--r-full); overflow: hidden; }
