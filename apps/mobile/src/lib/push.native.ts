@@ -11,9 +11,14 @@ import * as Notifications from "expo-notifications";
 import { router, type Href } from "expo-router";
 import { api } from "./api";
 import { store } from "./storage";
+import { notificationHref } from "./links";
 
 Notifications.setNotificationHandler({
-  handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false }),
+  // المكالمة الواردة والتطبيق مفتوح: شاشة الرنين داخل التطبيق تكفي، ويبقى صوت الإشعار
+  handleNotification: async (n) => {
+    const call = n.request.content.data?.type === "call_incoming";
+    return { shouldShowBanner: !call, shouldShowList: !call, shouldPlaySound: true, shouldSetBadge: false };
+  },
 });
 
 const K = "whsto.pushToken";
@@ -23,11 +28,8 @@ async function register(token: string) {
 }
 
 function routeFor(data: Record<string, unknown> | undefined): Href | null {
-  const type = String(data?.type ?? ""), et = String(data?.entityType ?? ""), id = String(data?.entityId ?? "");
-  if (et === "post" && id) return `/post/${id}`;
-  if (et === "conversation" && id) return `/chat/${id}`;
-  if (["gift_received", "recharge", "payout"].includes(type)) return "/wallet";
-  return "/notifications";
+  if (!data) return "/notifications";
+  return notificationHref({ type: String(data.type ?? ""), entityType: data.entityType ? String(data.entityType) : null, entityId: data.entityId ? String(data.entityId) : null }) ?? "/notifications";
 }
 
 export function usePushRegistration(enabled: boolean) {

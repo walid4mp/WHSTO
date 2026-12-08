@@ -319,3 +319,21 @@ button.dtile:disabled { cursor: default; }
   .vr-empty { width: 56px; height: 56px; }
   .vr-audience { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
+
+/* ───── مربعات المكالمات والبث (LiveKit) ───── */
+.rtc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--s1); }
+.rtc-tile { position: relative; aspect-ratio: 4 / 3; border-radius: var(--r-md); overflow: hidden; background: #0b0a10; border: 2px solid transparent; transition: border-color .15s; }
+.rtc-tile.speaking { border-color: var(--success); box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 25%, transparent); }
+.rtc-screen { aspect-ratio: 16 / 9; margin-bottom: var(--s1); }
+.rtc-avatar { position: absolute; inset: 0; display: grid; place-items: center; background: radial-gradient(circle at 50% 40%, rgba(118,82,214,.35), transparent 65%), #120f1c; }
+.rtc-label { position: absolute; inset-inline-start: 8px; bottom: 8px; display: inline-flex; align-items: center; gap: 4px; max-width: calc(100% - 16px); padding: 2px 8px; border-radius: var(--r-full); background: rgba(0,0,0,.55); color: #fff; font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* المكالمة العائمة ونافذة الرنين: تبقيان فوق كل الصفحات أثناء التنقل */
+.call-dock { position: fixed; inset-inline-end: 16px; bottom: 16px; width: min(440px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; z-index: 95; border-radius: var(--r-xl); box-shadow: var(--shadow); background: var(--surface); border: 1px solid var(--border-strong); }
+.call-dock.expanded { inset: 16px; width: auto; }
+.call-dock .rtc-room { margin: 0; border: 0; }
+.call-head { display: flex; align-items: center; gap: var(--s1); padding: 12px var(--s2); border-bottom: 1px solid var(--border); }
+.call-ring { position: fixed; top: 16px; inset-inline-end: 16px; z-index: 96; width: min(360px, calc(100vw - 32px)); padding: var(--s2); border-radius: var(--r-xl); background: var(--surface); border: 1px solid var(--border-strong); box-shadow: var(--shadow); display: grid; gap: var(--s2); animation: rise .2s ease; }
+.call-ring .ring-avatar { animation: ring-pulse 1.4s ease-in-out infinite; border-radius: 50%; }
+@keyframes ring-pulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--success) 45%, transparent); } 50% { box-shadow: 0 0 0 12px transparent; } }
+.btn-success { background: var(--success); color: #fff; }
+@media (max-width: 600px) { .call-dock { inset: 8px; width: auto; } .rtc-grid { grid-template-columns: repeat(2, 1fr); } }

@@ -9,6 +9,7 @@ export const NOTIF_CATEGORY: Record<string, string> = {
   live_started: "live", gift_received: "gifts", competition: "competitions", reward: "rewards", verification: "verification",
   recharge: "recharge", promotion: "promotions", campaign: "advertising", security: "security", announcement: "announcements",
   relationship: "friends", call_missed: "messages", room_invite: "live", game_invite: "other",
+  live_guest_invite: "live", live_invite: "live", live_battle: "live",
 };
 
 export async function notify(n: { userId: string; type: string; actorId?: string | null; entityType?: string; entityId?: string; data?: Record<string, unknown> }) {

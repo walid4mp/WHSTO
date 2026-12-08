@@ -7,6 +7,7 @@ import { AuthProvider, useAuth } from "../lib/auth";
 import { I18nProvider } from "../lib/i18n";
 import { ToastProvider } from "../components/ui";
 import { Connecting } from "../components/Connecting";
+import { CallProvider } from "../components/Calls";
 import { usePushRegistration } from "../lib/push";
 import { C } from "../lib/theme";
 import { AppearanceProvider, useAppearance } from "../lib/appearance";
@@ -28,6 +29,7 @@ function RootNav() {
   usePushRegistration(verified);
   if (!ready) return showConnecting ? <Connecting failed={connectError && !connecting} onRetry={retry} /> : null;
   return (
+    <CallProvider key={user?.id ?? "-"} enabled={!!user && verified}>
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.bg }, animation: "slide_from_right" }}>
       <Stack.Protected guard={!user}>
         <Stack.Screen name="(auth)" />
@@ -51,8 +53,15 @@ function RootNav() {
         <Stack.Screen name="games/index" />
         <Stack.Screen name="games/challenge" options={{ presentation: "modal" }} />
         <Stack.Screen name="games/[id]" />
+        <Stack.Screen name="rooms/index" />
+        <Stack.Screen name="rooms/[id]" />
+        <Stack.Screen name="call/[id]" options={{ animation: "slide_from_bottom", contentStyle: { backgroundColor: "#000" } }} />
+        <Stack.Screen name="live/index" />
+        <Stack.Screen name="live/[id]" options={{ animation: "fade", contentStyle: { backgroundColor: "#000" } }} />
+        <Stack.Screen name="hub" />
       </Stack.Protected>
     </Stack>
+    </CallProvider>
   );
 }
 

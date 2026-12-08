@@ -1,0 +1,21 @@
+import type { Href } from "expo-router";
+
+export type NotifLike = { type: string; entityType?: string | null; entityId?: string | null; actor?: { username: string } | null };
+const FOLLOW_TYPES = ["follow", "follow_request", "friend_request", "friend_accept"];
+
+/** وجهة الإشعار داخل التطبيق (نفس منطق صفحة الإشعارات في الويب) — تُستخدم للقائمة ولنقر إشعار الهاتف */
+export function notificationHref(n: NotifLike): Href | null {
+  const id = n.entityId;
+  if (["gift_received", "recharge", "payout"].includes(n.type)) return "/wallet";
+  if (n.actor && FOLLOW_TYPES.includes(n.type)) return `/u/${n.actor.username}`;
+  if (!id) return null;
+  switch (n.entityType) {
+    case "post": return `/post/${id}`;
+    case "conversation": return `/chat/${id}`;
+    case "game_session": return `/games/${id}`;
+    case "voice_room": return `/rooms/${id}`;
+    case "call": return `/call/${id}`;
+    case "live": return `/live/${id}`;
+    default: return null;
+  }
+}

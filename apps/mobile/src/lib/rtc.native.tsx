@@ -1,4 +1,4 @@
-import type { StyleProp, ViewStyle } from "react-native";
+import { Platform, type StyleProp, type ViewStyle } from "react-native";
 import { registerGlobals, AudioSession, AndroidAudioTypePresets, VideoView } from "@livekit/react-native";
 import type { Track, VideoTrack } from "livekit-client";
 
@@ -20,7 +20,14 @@ export async function startAudio(speaker: boolean) {
 export async function stopAudio() { await AudioSession.stopAudioSession().catch(() => {}); }
 /** على الجهاز يُشغَّل الصوت البعيد تلقائياً */
 export function attachAudio(_track: Track) { return () => {}; }
-export const screenShareSupported = true;
+/** تبديل مخرج الصوت أثناء المكالمة: مكبّر الصوت أو سماعة الأذن (تتقدّم السماعات وبلوتوث تلقائياً عند توصيلها) */
+export async function setSpeakerOutput(on: boolean) {
+  const id = Platform.OS === "ios" ? (on ? "force_speaker" : "default") : (on ? "speaker" : "earpiece");
+  await AudioSession.selectAudioOutput(id).catch(() => {});
+}
+export const speakerSwitchSupported = true;
+/** Android: خدمة MediaProjection مفعّلة في الإضافة؛ iOS يحتاج Broadcast Extension غير مضافة بعد */
+export const screenShareSupported = Platform.OS === "android";
 
 export function VideoSurface({ track, mirror, fit = "cover", style }: { track?: VideoTrack; mirror?: boolean; fit?: "cover" | "contain"; style?: StyleProp<ViewStyle> }) {
   return <VideoView videoTrack={track} mirror={mirror} objectFit={fit} style={(style ?? { flex: 1 }) as ViewStyle} />;

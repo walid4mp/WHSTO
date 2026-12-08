@@ -7,10 +7,12 @@ import { requireAuth, requireVerified, me } from "../lib/auth.js";
 import { parse, idParam } from "../lib/validate.js";
 import { badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
 import { emitToUser } from "../lib/realtime.js";
-import { rtcToken, rtcDeleteRoom } from "../lib/rtc.js";
+import { rtcToken, rtcDeleteRoom, rtcTry } from "../lib/rtc.js";
 import { notify } from "../lib/notify.js";
 import { requireMember } from "./messages.js";
 import { userCard, isBlockedEither } from "../lib/social.js";
+import { sendPush } from "../lib/push.js";
+import { config } from "../config.js";
 
 const CL = schema.calls, CP = schema.callParticipants;
 export const RING_TIMEOUT_MS = 45_000;
@@ -47,18 +49,23 @@ export default async function callRoutes(app: FastifyInstance) {
     if (others.some((o) => o.isRequest)) throw forbidden("message_request_pending");
     for (const o of others) if (await isBlockedEither(uid, o.id)) throw forbidden("blocked");
     const [busy] = await db.select({ id: CL.id }).from(CL).where(and(eq(CL.conversationId, b.conversationId), inArray(CL.status, ["ringing", "active"])));
-    if (busy) throw conflict("call_in_progress", busy.id);
+    if (busy) throw conflict("call_in_progress", undefined, { callId: busy.id });
     const room = `call_${crypto.randomUUID()}`;
     const token = await rtcToken({ identity: uid, name: me(req).username, room }); // يرمي 503 إن لم يُهيّأ LiveKit
     const [c] = await db.insert(CL).values({ conversationId: b.conversationId, initiatorId: uid, media: b.media, roomName: room }).returning();
     await db.insert(CP).values([{ callId: c.id, userId: uid, state: "joined", joinedAt: new Date() }, ...others.map((o) => ({ callId: c.id, userId: o.id }))]);
     const [caller] = await db.select(userCard).from(schema.users).where(eq(schema.users.id, uid));
-    for (const o of others) emitToUser(o.id, "call:incoming", { callId: c.id, conversationId: b.conversationId, media: b.media, caller });
+    for (const o of others) {
+      emitToUser(o.id, "call:incoming", { callId: c.id, conversationId: b.conversationId, media: b.media, caller, group: others.length > 1 });
+      // إشعار الهاتف عندما يكون التطبيق في الخلفية؛ لا يُخزَّن كإشعار (المكالمة الفائتة وحدها تُخزَّن)
+      sendPush(o.id, { type: "call_incoming", actorId: uid, entityType: "call", entityId: c.id }).catch(() => {});
+    }
     setTimeout(async () => {
       const [cur] = await db.select().from(CL).where(eq(CL.id, c.id));
       if (cur?.status === "ringing") await endCall(c.id, "missed");
     }, RING_TIMEOUT_MS).unref();
-    return { call: c, rtc: token };
+    const { roomName: _r, ...pub } = c; // eslint-disable-line @typescript-eslint/no-unused-vars
+    return { call: pub, rtc: token };
   });
 
   app.post("/calls/:id/join", { preHandler: requireVerified }, async (req) => {
@@ -68,9 +75,12 @@ export default async function callRoutes(app: FastifyInstance) {
     if (!["ringing", "active"].includes(c.status)) throw badRequest("call_not_active");
     const token = await rtcToken({ identity: uid, name: me(req).username, room: c.roomName });
     await db.update(CP).set({ state: "joined", joinedAt: new Date(), leftAt: null }).where(and(eq(CP.callId, id), eq(CP.userId, uid)));
-    if (c.status === "ringing") await db.update(CL).set({ status: "active", startedAt: new Date() }).where(eq(CL.id, id));
+    // إعادة دخول المتصل نفسه (بعد انقطاع أو فتح الشاشة من جديد) لا تعني أن أحداً ردّ
+    const answered = c.status === "ringing" && uid !== c.initiatorId;
+    if (answered) await db.update(CL).set({ status: "active", startedAt: new Date() }).where(eq(CL.id, id));
     await broadcast(id, "call:joined", { callId: id, userId: uid });
-    return { call: { ...c, status: "active" }, rtc: token };
+    const { roomName, ...pub } = c; // eslint-disable-line @typescript-eslint/no-unused-vars
+    return { call: { ...pub, status: answered ? "active" : c.status }, rtc: token };
   });
   app.post("/calls/:id/decline", { preHandler: requireAuth }, async (req) => {
     const { id } = parse(idParam, req.params);
@@ -99,6 +109,20 @@ export default async function callRoutes(app: FastifyInstance) {
     await broadcast(id, "call:screen-share", { callId: id, userId: me(req).id, sharing });
     return { ok: true };
   });
+  // المكالمات الجارية أو التي ترنّ لي الآن: يعرضها التطبيق عند فتحه من الخلفية أو من إشعار
+  app.get("/calls/active", { preHandler: requireAuth }, async (req) => {
+    const uid = me(req).id;
+    const rows = await db.select({ c: CL, myState: CP.state, initiator: userCard }).from(CP).innerJoin(CL, eq(CL.id, CP.callId)).innerJoin(schema.users, eq(schema.users.id, CL.initiatorId))
+      .where(and(eq(CP.userId, uid), inArray(CL.status, ["ringing", "active"]), inArray(CP.state, ["invited", "joined"]))).orderBy(desc(CL.createdAt)).limit(5);
+    return { items: rows.map((r) => ({ ...r.c, roomName: undefined, myState: r.myState, initiator: r.initiator, direction: r.c.initiatorId === uid ? "outgoing" : "incoming" })) };
+  });
+  app.get("/calls/:id", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const { c, p } = await callParty(id, me(req).id);
+    const ps = await db.select({ ...userCard, state: CP.state, screenSharing: CP.screenSharing, joinedAt: CP.joinedAt }).from(CP).innerJoin(schema.users, eq(schema.users.id, CP.userId)).where(eq(CP.callId, id));
+    const { roomName, ...call } = c; // eslint-disable-line @typescript-eslint/no-unused-vars
+    return { call, participants: ps, me: { state: p.state } };
+  });
   app.get("/calls/history", { preHandler: requireAuth }, async (req) => {
     const uid = me(req).id;
     const rows = await db.select({ c: CL, myState: CP.state, initiator: userCard }).from(CP).innerJoin(CL, eq(CL.id, CP.callId)).innerJoin(schema.users, eq(schema.users.id, CL.initiatorId))
@@ -106,4 +130,34 @@ export default async function callRoutes(app: FastifyInstance) {
     return { items: rows.map((r) => ({ ...r.c, roomName: undefined, myState: r.myState, initiator: r.initiator, direction: r.c.initiatorId === uid ? "outgoing" : "incoming",
       durationSec: r.c.startedAt && r.c.endedAt ? Math.round((r.c.endedAt.getTime() - r.c.startedAt.getTime()) / 1000) : 0 })) };
   });
+}
+
+/**
+ * أحداث LiveKit لغرف المكالمات (call_*): من انقطع اتصاله نهائياً (إغلاق التطبيق مثلاً) يُسجَّل خروجه بعد مهلة قصيرة
+ * إن لم يعد إلى الغرفة، وتنتهي المكالمة إن لم يبق فيها إلا شخص واحد. ومن لم يعد طرفاً نشطاً لا يبقى في الغرفة برمز قديم.
+ */
+export async function rtcCallEvent(event: string, roomName: string, identity: string, graceMs = config.RTC_LEAVE_GRACE_MS) {
+  const [c] = await db.select().from(CL).where(eq(CL.roomName, roomName));
+  if (!c) return;
+  const [p] = await db.select().from(CP).where(and(eq(CP.callId, c.id), eq(CP.userId, identity)));
+  if (event === "participant_joined" && (!p || !["ringing", "active"].includes(c.status) || !["joined", "invited"].includes(p.state))) {
+    await rtcTry((svc) => svc.removeParticipant(roomName, identity));
+    return;
+  }
+  if (event !== "participant_left" || !p || p.state !== "joined" || !["ringing", "active"].includes(c.status)) return;
+  const settle = async () => {
+    const [cur] = await db.select({ state: CP.state, status: CL.status }).from(CP).innerJoin(CL, eq(CL.id, CP.callId)).where(and(eq(CP.callId, c.id), eq(CP.userId, identity)));
+    if (!cur || cur.state !== "joined" || !["ringing", "active"].includes(cur.status)) return; // غادر عبر الواجهة أو انتهت المكالمة
+    // عاد بعد إعادة اتصال كاملة (هوية نفسها في الغرفة)؛ تعذّر التحقق = نحتسب الخروج كي لا تبقى مكالمة معلّقة
+    if (graceMs > 0) {
+      const ps = await rtcTry((svc) => svc.listParticipants(roomName));
+      if (ps?.some((x) => x.identity === identity)) return;
+    }
+    await db.update(CP).set({ state: "left", leftAt: new Date(), screenSharing: false }).where(and(eq(CP.callId, c.id), eq(CP.userId, identity)));
+    const stillIn = (await participants(c.id)).filter((x) => x.state === "joined");
+    if (stillIn.length <= 1) await endCall(c.id, cur.status === "ringing" ? "missed" : "ended");
+    else await broadcast(c.id, "call:left", { callId: c.id, userId: identity });
+  };
+  if (graceMs > 0) setTimeout(() => { settle().catch(() => {}); }, graceMs).unref();
+  else await settle();
 }

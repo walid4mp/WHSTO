@@ -5,7 +5,8 @@ import { useAuth } from "../lib/auth";
 import { api } from "../lib/api";
 import { getSocket, closeSocket } from "../lib/realtime";
 import { Icon } from "./Icon";
-import { Avatar, Loading, useToast } from "./ui";
+import { Avatar, Loading } from "./ui";
+import { CallProvider } from "./Calls";
 
 export function Brand() {
   return <Link to="/" className="brand"><img src="/brand/whsto-icon-64.png" alt="" width={36} height={36} /><span>WHSTO</span></Link>;
@@ -23,7 +24,6 @@ export default function Layout() {
   const { t } = useI18n();
   const { user, logout } = useAuth();
   const nav = useNavigate();
-  const toast = useToast();
   const [unread, setUnread] = useState({ notif: 0, msg: 0 });
 
   useEffect(() => {
@@ -35,11 +35,10 @@ export default function Layout() {
     const s = getSocket();
     const onNotif = () => setUnread((u) => ({ ...u, notif: u.notif + 1 }));
     const onMsg = () => load();
-    const onCall = (p: { from?: { displayName?: string } }) => toast(`${t("messages.call")} — ${p.from?.displayName ?? ""}`);
-    s?.on("notification", onNotif); s?.on("message:new", onMsg); s?.on("call:incoming", onCall);
+    s?.on("notification", onNotif); s?.on("message:new", onMsg);
     const iv = setInterval(load, 60_000);
-    return () => { alive = false; clearInterval(iv); s?.off("notification", onNotif); s?.off("message:new", onMsg); s?.off("call:incoming", onCall); };
-  }, [user, t, toast]);
+    return () => { alive = false; clearInterval(iv); s?.off("notification", onNotif); s?.off("message:new", onMsg); };
+  }, [user]);
 
   const links: Array<[string, string, string, number?]> = [
     ["/home", "home", t("nav.home")], ["/explore", "search", t("nav.explore")], ["/reels", "reels", t("nav.reels")],
@@ -52,6 +51,7 @@ export default function Layout() {
   const doLogout = async () => { closeSocket(); await logout(); nav("/"); };
 
   return (
+    <CallProvider>
     <div className="shell">
       <aside className="sidenav" aria-label="main">
         <Brand />
@@ -80,5 +80,6 @@ export default function Layout() {
         </nav>
       </div>
     </div>
+    </CallProvider>
   );
 }

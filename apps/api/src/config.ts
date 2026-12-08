@@ -63,6 +63,8 @@ const schema = z.object({
   LIVEKIT_URL: z.string().optional(),
   LIVEKIT_API_KEY: z.string().optional(),
   LIVEKIT_API_SECRET: z.string().optional(),
+  /** مهلة عودة طرف المكالمة بعد انقطاع اتصاله بـ LiveKit (تبديل الشبكة) قبل احتساب خروجه */
+  RTC_LEAVE_GRACE_MS: z.coerce.number().min(0).default(15_000),
   // اقتصاد المنصة
   DIAMONDS_PER_COIN_PERCENT: z.coerce.number().min(0).max(100).default(50),
   DIAMOND_VALUE_MICROS_USD: z.coerce.number().default(5000), // 1 ماسة = 0.005$

@@ -16,6 +16,8 @@ import { moderateText } from "../lib/moderation.js";
 import { hasPermission, requirePermission } from "../lib/rbac.js";
 import { adminAudit } from "../lib/audit.js";
 import { createTurnSession } from "./games.js";
+import { rtcCallEvent } from "./calls.js";
+import { rtcLiveEvent } from "./live.js";
 
 /**
  * الغرف الصوتية الجماعية.
@@ -523,7 +525,15 @@ export default async function roomRoutes(app: FastifyInstance) {
     const roomName = ev.room?.name ?? "", identity = ev.participant?.identity ?? "";
     if (roomName.startsWith("vr_") && isUuid(identity)) {
       const [r] = await db.select().from(VR).where(eq(VR.roomName, roomName));
-      if (r && ev.event === "participant_left") await leaveRoom(r.id, identity, "disconnected");
+      if (r && ev.event === "participant_left") {
+        // مهلة لإعادة الاتصال الكاملة (تبديل الشبكة): من عاد إلى غرفة LiveKit يحتفظ بمقعده
+        const settle = async () => {
+          if (config.RTC_LEAVE_GRACE_MS > 0 && (await rtcTry((svc) => svc.listParticipants(r.roomName)))?.some((x) => x.identity === identity)) return;
+          await leaveRoom(r.id, identity, "disconnected");
+        };
+        if (config.RTC_LEAVE_GRACE_MS > 0) setTimeout(() => { settle().catch(() => {}); }, config.RTC_LEAVE_GRACE_MS).unref();
+        else await settle();
+      }
       if (r && ev.event === "participant_joined") {
         const m = await memberOf(r.id, identity);
         // من حُظر أو أُغلقت غرفته لا يبقى في LiveKit حتى لو احتفظ برمز قديم
@@ -534,6 +544,8 @@ export default async function roomRoutes(app: FastifyInstance) {
         }
       }
     }
+    if (roomName.startsWith("call_") && isUuid(identity)) await rtcCallEvent(ev.event, roomName, identity);
+    if (roomName.startsWith("live_") && isUuid(identity)) await rtcLiveEvent(ev.event, roomName, identity);
     return { ok: true };
   });
 }

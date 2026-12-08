@@ -8,7 +8,14 @@ import { Async, Avatar, Empty, Tabs, useAsync } from "../components/ui";
 import { Icon } from "../components/Icon";
 
 type N = { id: string; type: string; actor: any; entityType: string | null; entityId: string | null; data: Record<string, any>; readAt: string | null; createdAt: string };
-const href = (n: N) => n.entityType === "post" ? `/post/${n.entityId}` : n.entityType === "conversation" ? `/messages/${n.entityId}` : n.actor && ["follow", "follow_request", "friend_request", "friend_accept"].includes(n.type) ? `/u/${n.actor.username}` : n.entityType === "live" ? `/live/${n.entityId}` : n.entityType === "game_session" ? `/games/session/${n.entityId}` : n.entityType === "community" ? `/c/${n.entityId}` : "#";
+const FOLLOW_TYPES = ["follow", "follow_request", "friend_request", "friend_accept"];
+/** وجهة الإشعار (نفس منطق تطبيق الجوال في lib/links.ts) */
+const href = (n: N) => {
+  if (["gift_received", "recharge", "payout"].includes(n.type)) return "/wallet";
+  if (n.actor && FOLLOW_TYPES.includes(n.type)) return `/u/${n.actor.username}`;
+  if (!n.entityId) return "#";
+  return ({ post: `/post/${n.entityId}`, conversation: `/messages/${n.entityId}`, live: `/live/${n.entityId}`, voice_room: `/rooms/${n.entityId}`, game_session: `/games/session/${n.entityId}`, community: `/c/${n.entityId}`, call: "/messages" } as Record<string, string>)[n.entityType ?? ""] ?? "#";
+};
 
 export default function Notifications() {
   const { t } = useI18n();

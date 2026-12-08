@@ -13,6 +13,9 @@ export function attachAudio(track: Track) {
   document.body.appendChild(el);
   return () => { track.detach(el); el.remove(); };
 }
+export async function setSpeakerOutput(_on: boolean) {}
+/** المتصفح يختار مخرج الصوت بنفسه */
+export const speakerSwitchSupported = false;
 export const screenShareSupported = typeof navigator !== "undefined" && !!navigator.mediaDevices?.getDisplayMedia;
 
 export function VideoSurface({ track, mirror, fit = "cover", style }: { track?: VideoTrack; mirror?: boolean; fit?: "cover" | "contain"; style?: StyleProp<ViewStyle> }) {
