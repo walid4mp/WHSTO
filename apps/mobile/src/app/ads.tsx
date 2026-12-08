@@ -1,9 +1,8 @@
 import { useState } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { ScrollView, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { fmtDay, fmtMoney, fmtNum } from "@whsto/i18n";
 import { api } from "../lib/api";
-import { useAuth } from "../lib/auth";
 import { errorText } from "../lib/errors";
 import { useI18n } from "../lib/i18n";
 import { useAsync } from "../lib/useAsync";
@@ -11,7 +10,7 @@ import { confirmAction } from "../lib/confirm";
 import { uuid } from "../lib/uuid";
 import { C, R, S } from "../lib/theme";
 import { Button, Card, Chip, Empty, ErrorState, Field, Header, IconButton, Loading, Notice, Row, Screen, Sheet, Tabs, Txt, useToast } from "../components/ui";
-import { Icon } from "../components/Icon";
+import { PostPicker } from "../components/PostPicker";
 
 type Metrics = { impressions: number; reach: number; clicks: number; ctr: number; spent: number; budget: number };
 type Campaign = { id: string; kind: "boost" | "ad"; name: string; objective: string; status: string; startsAt: string; endsAt: string; reviewReason: string | null; metrics: Metrics };
@@ -91,8 +90,6 @@ function CampaignCard({ c, onChange }: { c: Campaign; onChange: () => void }) {
 
 function BoostSheet({ postId, onClose, onDone }: { postId: string; onClose: () => void; onDone: () => void }) {
   const { t, locale } = useI18n();
-  const { user } = useAuth();
-  const posts = useAsync(() => api<{ items: { id: string; body: string | null; type: string; visibility: string }[] }>(`/users/${user!.id}/posts`), [user?.id]);
   const [f, setF] = useState({ postId, objective: "reach", budget: "500", durationDays: "3" });
   const [key] = useState(() => uuid());
   const [err, setErr] = useState<string | null>(null);
@@ -104,24 +101,10 @@ function BoostSheet({ postId, onClose, onDone }: { postId: string; onClose: () =
     try { await api("/campaigns", { body: { kind: "boost", name: `Boost ${new Date().toISOString().slice(0, 10)}`, objective: f.objective, postId: f.postId, budget, durationDays, targeting: {}, idempotencyKey: key } }); onDone(); }
     catch (x) { setErr(errorText(x, t)); setBusy(false); }
   };
-  const list = (posts.data?.items ?? []).filter((p) => p.visibility === "public");
   return (
     <Sheet title={t("ads.boost")} onClose={onClose}>
       <Txt variant="label">{t("ads.post")}</Txt>
-      {posts.error ? <ErrorState error={posts.error} onRetry={posts.reload} /> : !posts.data ? <Loading /> : list.length === 0 ? <Txt variant="muted">{t("ads.noPublicPosts")}</Txt> : (
-        <View style={{ gap: S(0.75) }}>
-          {list.slice(0, 20).map((p) => {
-            const on = f.postId === p.id;
-            return (
-              <Pressable key={p.id} onPress={() => setF({ ...f, postId: p.id })} accessibilityRole="radio" accessibilityState={{ checked: on }}
-                style={{ flexDirection: "row", alignItems: "center", gap: S(1), padding: S(1.25), borderRadius: R.md, borderWidth: 1, borderColor: on ? C.purple : C.border, backgroundColor: on ? C.purpleSoft : C.surface2 }}>
-                <View style={{ width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: on ? C.violet : C.faint, backgroundColor: on ? C.violet : "transparent", alignItems: "center", justifyContent: "center" }}>{on && <Icon name="check" size={14} color="#fff" />}</View>
-                <Txt variant="small" numberOfLines={2} style={{ flex: 1 }}>{(p.body || p.type).slice(0, 90)}</Txt>
-              </Pressable>
-            );
-          })}
-        </View>
-      )}
+      <PostPicker value={f.postId} onChange={(id) => setF({ ...f, postId: id })} emptyText={t("ads.noPublicPosts")} />
       <Txt variant="label">{t("ads.objective")}</Txt>
       <Row gap={1} style={{ flexWrap: "wrap" }}>{OBJECTIVES.map((o) => <Chip key={o} label={t(`ads.objectives.${o}`)} active={f.objective === o} onPress={() => setF({ ...f, objective: o })} />)}</Row>
       <Row gap={1.5} style={{ alignItems: "flex-start" }}>

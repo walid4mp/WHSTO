@@ -52,6 +52,7 @@ function RootNav() {
         <Stack.Screen name="story-new" options={{ presentation: "modal" }} />
         <Stack.Screen name="games/index" />
         <Stack.Screen name="games/challenge" options={{ presentation: "modal" }} />
+        <Stack.Screen name="games/reflex" />
         <Stack.Screen name="games/[id]" />
         <Stack.Screen name="rooms/index" />
         <Stack.Screen name="rooms/[id]" />
