@@ -599,6 +599,35 @@ export const liveComments = pgTable("live_comments", {
   createdAt: createdAt(),
 }, (t) => [index("lc_live_idx").on(t.liveId, t.createdAt)]);
 
+// ───────────────────────── Voice rooms ─────────────────────────
+/** غرف صوتية جماعية: مقاعد متحدثين، رفع يد، كتم، مشرفون، عامة أو خاصة */
+export const voiceRooms = pgTable("voice_rooms", {
+  id: id(),
+  hostId: uuid("host_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  title: varchar("title", { length: 120 }).notNull(),
+  topic: varchar("topic", { length: 300 }),
+  isPrivate: boolean("is_private").notNull().default(false),
+  status: varchar("status", { length: 12 }).notNull().default("open"), // open|closed
+  seatCount: smallint("seat_count").notNull().default(8),
+  roomName: varchar("room_name", { length: 80 }).notNull(),
+  peakListeners: integer("peak_listeners").notNull().default(0),
+  totalJoins: integer("total_joins").notNull().default(0),
+  closedReason: varchar("closed_reason", { length: 32 }),
+  closedAt: ts("closed_at"),
+  createdAt: createdAt(),
+}, (t) => [index("vroom_status_idx").on(t.status, t.createdAt), index("vroom_host_idx").on(t.hostId)]);
+export const voiceRoomMembers = pgTable("voice_room_members", {
+  roomId: uuid("room_id").notNull().references(() => voiceRooms.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  role: varchar("role", { length: 12 }).notNull().default("listener"), // host|moderator|speaker|listener|invited|banned
+  seat: smallint("seat"),
+  handRaisedAt: ts("hand_raised_at"),
+  mutedByMod: boolean("muted_by_mod").notNull().default(false),
+  joinedAt: ts("joined_at"),
+  leftAt: ts("left_at"),
+  createdAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.roomId, t.userId] }), index("vroom_member_user_idx").on(t.userId)]);
+
 // ───────────────────────── Economy ─────────────────────────
 export const wallets = pgTable("wallets", {
   userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
@@ -862,6 +891,7 @@ export const gameSessions = pgTable("game_sessions", {
   state: jsonb("state").$type<Record<string, unknown>>().notNull().default({}),
   winnerId: uuid("winner_id").references(() => users.id),
   conversationId: uuid("conversation_id").references(() => conversations.id, { onDelete: "set null" }),
+  voiceRoomId: uuid("voice_room_id").references(() => voiceRooms.id, { onDelete: "set null" }),
   startedAt: ts("started_at"),
   finishedAt: ts("finished_at"),
   createdAt: createdAt(),
