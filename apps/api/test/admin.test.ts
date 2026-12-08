@@ -102,3 +102,44 @@ describe("لوحة الإدارة و RBAC", () => {
     expect(page.body.page.title).toBe("سياسة الخصوصية"); // يعود للمتاح عند غياب الترجمة
   });
 });
+
+describe("الإدارة: المكالمات والألعاب والهدايا والإحصاءات الحية", () => {
+  it("المشرف يرى المكالمات الجارية وينهيها، والمدير المالي يرى الهدايا مع استخدامها، ولوحة المعلومات تعرض النشاط الحي", async () => {
+    const mod = await withRole("moderator"), fin = await withRole("finance_manager"), a = await makeUser(), b = await makeUser();
+    await api("POST", `/users/${b.id}/follow`, { token: a.token });
+    await api("POST", `/users/${a.id}/follow`, { token: b.token });
+    const conv = await api("POST", "/conversations", { token: a.token, body: { type: "direct", userIds: [b.id] } });
+    const call = await api("POST", "/calls", { token: a.token, body: { conversationId: conv.body.conversation.id, media: "voice" } });
+    expect(call.status).toBe(200);
+    const id = call.body.call.id;
+
+    const plain = await makeUser();
+    expect((await api("GET", "/admin/calls", { token: plain.token })).status).toBe(403);
+    const list = await api("GET", "/admin/calls", { token: mod.token });
+    expect(list.status).toBe(200);
+    const row = list.body.items.find((c: { id: string }) => c.id === id);
+    expect(row).toMatchObject({ status: "ringing", media: "voice", invited: 2, inCall: 1 });
+    expect(row.initiator.id).toBe(a.id);
+    expect(row.roomName).toBeUndefined();
+
+    const dash = await api("GET", "/admin/dashboard", { token: mod.token });
+    expect(dash.body.stats.callsActive).toBeGreaterThanOrEqual(1);
+    for (const k of ["voiceRoomsOpen", "calls24h", "gamesActive", "games24h", "gifts24h", "giftCoins24h"]) expect(dash.body.stats).toHaveProperty(k);
+
+    expect((await api("POST", `/admin/calls/${id}/end`, { token: fin.token, body: { reason: "stuck call" } })).status).toBe(403);
+    expect((await api("POST", `/admin/calls/${id}/end`, { token: mod.token, body: {} })).status).toBe(400); // السبب إلزامي
+    expect((await api("POST", `/admin/calls/${id}/end`, { token: mod.token, body: { reason: "stuck call" } })).status).toBe(200);
+    expect((await api("GET", `/calls/${id}`, { token: a.token })).body.call.status).toBe("ended");
+    expect((await api("GET", "/admin/calls", { token: mod.token })).body.items.some((c: { id: string }) => c.id === id)).toBe(false);
+    expect((await api("GET", "/admin/calls?status=all", { token: mod.token })).body.items.some((c: { id: string }) => c.id === id)).toBe(true);
+
+    expect((await api("GET", "/admin/games/sessions", { token: mod.token })).status).toBe(200);
+    expect((await api("GET", "/admin/gifts", { token: mod.token })).status).toBe(403);
+    const created = await api("POST", "/admin/gifts", { token: fin.token, body: { slug: `t-${uniq()}`.slice(0, 40).toLowerCase(), name: { ar: "وردة", en: "Rose", fr: "Rose" }, priceCoins: 10, iconUrl: "/assets/gifts/rose.svg", active: false } });
+    expect(created.status).toBe(200);
+    const gifts = await api("GET", "/admin/gifts", { token: fin.token });
+    expect(gifts.status).toBe(200);
+    // القائمة الإدارية تشمل الهدايا الموقوفة مع استخدامها في آخر 30 يوماً
+    expect(gifts.body.items.find((g: { id: string }) => g.id === created.body.gift.id)).toMatchObject({ active: false, sends30d: 0, coins30d: 0 });
+  });
+});
