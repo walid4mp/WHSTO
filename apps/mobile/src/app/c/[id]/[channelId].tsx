@@ -87,7 +87,7 @@ function ChannelChat({ channel }: { channel: Channel }) {
       )}
       <Row style={{ paddingHorizontal: S(2), paddingVertical: S(1), borderTopWidth: 1, borderTopColor: C.border, alignItems: "flex-end" }}>
         <TextInput value={body} onChangeText={setBody} placeholder={`#${channel.name}`} placeholderTextColor={C.faint} multiline maxLength={4000} accessibilityLabel={channel.name}
-          style={{ flex: 1, minHeight: 46, maxHeight: 120, borderRadius: R.lg, borderWidth: 1, borderColor: C.border, backgroundColor: C.surface, color: C.text, fontFamily: FONT.regular, fontSize: F.md, paddingHorizontal: S(1.5), paddingVertical: 11, textAlignVertical: "top" }} />
+          style={{ flex: 1, minWidth: 0, minHeight: 46, maxHeight: 120, borderRadius: R.lg, borderWidth: 1, borderColor: C.border, backgroundColor: C.surface, color: C.text, fontFamily: FONT.regular, fontSize: F.md, paddingHorizontal: S(1.5), paddingVertical: 11, textAlignVertical: "top" }} />
         <IconButton name="send" label={t("common.send")} onPress={send} disabled={!body.trim() || sending} filled />
       </Row>
     </KeyboardAvoidingView>

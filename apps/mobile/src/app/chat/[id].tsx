@@ -130,7 +130,7 @@ export default function Chat() {
         <Row style={{ padding: S(1), gap: S(1), borderTopWidth: 1, borderTopColor: C.border, backgroundColor: C.surface }}>
           <IconButton name="image" label={t("feed.addMedia")} onPress={sendMedia} />
           <TextInput value={text} onChangeText={onType} placeholder={uploading ? t("feed.processing") : t("messages.typeMessage")} placeholderTextColor={C.faint} multiline maxLength={4000} accessibilityLabel={t("messages.typeMessage")}
-            style={{ flex: 1, maxHeight: 120, minHeight: 44, color: C.text, fontSize: 16, backgroundColor: C.surface2, borderRadius: R.lg, paddingHorizontal: S(2), paddingVertical: S(1.25), textAlign: rtl ? "right" : "left" }} />
+            style={{ flex: 1, minWidth: 0, maxHeight: 120, minHeight: 44, color: C.text, fontSize: 16, backgroundColor: C.surface2, borderRadius: R.lg, paddingHorizontal: S(2), paddingVertical: S(1.25), textAlign: rtl ? "right" : "left" }} />
           <IconButton name="send" label={t("common.send")} color={text.trim() ? C.purple : C.faint} onPress={() => send()} />
         </Row>
       </KeyboardAvoidingView>

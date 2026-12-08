@@ -163,7 +163,7 @@ export default function PostPage() {
         )}
         <Row style={{ padding: S(1), borderTopWidth: 1, borderTopColor: C.border, backgroundColor: C.bgElevated }}>
           <TextInput value={text} onChangeText={setText} placeholder={t("feed.writeComment")} placeholderTextColor={C.faint} multiline maxLength={2000} accessibilityLabel={t("feed.writeComment")}
-            style={{ flex: 1, minHeight: 44, maxHeight: 120, color: C.text, fontSize: 16, fontFamily: FONT.regular, backgroundColor: C.surface2, borderRadius: R.lg, paddingHorizontal: S(2), paddingVertical: S(1.25), textAlign: rtl ? "right" : "left" }} />
+            style={{ flex: 1, minWidth: 0, minHeight: 44, maxHeight: 120, color: C.text, fontSize: 16, fontFamily: FONT.regular, backgroundColor: C.surface2, borderRadius: R.lg, paddingHorizontal: S(2), paddingVertical: S(1.25), textAlign: rtl ? "right" : "left" }} />
           {editing
             ? <Button small title={t("common.save")} loading={sending} disabled={!text.trim() || sending} onPress={send} />
             : <IconButton name="send" label={t("common.send")} color={text.trim() && !sending ? C.violet : C.faint} onPress={send} disabled={!text.trim() || sending} />}

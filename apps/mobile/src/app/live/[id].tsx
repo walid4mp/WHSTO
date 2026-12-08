@@ -232,6 +232,7 @@ export default function LiveScreen() {
           <Avatar uri={live.host.avatarUrl} name={live.host.displayName} size={112} ring="live" />
           <Txt variant="muted" accessibilityLiveRegion="polite" style={{ color: WHITE, textAlign: "center", paddingHorizontal: S(4) }}>{placeholder}</Txt>
           {!!joinErr && <Button small kind="secondary" title={t("common.retry")} icon="refresh" onPress={() => { setJoinErr(null); enter().then(() => setJoined(true), setJoinErr); }} />}
+          {!joinErr && media.state === "error" && <Button small kind="secondary" title={t("common.retry")} icon="refresh" onPress={() => { enter().catch(setJoinErr); }} />}
         </Gradient>
       )}
 
@@ -324,7 +325,7 @@ export default function LiveScreen() {
             {joined && (
               <Row gap={1}>
                 <TextInput value={body} onChangeText={setBody} placeholder={t("live.comment")} placeholderTextColor="rgba(255,255,255,0.6)" maxLength={300} onSubmitEditing={send} returnKeyType="send" accessibilityLabel={t("live.comment")}
-                  style={{ flex: 1, height: 44, borderRadius: R.pill, backgroundColor: "rgba(255,255,255,0.14)", paddingHorizontal: S(2), color: WHITE, fontFamily: FONT.regular, fontSize: 15, textAlign: rtl ? "right" : "left" }} />
+                  style={{ flex: 1, minWidth: 0, height: 44, borderRadius: R.pill, backgroundColor: "rgba(255,255,255,0.14)", paddingHorizontal: S(2), color: WHITE, fontFamily: FONT.regular, fontSize: 15, textAlign: rtl ? "right" : "left" }} />
                 {body.trim() ? (
                   <Pressable onPress={send} accessibilityRole="button" accessibilityLabel={t("common.send")} hitSlop={6} style={{ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: C.purple }}><Icon name="send" size={20} color={WHITE} flip={rtl} /></Pressable>
                 ) : <>
