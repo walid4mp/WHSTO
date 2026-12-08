@@ -24,3 +24,22 @@ export async function rtcRemoveParticipant(room: string, identity: string) {
 export async function rtcDeleteRoom(room: string) {
   await roomService()?.deleteRoom(room).catch(() => {});
 }
+
+/**
+ * فحص حقيقي لإعداد LiveKit: يُصدر Token ويستدعي واجهة LiveKit (listRooms) بالمفتاحين.
+ * نجاح الاستدعاء يثبت أن العنوان صحيح والمفتاح والسر مقبولان، دون كشف أي قيمة سرية.
+ */
+export async function rtcHealth(): Promise<{ configured: boolean; ok: boolean; host?: string; latencyMs?: number; error?: string }> {
+  if (!rtcConfigured()) return { configured: false, ok: false, error: "not_configured" };
+  let host: string | undefined;
+  try { host = new URL(config.LIVEKIT_URL!.replace(/^ws/, "http")).host; } catch { return { configured: true, ok: false, error: "invalid_url" }; }
+  const t0 = Date.now();
+  try {
+    await rtcToken({ identity: "health-check", name: "health", room: "health-check", ttlSec: 60 });
+    await Promise.race([roomService()!.listRooms(), new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 8000))]);
+    return { configured: true, ok: true, host, latencyMs: Date.now() - t0 };
+  } catch (e) {
+    const msg = (e as Error).message ?? "";
+    return { configured: true, ok: false, host, error: /401|unauthorized|invalid/i.test(msg) ? "unauthorized" : /timeout/i.test(msg) ? "timeout" : "unreachable" };
+  }
+}
