@@ -77,7 +77,10 @@ export function Field({ label, error, hint, style, icon, right, multiline, ...p 
   return (
     <View style={{ gap: S(0.75) }}>
       {label && <Txt variant="label">{label}</Txt>}
-      <View style={[{ flexDirection: "row", alignItems: multiline ? "flex-start" : "center", minHeight: 52, borderRadius: R.md, borderWidth: 1, borderColor: error ? C.danger : focus ? C.purple : C.border, backgroundColor: C.surface, paddingHorizontal: S(1.5), gap: S(1) }, focus && !error && glow(C.purple, 10, 0.25)]}>
+      {/* collapsable={false} ضروري على Android (المعمارية الجديدة Fabric): توهّج التركيز يضيف elevation وshadowColor،
+          وهذا يغيّر "سياق التكديس" للحاوية فيُعاد تركيب حقل الإدخال الأصلي داخلها، فيفقد التركيز وينتقل Android
+          إلى الحقل التالي (المؤشر يقفز بين الحقول). تثبيت الحاوية كعرض أصلي دائم يمنع ذلك نهائياً. */}
+      <View collapsable={false} style={[{ flexDirection: "row", alignItems: multiline ? "flex-start" : "center", minHeight: 52, borderRadius: R.md, borderWidth: 1, borderColor: error ? C.danger : focus ? C.purple : C.border, backgroundColor: C.surface, paddingHorizontal: S(1.5), gap: S(1) }, focus && !error && glow(C.purple, 10, 0.25)]}>
         {icon && <View style={{ paddingTop: multiline ? 14 : 0 }}><Icon name={icon} size={20} color={focus ? C.violet : C.faint} /></View>}
         <TextInput placeholderTextColor={C.faint} selectionColor={C.purple} multiline={multiline} {...p} accessibilityLabel={p.accessibilityLabel ?? label}
           onFocus={(e) => { setFocus(true); p.onFocus?.(e); }} onBlur={(e) => { setFocus(false); p.onBlur?.(e); }}
