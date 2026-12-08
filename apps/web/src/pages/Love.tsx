@@ -134,7 +134,7 @@ function AddMemory({ relId, onClose, onDone }: { relId: string; onClose: () => v
   return (
     <Modal title={t("love.memories")} onClose={onClose}>
       <form className="stack" onSubmit={submit}>
-        <Field label={t("live.titleField")}><input className="input" maxLength={120} value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} /></Field>
+        <Field label={t("love.memoryTitle")}><input className="input" maxLength={120} value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} /></Field>
         <Field label={t("common.date")}><input type="date" className="input" value={f.happenedOn} onChange={(e) => setF({ ...f, happenedOn: e.target.value })} /></Field>
         <Field label={t("communities.description")}><textarea className="textarea" maxLength={2000} value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} /></Field>
         <Field label={t("love.photo")} hint={t("common.optional")}><input type="file" accept="image/*" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></Field>

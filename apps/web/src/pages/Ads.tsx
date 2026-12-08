@@ -35,7 +35,7 @@ function CampaignCard({ c, onChange }: { c: Campaign; onChange: () => void }) {
   const { t, locale } = useI18n();
   const toast = useToast();
   const m = c.metrics;
-  const money = (v: number) => c.kind === "boost" ? `${fmtNum(v, locale)} ${t("wallet.coins")}` : fmtMoney(v, "USD", locale);
+  const money = (v: number) => c.kind === "boost" ? fmtNum(v, locale) : fmtMoney(v, "USD", locale);
   const act = async (a: "pause" | "resume" | "cancel") => {
     if (a === "cancel" && !confirm(t("ads.cancelCampaign") + "؟")) return;
     try { await api(`/campaigns/${c.id}/${a}`, { body: {} }); onChange(); } catch (x) { toast(errorText(x, t)); }
@@ -46,14 +46,14 @@ function CampaignCard({ c, onChange }: { c: Campaign; onChange: () => void }) {
   };
   return (
     <div className="card stack-1">
-      <div className="row between"><div><b>{c.name}</b><div className="xs muted">{t(`ads.objectives.${c.objective}`)} · {fmtDay(c.startsAt, locale)} → {fmtDay(c.endsAt, locale)}</div></div><span className={`badge ${c.status === "active" ? "badge-success" : c.status === "rejected" ? "badge-danger" : ""}`}>{t(`ads.status.${c.status}`)}</span></div>
+      <div className="row between"><div><b>{c.name}</b><div className="xs muted">{t(`ads.objectives.${c.objective}`)} · {fmtDay(c.startsAt, locale)} – {fmtDay(c.endsAt, locale)}</div></div><span className={`badge ${c.status === "active" ? "badge-success" : c.status === "rejected" ? "badge-danger" : ""}`}>{t(`ads.status.${c.status}`)}</span></div>
       {c.status === "rejected" && c.reviewReason && <div className="alert alert-error small">{c.reviewReason}</div>}
       <div className="grid-3" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(110px, 1fr))" }}>
         <div><div className="xs muted">{t("ads.impressions")}</div><b>{fmtNum(m.impressions, locale)}</b></div>
         <div><div className="xs muted">{t("ads.reach")}</div><b>{fmtNum(m.reach, locale)}</b></div>
         <div><div className="xs muted">{t("ads.clicks")}</div><b>{fmtNum(m.clicks, locale)}</b></div>
         <div><div className="xs muted">{t("ads.ctr")}</div><b>{(m.ctr * 100).toFixed(2)}%</b></div>
-        <div><div className="xs muted">{t("ads.spent")}</div><b>{money(m.spent)} / {money(m.budget)}</b></div>
+        <div><div className="xs muted">{c.kind === "boost" ? `${t("ads.spent")} (${t("wallet.coins")})` : t("ads.spent")}</div><b>{money(m.spent)} / {money(m.budget)}</b></div>
       </div>
       <div className="row">
         {c.status === "draft" && c.kind === "ad" && <button className="btn btn-primary btn-sm" onClick={pay}>{t("wallet.buy")}</button>}

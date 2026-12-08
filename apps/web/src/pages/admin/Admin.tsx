@@ -38,6 +38,9 @@ const SECTIONS: Array<{ path: string; key: string; icon: string; perm: Perm }> =
   { path: "users", key: "users", icon: "users", perm: "users.view" },
   { path: "reports", key: "reports", icon: "alert", perm: "reports.handle" },
   { path: "live", key: "live", icon: "live", perm: "live.monitor" },
+  { path: "rtc", key: "rtc", icon: "mic", perm: "live.monitor" },
+  { path: "games", key: "games", icon: "game", perm: "live.monitor" },
+  { path: "gifts", key: "gifts", icon: "gift", perm: "gifts.manage" },
   { path: "finance", key: "finance", icon: "wallet", perm: "finance.view" },
   { path: "payouts", key: "payouts", icon: "diamond", perm: "payouts.manage" },
   { path: "verification", key: "verification", icon: "verified", perm: "verification.view" },
@@ -73,6 +76,9 @@ export default function Admin() {
           <Route path="users" element={guard("users.view", <Users can={can} />)} />
           <Route path="reports" element={guard("reports.handle", <Reports />)} />
           <Route path="live" element={guard("live.monitor", <LiveAdmin can={can} />)} />
+          <Route path="rtc" element={guard("live.monitor", <RtcAdmin can={can} />)} />
+          <Route path="games" element={guard("live.monitor", <GamesAdmin />)} />
+          <Route path="gifts" element={guard("gifts.manage", <GiftsAdmin />)} />
           <Route path="finance" element={guard("finance.view", <Finance can={can} />)} />
           <Route path="payouts" element={guard("payouts.manage", <Payouts />)} />
           <Route path="verification" element={guard("verification.view", <Verifications can={can} />)} />
@@ -93,7 +99,8 @@ function Head({ title, children }: { title: string; children?: ReactNode }) { re
 function Dashboard() {
   const { t, locale } = useI18n();
   const s = useAsync(() => api<{ stats: Record<string, number>; revenue30d: Array<{ currency: string; payments: number; grossCents: string }> | null; ai30d: { requests: number; costMicros: string } | null; signups30d: Array<{ day: string; n: number }> }>("/admin/dashboard"), []);
-  const K: Array<[string, string]> = [["totalUsers", "totalUsers"], ["newUsers24h", "newUsers"], ["activeUsers24h", "active24"], ["posts24h", "posts24"], ["openReports", "openReports"], ["liveNow", "liveNow"], ["pendingVerifications", "pendingVer"], ["pendingPayouts", "pendingPayouts"], ["pendingCampaigns", "pendingCamp"]];
+  const K: Array<[string, string]> = [["totalUsers", "totalUsers"], ["newUsers24h", "newUsers"], ["activeUsers24h", "active24"], ["posts24h", "posts24"], ["openReports", "openReports"], ["liveNow", "liveNow"], ["pendingVerifications", "pendingVer"], ["pendingPayouts", "pendingPayouts"], ["pendingCampaigns", "pendingCamp"],
+    ["voiceRoomsOpen", "voiceRoomsOpen"], ["callsActive", "callsActive"], ["calls24h", "calls24h"], ["gamesActive", "gamesActive"], ["games24h", "games24h"], ["gifts24h", "gifts24h"]];
   return (
     <>
       <Head title={t("admin.dashboard")}><button className="btn btn-ghost btn-sm" onClick={s.reload}>{t("common.retry")}</button></Head>
@@ -101,7 +108,7 @@ function Dashboard() {
         const max = Math.max(1, ...d.signups30d.map((x) => x.n));
         return (
           <div className="stack">
-            <div className="grid-3">{K.map(([k, l]) => <div key={k} className="stat"><div className="l">{t(`admin.${l}`)}</div><div className="v">{fmtNum(d.stats[k], locale)}</div></div>)}</div>
+            <div className="grid-3">{K.map(([k, l]) => <div key={k} className="stat"><div className="l">{t(`admin.${l}`)}</div><div className="v">{fmtNum(Number(d.stats[k] ?? 0), locale)}</div>{k === "gifts24h" && <div className="xs faint" title={t("admin.giftCoins24h")}><Icon name="coin" size={12} /> {fmtNum(Number(d.stats.giftCoins24h ?? 0), locale)}</div>}</div>)}</div>
             <div className="grid-2">
               {d.revenue30d && <div className="stat"><div className="l">{t("admin.revenue")}</div>{d.revenue30d.length === 0 ? <div className="v">—</div> : d.revenue30d.map((r) => <div key={r.currency} className="v">{fmtMoney(Number(r.grossCents), r.currency, locale)} <span className="xs faint">({r.payments})</span></div>)}</div>}
               {d.ai30d && <div className="stat"><div className="l">{t("admin.aiCost")}</div><div className="v">{fmtMoney(Math.round(Number(d.ai30d.costMicros) / 10_000), "USD", locale)}</div><div className="xs faint">{fmtNum(d.ai30d.requests, locale)} req</div></div>}
@@ -228,6 +235,158 @@ function LiveAdmin({ can }: { can: (p: Perm) => boolean }) {
       )}</Async>
       {el}
     </>
+  );
+}
+
+type Loc = { ar: string; en: string; fr: string };
+const duration = (sec: number) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+
+/** الغرف الصوتية والمكالمات: مراقبة وإغلاق بسبب مُسجَّل (البيانات الوصفية فقط، لا محتوى) */
+function RtcAdmin({ can }: { can: (p: Perm) => boolean }) {
+  const { t, locale } = useI18n();
+  const toast = useToast();
+  const { ask, el } = useReason();
+  const [tab, setTab] = useState<"rooms" | "calls">("rooms");
+  const [roomStatus, setRoomStatus] = useState<"open" | "closed">("open");
+  const [callStatus, setCallStatus] = useState<"active" | "all">("active");
+  const rooms = useAsync(() => tab === "rooms" ? api<{ items: Array<{ id: string; title: string; isPrivate: boolean; seatCount: number; present: number; createdAt: string; host: UC }> }>("/admin/voice-rooms", { query: { status: roomStatus } }) : Promise.resolve(null), [tab, roomStatus]);
+  const calls = useAsync(() => tab === "calls" ? api<{ items: Array<{ id: string; media: string; status: string; createdAt: string; durationSec: number; invited: number; inCall: number; initiator: UC }> }>("/admin/calls", { query: { status: callStatus } }) : Promise.resolve(null), [tab, callStatus]);
+  const closeRoom = async (id: string) => { const reason = await ask(t("rooms.close")); if (!reason) return; try { await api(`/admin/voice-rooms/${id}/close`, { body: { reason } }); rooms.reload(); } catch (x) { toast(errorText(x, t)); } };
+  const endCall = async (id: string) => { const reason = await ask(t("calls.hangUp")); if (!reason) return; try { await api(`/admin/calls/${id}/end`, { body: { reason } }); calls.reload(); } catch (x) { toast(errorText(x, t)); } };
+  return (
+    <>
+      <Head title={t("admin.rtc")}><button className="btn btn-ghost btn-sm" onClick={() => (tab === "rooms" ? rooms.reload() : calls.reload())}><Icon name="refresh" size={16} /> {t("common.retry")}</button></Head>
+      <Tabs value={tab} onChange={setTab} items={[["rooms", t("nav.rooms")], ["calls", t("admin.calls")]]} />
+      {tab === "rooms" && <div className="stack">
+        <Tabs value={roomStatus} onChange={setRoomStatus} items={[["open", t("admin.roomOpen")], ["closed", t("admin.roomClosed")]]} />
+        <Async s={rooms}>{(d) => !d || d.items.length === 0 ? <Empty icon="mic" title={t("rooms.empty")} /> : (
+          <div className="table-wrap"><table className="table"><thead><tr><th>{t("rooms.titleField")}</th><th>{t("rooms.roles.host")}</th><th>{t("admin.present")}</th><th>{t("common.date")}</th><th /></tr></thead>
+            <tbody>{d.items.map((r) => (
+              <tr key={r.id}>
+                <td><b>{r.title}</b> {r.isPrivate && <Icon name="lock" size={14} />}</td>
+                <td><UserLine u={r.host} size={28} /></td>
+                <td>{fmtNum(r.present, locale)} / {r.seatCount}</td>
+                <td className="xs muted">{fmtDate(r.createdAt, locale)}</td>
+                <td><div className="row"><Link className="btn btn-ghost btn-sm" to={`/rooms/${r.id}`}>{t("admin.watch")}</Link>{roomStatus === "open" && can("live.moderate") && <button className="btn btn-danger btn-sm" onClick={() => closeRoom(r.id)}>{t("rooms.close")}</button>}</div></td>
+              </tr>
+            ))}</tbody></table></div>
+        )}</Async>
+      </div>}
+      {tab === "calls" && <div className="stack">
+        <p className="small muted">{t("admin.noCallContent")}</p>
+        <Tabs value={callStatus} onChange={setCallStatus} items={[["active", t("admin.activeOnly")], ["all", t("admin.allCalls")]]} />
+        <Async s={calls}>{(d) => !d || d.items.length === 0 ? <Empty icon="phone" title={t("calls.noHistory")} /> : (
+          <div className="table-wrap"><table className="table"><thead><tr><th>{t("admin.caller")}</th><th>{t("common.status")}</th><th>{t("admin.duration")}</th><th>{t("admin.participants")}</th><th>{t("common.date")}</th><th /></tr></thead>
+            <tbody>{d.items.map((c) => (
+              <tr key={c.id}>
+                <td><UserLine u={c.initiator} size={28} sub={t(c.media === "video" ? "calls.video" : "calls.voice")} /></td>
+                <td><span className={`badge ${c.status === "active" ? "badge-success" : c.status === "ringing" ? "badge-purple" : ""}`}>{t(`admin.cs.${c.status}`)}</span></td>
+                <td>{c.durationSec ? duration(c.durationSec) : "—"}</td>
+                <td>{fmtNum(c.inCall, locale)} / {fmtNum(c.invited, locale)}</td>
+                <td className="xs muted">{fmtDate(c.createdAt, locale)}</td>
+                <td>{(c.status === "ringing" || c.status === "active") && can("live.moderate") && <button className="btn btn-danger btn-sm" onClick={() => endCall(c.id)}>{t("calls.hangUp")}</button>}</td>
+              </tr>
+            ))}</tbody></table></div>
+        )}</Async>
+      </div>}
+      {el}
+    </>
+  );
+}
+
+/** جلسات الألعاب الأخيرة: اللعبة، اللاعبون، الحالة، الفائز */
+function GamesAdmin() {
+  const { t, locale } = useI18n();
+  const L = useLocalized();
+  const [status, setStatus] = useState<"" | "waiting" | "playing" | "finished" | "abandoned">("");
+  const s = useAsync(() => api<{ items: Array<{ id: string; status: string; createdAt: string; winnerId: string | null; voiceRoomId: string | null; game: { slug: string; name: Loc }; host: UC; players: Array<{ id: string; displayName: string }> }> }>("/admin/games/sessions", { query: { status: status || undefined } }), [status]);
+  return (
+    <>
+      <Head title={t("admin.games")}><button className="btn btn-ghost btn-sm" onClick={s.reload}><Icon name="refresh" size={16} /> {t("common.retry")}</button></Head>
+      <Tabs value={status} onChange={setStatus} items={[["", t("admin.all")], ["waiting", t("admin.gs.waiting")], ["playing", t("admin.gs.playing")], ["finished", t("admin.gs.finished")], ["abandoned", t("admin.gs.abandoned")]]} />
+      <Async s={s}>{(d) => d.items.length === 0 ? <Empty icon="game" title={t("common.empty")} /> : (
+        <div className="table-wrap"><table className="table"><thead><tr><th>{t("admin.games")}</th><th>{t("admin.players")}</th><th>{t("common.status")}</th><th>{t("admin.winner")}</th><th>{t("common.date")}</th></tr></thead>
+          <tbody>{d.items.map((g) => (
+            <tr key={g.id}>
+              <td><b>{L(g.game.name)}</b>{g.voiceRoomId && <div className="xs muted"><Icon name="mic" size={12} /> {t("nav.rooms")}</div>}</td>
+              <td className="small">{g.players.map((p) => p.displayName).join("، ") || g.host.displayName}</td>
+              <td><span className="badge">{t(`admin.gs.${g.status}`)}</span></td>
+              <td className="small">{g.players.find((p) => p.id === g.winnerId)?.displayName ?? "—"}</td>
+              <td className="xs muted">{fmtDate(g.createdAt, locale)}</td>
+            </tr>
+          ))}</tbody></table></div>
+      )}</Async>
+    </>
+  );
+}
+
+const RARITIES = ["common", "rare", "epic", "legendary"];
+type AGift = { id: string; slug: string; name: Loc; category: string; priceCoins: number; diamondsValue: number; iconUrl: string; rarity: string; active: boolean; sort: number; sends30d: number; quantity30d: number; coins30d: number };
+/** كتالوج الهدايا: الأسعار والتفعيل والإضافة، مع استخدام كل هدية في آخر 30 يوماً */
+function GiftsAdmin() {
+  const { t, locale } = useI18n();
+  const L = useLocalized();
+  const toast = useToast();
+  const s = useAsync(() => api<{ items: AGift[] }>("/admin/gifts"), []);
+  const [edit, setEdit] = useState<AGift | "new" | null>(null);
+  const toggle = async (g: AGift) => { try { await api(`/admin/gifts/${g.id}`, { method: "PATCH", body: { active: !g.active } }); s.reload(); } catch (x) { toast(errorText(x, t)); } };
+  return (
+    <>
+      <Head title={t("admin.gifts")}><button className="btn btn-primary btn-sm" onClick={() => setEdit("new")}><Icon name="plus" size={16} /> {t("admin.giftNew")}</button></Head>
+      <Async s={s}>{(d) => d.items.length === 0 ? <Empty icon="gift" title={t("common.empty")} /> : (
+        <div className="table-wrap"><table className="table"><thead><tr><th>{t("admin.gifts")}</th><th>{t("admin.priceCoins")}</th><th>{t("admin.rarity")}</th><th>{t("admin.sends30")}</th><th>{t("common.status")}</th><th /></tr></thead>
+          <tbody>{d.items.map((g) => (
+            <tr key={g.id}>
+              <td><div className="row-2"><img src={g.iconUrl} alt="" width={32} height={32} /><div><b>{L(g.name)}</b><div className="xs faint">{g.slug}</div></div></div></td>
+              <td>{fmtNum(g.priceCoins, locale)}</td>
+              <td className="small">{RARITIES.includes(g.rarity) ? t(`admin.rarities.${g.rarity}`) : g.rarity}</td>
+              <td className="small">{fmtNum(g.sends30d, locale)} · <Icon name="coin" size={13} /> {fmtNum(g.coins30d, locale)}</td>
+              <td>{g.active ? <span className="badge badge-success">{t("admin.activeTag")}</span> : <span className="badge">{t("admin.inactive")}</span>}</td>
+              <td><div className="row"><button className="btn btn-ghost btn-sm" onClick={() => setEdit(g)}>{t("common.edit")}</button><button className="btn btn-sm" onClick={() => toggle(g)}>{g.active ? t("admin.deactivate") : t("admin.activate")}</button></div></td>
+            </tr>
+          ))}</tbody></table></div>
+      )}</Async>
+      {edit && <GiftForm gift={edit === "new" ? null : edit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); s.reload(); }} />}
+    </>
+  );
+}
+
+function GiftForm({ gift, onClose, onSaved }: { gift: AGift | null; onClose: () => void; onSaved: () => void }) {
+  const { t } = useI18n();
+  const [f, setF] = useState({ slug: gift?.slug ?? "", ar: gift?.name.ar ?? "", en: gift?.name.en ?? "", fr: gift?.name.fr ?? "", priceCoins: String(gift?.priceCoins ?? 10), iconUrl: gift?.iconUrl ?? "/assets/gifts/", rarity: gift?.rarity ?? "common", sort: String(gift?.sort ?? 0) });
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF((x) => ({ ...x, [k]: e.target.value }));
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const priceCoins = Number(f.priceCoins), sort = Number(f.sort);
+    if (!f.ar.trim() || !f.en.trim() || !f.fr.trim() || !f.iconUrl.trim() || !(priceCoins >= 1) || (!gift && !/^[a-z0-9_-]{2,48}$/.test(f.slug))) return setErr(t("common.required"));
+    setBusy(true); setErr(null);
+    const body = { name: { ar: f.ar.trim(), en: f.en.trim(), fr: f.fr.trim() }, priceCoins, iconUrl: f.iconUrl.trim(), rarity: f.rarity, sort: Number.isFinite(sort) ? sort : 0 };
+    try {
+      if (gift) await api(`/admin/gifts/${gift.id}`, { method: "PATCH", body });
+      else await api("/admin/gifts", { body: { ...body, slug: f.slug, active: false } }); // تُنشأ معطّلة حتى يراجعها المشرف ويفعّلها
+      onSaved();
+    } catch (x) { setErr(errorText(x, t)); setBusy(false); }
+  };
+  return (
+    <Modal title={gift ? t("common.edit") : t("admin.giftNew")} onClose={onClose}>
+      <form className="stack" onSubmit={submit}>
+        {!gift && <Field label={t("admin.slug")}><input className="input" dir="ltr" value={f.slug} onChange={set("slug")} maxLength={48} autoFocus /></Field>}
+        <div className="grid-3">
+          <Field label="العربية"><input className="input" value={f.ar} onChange={set("ar")} maxLength={40} /></Field>
+          <Field label="English"><input className="input" dir="ltr" value={f.en} onChange={set("en")} maxLength={40} /></Field>
+          <Field label="Français"><input className="input" dir="ltr" value={f.fr} onChange={set("fr")} maxLength={40} /></Field>
+        </div>
+        <div className="grid-3">
+          <Field label={t("admin.priceCoins")}><input className="input" type="number" min={1} value={f.priceCoins} onChange={set("priceCoins")} /></Field>
+          <Field label={t("admin.rarity")}><select className="input" value={f.rarity} onChange={set("rarity")}>{RARITIES.map((r) => <option key={r} value={r}>{t(`admin.rarities.${r}`)}</option>)}</select></Field>
+          <Field label={t("admin.sortOrder")}><input className="input" type="number" value={f.sort} onChange={set("sort")} /></Field>
+        </div>
+        <Field label={t("admin.iconUrl")} error={err}><input className="input" dir="ltr" value={f.iconUrl} onChange={set("iconUrl")} maxLength={500} /></Field>
+        <button className="btn btn-primary btn-block" disabled={busy}>{busy ? t("common.loading") : t("common.save")}</button>
+      </form>
+    </Modal>
   );
 }
 

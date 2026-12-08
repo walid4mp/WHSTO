@@ -32,7 +32,7 @@ export default function Explore() {
         <h2 className="h3" style={{ marginBottom: 12 }}>{t("explore.trendingTags")}</h2>
         <Async s={tags}>{(d) => d.items.length ? <div className="row wrap" style={{ marginBottom: 24 }}>{d.items.map((h) => <Link key={h.tag} to={`/tag/${encodeURIComponent(h.tag)}`} className="chip" style={{ display: "inline-flex", alignItems: "center" }}>#{h.tag}</Link>)}</div> : <Empty icon="hash" title={t("common.empty")} />}</Async>
         {user && <><h2 className="h3" style={{ margin: "8px 0 12px" }}>{t("explore.suggested")}</h2>
-          <Async s={sugg}>{(d) => d.items.length ? <div className="stack">{d.items.map((u) => <div key={u.id} className="card row"><UserLine u={u} sub={u.reason ? u.reason.replace(/_/g, " ") : undefined} /></div>)}</div> : <Empty icon="users" title={t("common.empty")} />}</Async></>}
+          <Async s={sugg}>{(d) => d.items.length ? <div className="stack">{d.items.map((u) => <div key={u.id} className="card row"><UserLine u={u} sub={u.reason === "followed_by_people_you_follow" || u.reason === "popular" ? t(`explore.reasons.${u.reason}`) : undefined} /></div>)}</div> : <Empty icon="users" title={t("common.empty")} />}</Async></>}
       </>)}
     </main>
   );

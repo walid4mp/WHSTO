@@ -15,6 +15,7 @@ import { invalidateModerationCache } from "../lib/moderation.js";
 import { AI_FEATURES } from "../lib/ai.js";
 import { mediaView } from "./media.js";
 import { endLive } from "./live.js";
+import { endCall } from "./calls.js";
 import { userCard } from "../lib/social.js";
 import { decodeCursor, encodeCursor } from "../lib/pagination.js";
 
@@ -45,7 +46,14 @@ export default async function adminRoutes(app: FastifyInstance) {
       (SELECT count(*) FROM live_streams WHERE status = 'live')::int AS "liveNow",
       (SELECT count(*) FROM verification_requests WHERE status = 'pending')::int AS "pendingVerifications",
       (SELECT count(*) FROM payout_requests WHERE status = 'requested')::int AS "pendingPayouts",
-      (SELECT count(*) FROM campaigns WHERE status = 'pending_review')::int AS "pendingCampaigns"`)).rows[0];
+      (SELECT count(*) FROM campaigns WHERE status = 'pending_review')::int AS "pendingCampaigns",
+      (SELECT count(*) FROM voice_rooms WHERE status = 'open')::int AS "voiceRoomsOpen",
+      (SELECT count(*) FROM calls WHERE status IN ('ringing','active'))::int AS "callsActive",
+      (SELECT count(*) FROM calls WHERE created_at > now() - interval '1 day')::int AS "calls24h",
+      (SELECT count(*) FROM game_sessions WHERE status IN ('waiting','playing'))::int AS "gamesActive",
+      (SELECT count(*) FROM game_sessions WHERE created_at > now() - interval '1 day')::int AS "games24h",
+      (SELECT count(*) FROM gift_transactions WHERE created_at > now() - interval '1 day')::int AS "gifts24h",
+      (SELECT coalesce(sum(coins_spent),0) FROM gift_transactions WHERE created_at > now() - interval '1 day')::bigint AS "giftCoins24h"`)).rows[0];
     const canFinance = hasPermission(me(req).adminRole, "finance.view");
     const finance = canFinance ? (await db.execute(sql`SELECT currency, count(*)::int AS payments, sum(amount_cents)::bigint AS "grossCents" FROM payments WHERE status = 'succeeded' AND created_at > now() - interval '30 days' GROUP BY currency`)).rows : null;
     const ai = hasPermission(me(req).adminRole, "ai.view") ? (await db.execute(sql`SELECT count(*)::int AS requests, COALESCE(sum(cost_micros),0)::bigint AS "costMicros" FROM ai_usage WHERE created_at > now() - interval '30 days'`)).rows[0] : null;
@@ -186,6 +194,44 @@ export default async function adminRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
+  // ── المكالمات: بيانات وصفية فقط (لا يُسجَّل محتوى المكالمات) ──
+  app.get("/admin/calls", { preHandler: requirePermission("live.monitor") }, async (req) => {
+    const q = parse(z.object({ status: z.enum(["active", "all"]).default("active") }), req.query);
+    const CL = schema.calls;
+    const rows = await db.select({
+      c: { id: CL.id, media: CL.media, status: CL.status, createdAt: CL.createdAt, startedAt: CL.startedAt, endedAt: CL.endedAt, conversationId: CL.conversationId },
+      initiator: userCard,
+      invited: sql<number>`(SELECT count(*)::int FROM call_participants p WHERE p.call_id = ${CL.id})`,
+      inCall: sql<number>`(SELECT count(*)::int FROM call_participants p WHERE p.call_id = ${CL.id} AND p.state = 'joined' AND p.left_at IS NULL)`,
+    }).from(CL).innerJoin(U, eq(U.id, CL.initiatorId))
+      .where(q.status === "active" ? inArray(CL.status, ["ringing", "active"]) : undefined).orderBy(desc(CL.createdAt)).limit(100);
+    return { items: rows.map((r) => ({ ...r.c, initiator: r.initiator, invited: r.invited, inCall: r.inCall,
+      durationSec: r.c.startedAt ? Math.round(((r.c.endedAt ?? new Date()).getTime() - r.c.startedAt.getTime()) / 1000) : 0 })) };
+  });
+  app.post("/admin/calls/:id/end", { preHandler: requirePermission("live.moderate") }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const { reason } = parse(z.object({ reason: z.string().trim().min(3).max(500) }), req.body);
+    const [c] = await db.select({ id: schema.calls.id }).from(schema.calls).where(eq(schema.calls.id, id));
+    if (!c) throw notFound();
+    await endCall(id, "ended");
+    await adminAudit(req, "call.end", "call", id, { reason });
+    return { ok: true };
+  });
+
+  // ── جلسات الألعاب ──
+  app.get("/admin/games/sessions", { preHandler: requirePermission("live.monitor") }, async (req) => {
+    const q = parse(z.object({ status: z.enum(["waiting", "playing", "finished", "abandoned"]).optional() }), req.query);
+    const GS = schema.gameSessions;
+    const rows = await db.select({
+      s: { id: GS.id, status: GS.status, createdAt: GS.createdAt, startedAt: GS.startedAt, finishedAt: GS.finishedAt, winnerId: GS.winnerId, voiceRoomId: GS.voiceRoomId, conversationId: GS.conversationId },
+      game: { slug: schema.games.slug, name: schema.games.name },
+      host: userCard,
+      players: sql<{ id: string; displayName: string }[]>`(SELECT coalesce(json_agg(json_build_object('id', u.id, 'displayName', u.display_name) ORDER BY gp.seat), '[]'::json) FROM game_players gp JOIN users u ON u.id = gp.user_id WHERE gp.session_id = ${GS.id})`,
+    }).from(GS).innerJoin(schema.games, eq(schema.games.id, GS.gameId)).innerJoin(U, eq(U.id, GS.hostId))
+      .where(q.status ? eq(GS.status, q.status) : undefined).orderBy(desc(GS.createdAt)).limit(100);
+    return { items: rows.map((r) => ({ ...r.s, game: r.game, host: r.host, players: r.players })) };
+  });
+
   // ── المالية ──
   app.get("/admin/finance/packages", { preHandler: requirePermission("finance.view") }, async () => ({ items: await db.select().from(schema.rechargePackages).orderBy(schema.rechargePackages.sort) }));
   const zPkg = z.object({ sku: z.string().regex(/^[a-z0-9_.]{2,64}$/), coins: z.number().int().positive(), bonusCoins: z.number().int().min(0).default(0), priceCents: z.number().int().positive(), currency: z.string().length(3).toUpperCase().default("USD"), googleProductId: z.string().max(100).nullable().optional(), appleProductId: z.string().max(100).nullable().optional(), active: z.boolean().default(true), sort: z.number().int().default(0) });
@@ -206,6 +252,12 @@ export default async function adminRoutes(app: FastifyInstance) {
   });
   const zGift = z.object({ slug: z.string().regex(/^[a-z0-9_-]{2,48}$/), name: zL, category: z.string().max(24).default("classic"), priceCoins: z.number().int().min(1).max(1_000_000), iconUrl: z.string().max(500), animationUrl: z.string().max(500).nullable().optional(), rarity: z.string().max(16).default("common"), active: z.boolean().default(true), sort: z.number().int().default(0), availableFrom: z.string().datetime().nullable().optional(), availableUntil: z.string().datetime().nullable().optional() });
   const giftVals = (b: Partial<z.infer<typeof zGift>>) => ({ ...b, availableFrom: b.availableFrom ? new Date(b.availableFrom) : b.availableFrom === null ? null : undefined, availableUntil: b.availableUntil ? new Date(b.availableUntil) : b.availableUntil === null ? null : undefined });
+  app.get("/admin/gifts", { preHandler: requirePermission("gifts.manage") }, async () => {
+    const rows = await db.select().from(schema.gifts).orderBy(schema.gifts.sort, schema.gifts.priceCoins);
+    const usage = (await db.execute(sql`SELECT gift_id AS "giftId", count(*)::int AS sends, coalesce(sum(quantity),0)::int AS quantity, coalesce(sum(coins_spent),0)::bigint AS coins FROM gift_transactions WHERE created_at > now() - interval '30 days' GROUP BY gift_id`)).rows as { giftId: string; sends: number; quantity: number; coins: string | number }[];
+    const by = new Map(usage.map((u) => [u.giftId, u]));
+    return { items: rows.map((g) => ({ ...g, sends30d: by.get(g.id)?.sends ?? 0, quantity30d: by.get(g.id)?.quantity ?? 0, coins30d: Number(by.get(g.id)?.coins ?? 0) })) };
+  });
   app.post("/admin/gifts", { preHandler: requirePermission("gifts.manage") }, async (req) => {
     const b = parse(zGift, req.body);
     const [g] = await db.insert(schema.gifts).values({ slug: b.slug, name: b.name, category: b.category, priceCoins: b.priceCoins, iconUrl: b.iconUrl, animationUrl: b.animationUrl ?? null, rarity: b.rarity, active: b.active, sort: b.sort,

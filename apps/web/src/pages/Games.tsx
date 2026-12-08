@@ -269,20 +269,88 @@ function Achievements() {
   )}</Async>;
 }
 
+type Metric = "post_likes" | "gifts_received" | "game_score" | "hashtag_posts";
+type Phase = "upcoming" | "live" | "ending" | "ended";
+type Competition = { id: string; title: Loc; description: Loc; rules: string; prize: string; metric: Metric; hashtag: string | null; gameSlug: string | null; rewardXp: number; rewardCoins: number; startsAt: string; endsAt: string; phase: Phase };
+type CompetitionDetail = { competition: Omit<Competition, "phase">; leaderboard: Array<{ rank: number; score: number; user?: UserCard }>; myEntry: { postId: string | null } | null };
+/** التسجيل مفتوح قبل البداية وأثناء المسابقة فقط (الخادم يرفض بعد endsAt) */
+const canEnter = (p: Phase) => p === "upcoming" || p === "live";
+
 function Competitions() {
   const { t, locale } = useI18n();
   const L = useLocalized();
+  const s = useAsync(() => api<{ items: Competition[] }>("/competitions"), []);
+  const [open, setOpen] = useState<Competition | null>(null);
+  return (
+    <>
+      <Async s={s}>{(d) => d.items.length === 0 ? <Empty icon="trophy" title={t("games.noCompetitions")} /> : (
+        <div className="stack">{d.items.map((c) => (
+          <div key={c.id} className="card stack-1">
+            <div className="row between"><b>{L(c.title)}</b><span className={`badge ${c.phase === "live" ? "badge-success" : ""}`}>{t(`games.phase.${c.phase}`)}</span></div>
+            <p className="small muted">{L(c.description)}</p>
+            <div className="xs faint">{t(`games.metric.${c.metric}`)} · {fmtDay(c.startsAt, locale)} – {fmtDay(c.endsAt, locale)} · {c.prize}</div>
+            <button className={`btn btn-sm ${canEnter(c.phase) ? "btn-primary" : "btn-ghost"}`} style={{ justifySelf: "start" }} onClick={() => setOpen(c)}>{canEnter(c.phase) ? t("games.comp.enter") : t("games.comp.standings")}</button>
+          </div>
+        ))}</div>
+      )}</Async>
+      {open && <CompetitionModal c={open} onClose={() => setOpen(null)} />}
+    </>
+  );
+}
+
+function CompetitionModal({ c, onClose }: { c: Competition; onClose: () => void }) {
+  const { t, locale } = useI18n();
+  const L = useLocalized();
+  const { user } = useAuth();
   const toast = useToast();
-  const s = useAsync(() => api<{ items: Array<{ id: string; title: Loc; description: Loc; prize: string; startsAt: string; endsAt: string; phase: string; metric: string }> }>("/competitions"), []);
-  const join = (id: string) => api(`/competitions/${id}/join`, { body: {} }).then(() => toast(t("games.joined")), (x) => toast(errorText(x, t)));
-  return <Async s={s}>{(d) => d.items.length === 0 ? <Empty icon="trophy" title={t("games.noCompetitions")} /> : (
-    <div className="stack">{d.items.map((c) => (
-      <div key={c.id} className="card stack-1">
-        <div className="row between"><b>{L(c.title)}</b><span className={`badge ${c.phase === "live" ? "badge-success" : ""}`}>{t(`games.phase.${c.phase}`)}</span></div>
-        <p className="small muted">{L(c.description)}</p>
-        <div className="xs faint">{fmtDay(c.startsAt, locale)} → {fmtDay(c.endsAt, locale)} · {c.prize}</div>
-        {c.phase !== "ended" && <button className="btn btn-primary btn-sm" style={{ justifySelf: "start" }} onClick={() => join(c.id)}>{t("communities.join")}</button>}
+  const needsPost = c.metric === "post_likes";
+  const d = useAsync(() => api<CompetitionDetail>(`/competitions/${c.id}`), [c.id]);
+  const posts = useAsync(() => (needsPost && user ? api<{ items: Array<{ id: string; body: string | null; type: string; visibility: string }> }>(`/users/${user.id}/posts`) : Promise.resolve({ items: [] })), [needsPost, user?.id]);
+  const [postId, setPostId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const enter = async () => {
+    if (needsPost && !postId) { setErr(t("games.comp.choosePost")); return; }
+    setBusy(true); setErr(null);
+    try { await api(`/competitions/${c.id}/join`, { body: needsPost ? { postId } : {} }); toast(t("games.joined")); d.reload(); }
+    catch (x) { setErr(errorText(x, t)); }
+    finally { setBusy(false); }
+  };
+  const rewards = [c.rewardXp > 0 && t("games.comp.rewardXp", { n: fmtNum(c.rewardXp, locale) }), c.rewardCoins > 0 && t("games.comp.rewardCoins", { n: fmtNum(c.rewardCoins, locale) })].filter(Boolean).join(" · ");
+  return (
+    <Modal title={L(c.title)} onClose={onClose}>
+      <div className="stack">
+        <div className="row-2"><span className={`badge ${c.phase === "live" ? "badge-success" : ""}`}>{t(`games.phase.${c.phase}`)}</span><span className="xs faint">{fmtDay(c.startsAt, locale)} – {fmtDay(c.endsAt, locale)}</span></div>
+        <p className="small">{L(c.description)}</p>
+        <div className="card stack-1">
+          <b className="small">{t(`games.metric.${c.metric}`)}</b>
+          <span className="xs muted">{t(`games.comp.hint.${c.metric}`, { game: c.gameSlug ? t(`games.names.${c.gameSlug}`) : "", tag: c.hashtag ?? "" })}</span>
+          <b className="small">{t("games.comp.prize")}</b>
+          <span className="small">{c.prize}</span>
+          {rewards && <span className="xs muted">{t("games.comp.reward")}: {rewards}</span>}
+        </div>
+        <Async s={d}>{(v) => (
+          <div className="stack">
+            <div className="stack-1"><b className="small">{t("games.comp.rules")}</b><p className="small muted" style={{ whiteSpace: "pre-wrap" }}>{v.competition.rules}</p></div>
+            {v.myEntry ? <div className="alert alert-success">{t("games.comp.entered")}</div> : canEnter(c.phase) ? (
+              <div className="stack-1">
+                {needsPost && <Async s={posts}>{(p) => { const list = p.items.filter((x) => x.visibility === "public"); return list.length === 0 ? <p className="small muted">{t("games.comp.noPosts")}</p> : (
+                  <Field label={t("games.comp.choosePost")}><select className="input" value={postId} onChange={(e) => setPostId(e.target.value)}><option value="">—</option>{list.map((x) => <option key={x.id} value={x.id}>{(x.body || x.type).slice(0, 60)}</option>)}</select></Field>
+                ); }}</Async>}
+                {err && <div className="alert alert-error">{err}</div>}
+                <button className="btn btn-primary" style={{ justifySelf: "start" }} disabled={busy} onClick={enter}>{t("games.comp.enter")}</button>
+              </div>
+            ) : <div className="alert alert-info">{t("games.comp.closed")}</div>}
+            {c.metric === "game_score" && c.gameSlug === "reflex" && canEnter(c.phase) && <Link className="btn btn-ghost btn-sm" style={{ justifySelf: "start" }} to="/games/play/reflex">{t("games.play")} · {t("games.names.reflex")}</Link>}
+            <div className="stack-1">
+              <b className="small">{t("games.comp.standings")}</b>
+              {v.leaderboard.length === 0 ? <p className="small muted">{t("games.comp.noStandings")}</p> : v.leaderboard.slice(0, 20).map((r) => r.user && (
+                <div key={r.user.id} className="row between"><div className="row-2"><b style={{ width: 28 }}>#{r.rank}</b><UserLine u={r.user} size={28} /></div><b>{fmtNum(r.score, locale)}</b></div>
+              ))}
+            </div>
+          </div>
+        )}</Async>
       </div>
-    ))}</div>
-  )}</Async>;
+    </Modal>
+  );
 }
