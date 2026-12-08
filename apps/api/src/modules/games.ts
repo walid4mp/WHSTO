@@ -1,12 +1,12 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { db, schema } from "../db/index.js";
 import { requireAuth, requireVerified, optionalAuth, me } from "../lib/auth.js";
 import { parse, idParam } from "../lib/validate.js";
 import { badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
 import { userCard, addXp, isBlockedEither } from "../lib/social.js";
-import { emitToUser } from "../lib/realtime.js";
+import { emitToRoom, emitToUser } from "../lib/realtime.js";
 import { notify } from "../lib/notify.js";
 import { applyTx } from "../lib/wallet.js";
 import { requirePermission } from "../lib/rbac.js";
@@ -16,6 +16,29 @@ import { engineFor, isTurnBased, stateFor, type BaseState } from "../lib/game-en
 const G = schema.games, GS = schema.gameSessions, GP = schema.gamePlayers, CP = schema.competitions, CE = schema.competitionEntries;
 const zL = z.object({ ar: z.string().min(1).max(200), en: z.string().min(1).max(200), fr: z.string().min(1).max(200) });
 const zLLong = z.object({ ar: z.string().min(1).max(4000), en: z.string().min(1).max(4000), fr: z.string().min(1).max(4000) });
+
+/** ينشئ جلسة لعب بالأدوار ويدعو الخصم. voiceRoomId يربطها بغرفة صوتية ليتابعها الحاضرون كمشاهدين. */
+export async function createTurnSession(uid: string, slug: string, opponentId: string, voiceRoomId: string | null = null) {
+  if (!isTurnBased(slug)) throw badRequest("not_multiplayer");
+  if (opponentId === uid || (await isBlockedEither(uid, opponentId))) throw forbidden();
+  const [g] = await db.select().from(G).where(and(eq(G.slug, slug), eq(G.active, true)));
+  if (!g) throw notFound("game_not_found");
+  const s = await db.transaction(async (tx) => {
+    const [s] = await tx.insert(GS).values({ gameId: g.id, hostId: uid, voiceRoomId, state: engineFor(slug).init() as unknown as Record<string, unknown> }).returning();
+    await tx.insert(GP).values([{ sessionId: s.id, userId: uid, seat: 0, state: "joined" }, { sessionId: s.id, userId: opponentId, seat: 1, state: "invited" }]);
+    return s;
+  });
+  await notify({ userId: opponentId, type: "game_invite", actorId: uid, entityType: "game_session", entityId: s.id, data: { game: slug, voiceRoomId } });
+  emitToUser(opponentId, "game:invite", { sessionId: s.id, game: slug, from: uid, voiceRoomId });
+  return s;
+}
+
+/** هل المستخدم حاضر الآن في الغرفة الصوتية (شرط مشاهدة ألعابها)؟ */
+async function presentInRoom(roomId: string, uid: string) {
+  const [m] = await db.select({ role: schema.voiceRoomMembers.role }).from(schema.voiceRoomMembers)
+    .where(and(eq(schema.voiceRoomMembers.roomId, roomId), eq(schema.voiceRoomMembers.userId, uid), isNotNull(schema.voiceRoomMembers.joinedAt), isNull(schema.voiceRoomMembers.leftAt)));
+  return !!m && m.role !== "banned";
+}
 
 /** منح إنجاز (مرة واحدة) مع نقاط الخبرة */
 export async function awardAchievement(userId: string, slug: string) {
@@ -112,33 +135,36 @@ export default async function gameRoutes(app: FastifyInstance) {
   app.post("/games/:slug/sessions", { preHandler: requireVerified }, async (req) => {
     const { slug } = parse(z.object({ slug: z.string().max(48) }), req.params);
     const { opponentId } = parse(z.object({ opponentId: z.string().uuid() }), req.body);
-    if (!isTurnBased(slug)) throw badRequest("not_multiplayer");
-    const uid = me(req).id;
-    if (opponentId === uid || (await isBlockedEither(uid, opponentId))) throw forbidden();
-    const [g] = await db.select().from(G).where(and(eq(G.slug, slug), eq(G.active, true)));
-    if (!g) throw notFound("game_not_found");
-    const s = await db.transaction(async (tx) => {
-      const [s] = await tx.insert(GS).values({ gameId: g.id, hostId: uid, state: engineFor(slug).init() as unknown as Record<string, unknown> }).returning();
-      await tx.insert(GP).values([{ sessionId: s.id, userId: uid, seat: 0, state: "joined" }, { sessionId: s.id, userId: opponentId, seat: 1, state: "invited" }]);
-      return s;
-    });
-    await notify({ userId: opponentId, type: "game_invite", actorId: uid, entityType: "game_session", entityId: s.id, data: { game: slug } });
-    emitToUser(opponentId, "game:invite", { sessionId: s.id, game: slug, from: uid });
-    return { session: s };
+    return { session: await createTurnSession(me(req).id, slug, opponentId) };
   });
-  const loadSession = async (id: string, uid: string) => {
+  const loadAny = async (id: string) => {
     const [s] = await db.select({ s: GS, slug: G.slug }).from(GS).innerJoin(G, eq(G.id, GS.gameId)).where(eq(GS.id, id));
     if (!s) throw notFound();
     const players = await db.select({ p: GP, user: userCard }).from(GP).innerJoin(schema.users, eq(schema.users.id, GP.userId)).where(eq(GP.sessionId, id)).orderBy(asc(GP.seat));
-    const mine = players.find((p) => p.p.userId === uid);
-    if (!mine) throw forbidden();
-    return { ...s, players, mine };
+    return { ...s, players };
   };
-  type Loaded = Awaited<ReturnType<typeof loadSession>>;
-  const view = (x: Loaded, seat: number = x.mine.p.seat) => ({ ...x.s, state: stateFor(x.slug, x.s.state, seat), game: x.slug, players: x.players.map((p) => ({ ...p.user, seat: p.p.seat, state: p.p.state, score: p.p.score })) });
-  /** كل لاعب يستلم نسخته الخاصة من الحالة */
-  const broadcast = (x: Loaded) => { for (const p of x.players) emitToUser(p.p.userId, "game:update", view(x, p.p.seat)); };
-  app.get("/game-sessions/:id", { preHandler: requireAuth }, async (req) => view(await loadSession(parse(idParam, req.params).id, me(req).id)));
+  /** للاعبين فقط (الحركات والقبول والانسحاب) */
+  const loadSession = async (id: string, uid: string) => {
+    const x = await loadAny(id);
+    const mine = x.players.find((p) => p.p.userId === uid);
+    if (!mine) throw forbidden();
+    return { ...x, mine };
+  };
+  type Loaded = Awaited<ReturnType<typeof loadAny>>;
+  /** seat = null: نسخة المشاهد (لا أيدي مخفية ولا حركات مقترحة) */
+  const view = (x: Loaded, seat: number | null) => ({ ...x.s, state: stateFor(x.slug, x.s.state, seat), game: x.slug, mySeat: seat, players: x.players.map((p) => ({ ...p.user, seat: p.p.seat, state: p.p.state, score: p.p.score })) });
+  /** كل لاعب يستلم نسخته الخاصة من الحالة، والحاضرون في الغرفة الصوتية يستلمون نسخة المشاهد */
+  const broadcast = (x: Loaded) => {
+    for (const p of x.players) emitToUser(p.p.userId, "game:update", view(x, p.p.seat));
+    if (x.s.voiceRoomId) emitToRoom(`voice:${x.s.voiceRoomId}`, "voice:game", view(x, null));
+  };
+  app.get("/game-sessions/:id", { preHandler: requireAuth }, async (req) => {
+    const x = await loadAny(parse(idParam, req.params).id);
+    const mine = x.players.find((p) => p.p.userId === me(req).id);
+    if (mine) return view(x, mine.p.seat);
+    if (x.s.voiceRoomId && (await presentInRoom(x.s.voiceRoomId, me(req).id))) return view(x, null);
+    throw forbidden();
+  });
   app.post("/game-sessions/:id/accept", { preHandler: requireVerified }, async (req) => {
     const { id } = parse(idParam, req.params);
     const x = await loadSession(id, me(req).id);
@@ -147,7 +173,7 @@ export default async function gameRoutes(app: FastifyInstance) {
     await db.update(GS).set({ status: "playing", startedAt: new Date() }).where(eq(GS.id, id));
     const y = await loadSession(id, me(req).id);
     broadcast(y);
-    return { session: view(y) };
+    return { session: view(y, y.mine.p.seat) };
   });
   app.post("/game-sessions/:id/move", { preHandler: requireVerified, config: { rateLimit: { max: 120, timeWindow: "1 minute" } } }, async (req) => {
     const { id } = parse(idParam, req.params);
@@ -180,7 +206,7 @@ export default async function gameRoutes(app: FastifyInstance) {
     if (result.winnerId) await awardAchievement(result.winnerId, "first_win");
     const y = await loadSession(id, uid);
     broadcast(y);
-    return { session: view(y) };
+    return { session: view(y, y.mine.p.seat) };
   });
   app.post("/game-sessions/:id/resign", { preHandler: requireAuth }, async (req) => {
     const { id } = parse(idParam, req.params);
@@ -191,7 +217,7 @@ export default async function gameRoutes(app: FastifyInstance) {
     await db.update(GS).set({ status: x.s.status === "waiting" ? "abandoned" : "finished", finishedAt: new Date(), winnerId }).where(eq(GS.id, id));
     const y = await loadSession(id, me(req).id);
     broadcast(y);
-    return { session: view(y) };
+    return { session: view(y, y.mine.p.seat) };
   });
   app.get("/game-sessions", { preHandler: requireAuth }, async (req) => {
     const rows = await db.select({ s: GS, slug: G.slug, seat: GP.seat }).from(GP).innerJoin(GS, eq(GS.id, GP.sessionId)).innerJoin(G, eq(G.id, GS.gameId))

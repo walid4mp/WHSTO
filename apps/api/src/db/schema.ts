@@ -609,9 +609,11 @@ export const voiceRooms = pgTable("voice_rooms", {
   isPrivate: boolean("is_private").notNull().default(false),
   status: varchar("status", { length: 12 }).notNull().default("open"), // open|closed
   seatCount: smallint("seat_count").notNull().default(8),
+  seatMode: varchar("seat_mode", { length: 12 }).notNull().default("request"), // request: رفع يد وموافقة مشرف | free: أي حاضر يجلس على مقعد فارغ
   roomName: varchar("room_name", { length: 80 }).notNull(),
   peakListeners: integer("peak_listeners").notNull().default(0),
   totalJoins: integer("total_joins").notNull().default(0),
+  giftCoins: big("gift_coins").notNull().default(0),
   closedReason: varchar("closed_reason", { length: 32 }),
   closedAt: ts("closed_at"),
   createdAt: createdAt(),
@@ -619,14 +621,18 @@ export const voiceRooms = pgTable("voice_rooms", {
 export const voiceRoomMembers = pgTable("voice_room_members", {
   roomId: uuid("room_id").notNull().references(() => voiceRooms.id, { onDelete: "cascade" }),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  role: varchar("role", { length: 12 }).notNull().default("listener"), // host|moderator|speaker|listener|invited|banned
-  seat: smallint("seat"),
+  role: varchar("role", { length: 12 }).notNull().default("member"), // host|moderator|member|invited|banned
+  seat: smallint("seat"), // غير فارغ = على المنصة (متحدث)
   handRaisedAt: ts("hand_raised_at"),
   mutedByMod: boolean("muted_by_mod").notNull().default(false),
   joinedAt: ts("joined_at"),
   leftAt: ts("left_at"),
   createdAt: createdAt(),
-}, (t) => [primaryKey({ columns: [t.roomId, t.userId] }), index("vroom_member_user_idx").on(t.userId)]);
+}, (t) => [
+  primaryKey({ columns: [t.roomId, t.userId] }), index("vroom_member_user_idx").on(t.userId),
+  // مقعد واحد لكل شخص: القيم الفارغة لا تتعارض في Postgres، فالمستمعون غير مقيّدين
+  uniqueIndex("vroom_seat_uq").on(t.roomId, t.seat),
+]);
 
 // ───────────────────────── Economy ─────────────────────────
 export const wallets = pgTable("wallets", {
@@ -685,6 +691,7 @@ export const giftTransactions = pgTable("gift_transactions", {
   liveId: uuid("live_id").references(() => liveStreams.id, { onDelete: "set null" }),
   postId: uuid("post_id").references(() => posts.id, { onDelete: "set null" }),
   conversationId: uuid("conversation_id").references(() => conversations.id, { onDelete: "set null" }),
+  voiceRoomId: uuid("voice_room_id").references(() => voiceRooms.id, { onDelete: "set null" }),
   quantity: integer("quantity").notNull(),
   coinsSpent: big("coins_spent").notNull(),
   diamondsCredited: big("diamonds_credited").notNull(),
@@ -694,6 +701,7 @@ export const giftTransactions = pgTable("gift_transactions", {
   uniqueIndex("gtx_idem_uq").on(t.senderId, t.idempotencyKey),
   index("gtx_receiver_idx").on(t.receiverId, t.createdAt),
   index("gtx_live_idx").on(t.liveId),
+  index("gtx_vroom_idx").on(t.voiceRoomId),
   check("gtx_qty_ck", sql`${t.quantity} > 0 AND ${t.quantity} <= 999`),
   check("gtx_self_ck", sql`${t.senderId} <> ${t.receiverId}`),
 ]);

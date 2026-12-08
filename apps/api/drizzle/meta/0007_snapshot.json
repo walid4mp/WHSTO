@@ -1,5 +1,5 @@
 {
-  "id": "8fc2678a-6199-4334-84d1-38be6d0f6493",
+  "id": "490fe713-b794-483d-948e-65d8d087a03f",
   "prevId": "53e7f0b7-6e18-4974-86f1-e1aecff3d048",
   "version": "7",
   "dialect": "postgresql",
@@ -4215,6 +4215,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "voice_room_id": {
+          "name": "voice_room_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "quantity": {
           "name": "quantity",
           "type": "integer",
@@ -4304,6 +4310,21 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "gtx_vroom_idx": {
+          "name": "gtx_vroom_idx",
+          "columns": [
+            {
+              "expression": "voice_room_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -4378,6 +4399,19 @@
           "tableTo": "conversations",
           "columnsFrom": [
             "conversation_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "gift_transactions_voice_room_id_voice_rooms_id_fk": {
+          "name": "gift_transactions_voice_room_id_voice_rooms_id_fk",
+          "tableFrom": "gift_transactions",
+          "tableTo": "voice_rooms",
+          "columnsFrom": [
+            "voice_room_id"
           ],
           "columnsTo": [
             "id"
@@ -9732,7 +9766,7 @@
           "type": "varchar(12)",
           "primaryKey": false,
           "notNull": true,
-          "default": "'listener'"
+          "default": "'member'"
         },
         "seat": {
           "name": "seat",
@@ -9785,6 +9819,27 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "vroom_seat_uq": {
+          "name": "vroom_seat_uq",
+          "columns": [
+            {
+              "expression": "room_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "seat",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -9882,6 +9937,13 @@
           "notNull": true,
           "default": 8
         },
+        "seat_mode": {
+          "name": "seat_mode",
+          "type": "varchar(12)",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'request'"
+        },
         "room_name": {
           "name": "room_name",
           "type": "varchar(80)",
@@ -9898,6 +9960,13 @@
         "total_joins": {
           "name": "total_joins",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "gift_coins": {
+          "name": "gift_coins",
+          "type": "bigint",
           "primaryKey": false,
           "notNull": true,
           "default": 0
