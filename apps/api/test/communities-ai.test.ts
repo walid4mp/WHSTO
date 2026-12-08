@@ -2,6 +2,16 @@ import { describe, it, expect } from "vitest";
 import { api, makeUser, uniq } from "./helpers.js";
 
 describe("المجتمعات والغرف", () => {
+  it("أسماء الأدوار والقنوات الافتراضية بلغة منشئ المجتمع", async () => {
+    const u = await makeUser();
+    expect((await api("PATCH", "/me/profile", { token: u.token, body: { locale: "fr" } })).status).toBe(200);
+    const slug = `f-${uniq()}`.toLowerCase().slice(0, 40);
+    expect((await api("POST", "/communities", { token: u.token, body: { name: "Club", slug, template: "study" } })).status).toBe(200);
+    const v = await api("GET", `/communities/${slug}`, { token: u.token });
+    expect(v.body.channels.map((x: any) => x.name)).toEqual(["annonces", "général", "Salon", "Salle d'étude"]);
+    expect(v.body.channels.map((x: any) => x.category)).toEqual(["Infos", "Texte", "Vocal", "Vocal"]);
+    expect(v.body.roles.map((r: any) => r.name)).toEqual(["Modérateur", "Membre"]);
+  });
   it("إنشاء مجتمع بقوالب، انضمام، رسائل قناة، صلاحيات، دعوات، حظر", async () => {
     const owner = await makeUser(), a = await makeUser(), b = await makeUser();
     const slug = `c-${uniq()}`.toLowerCase().slice(0, 40);
@@ -11,7 +21,10 @@ describe("المجتمعات والغرف", () => {
     expect((await api("POST", "/communities", { token: a.token, body: { name: "x2", slug } })).status).toBe(409);
     const view = await api("GET", `/communities/${slug}`, { token: owner.token });
     expect(view.body.channels.map((x: any) => x.type)).toEqual(expect.arrayContaining(["announcement", "text", "voice", "video"]));
-    const general = view.body.channels.find((x: any) => x.name === "general");
+    const general = view.body.channels.find((x: any) => x.type === "text");
+    // الأسماء الافتراضية بلغة المنشئ (العربية افتراضياً)
+    expect(view.body.channels.map((x: any) => x.name)).toEqual(["الإعلانات", "عام", "الاستراحة", "غرفة الألعاب"]);
+    expect(view.body.roles.map((r: any) => r.name)).toEqual(["مشرف", "عضو"]);
     const ann = view.body.channels.find((x: any) => x.type === "announcement");
     // غير العضو لا يرى الرسائل
     expect((await api("GET", `/channels/${general.id}/messages`, { token: a.token })).status).toBe(403);

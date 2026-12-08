@@ -22,6 +22,14 @@ export const COMMUNITY_PERMS = ["manage_community", "manage_channels", "manage_r
 type Perm = (typeof COMMUNITY_PERMS)[number];
 const MEMBER_DEFAULT: Perm[] = ["send_messages", "connect_voice", "speak", "video", "share_screen", "create_invites"];
 
+/** أسماء الأدوار والقنوات والأقسام التي يُنشأ بها المجتمع، بلغة منشئه؛ تبقى قابلة للتعديل كأي اسم آخر */
+const DEFAULT_NAMES = {
+  ar: { moderator: "مشرف", member: "عضو", announcements: "الإعلانات", general: "عام", lounge: "الاستراحة", gameRoom: "غرفة الألعاب", studyHall: "قاعة الدراسة", stage: "المنصة", info: "معلومات", text: "نصية", voice: "صوتية" },
+  en: { moderator: "Moderator", member: "Member", announcements: "announcements", general: "general", lounge: "Lounge", gameRoom: "Game Room", studyHall: "Study Hall", stage: "Stage", info: "Info", text: "Text", voice: "Voice" },
+  fr: { moderator: "Modérateur", member: "Membre", announcements: "annonces", general: "général", lounge: "Salon", gameRoom: "Salle de jeux", studyHall: "Salle d'étude", stage: "Scène", info: "Infos", text: "Texte", voice: "Vocal" },
+} as const;
+const defaultNames = (locale: string) => DEFAULT_NAMES[(locale in DEFAULT_NAMES ? locale : "ar") as keyof typeof DEFAULT_NAMES];
+
 async function membership(communityId: string, uid: string) {
   const [c] = await db.select().from(CO).where(eq(CO.id, communityId));
   if (!c || c.status !== "active") throw notFound("community_not_found");
@@ -69,22 +77,23 @@ export default async function communityRoutes(app: FastifyInstance) {
     const b = parse(z.object({ name: z.string().trim().min(2).max(80), slug: z.string().regex(/^[a-z0-9-]{3,48}$/), description: z.string().max(1000).default(""), isPrivate: z.boolean().default(false), topics: z.array(z.string().max(32)).max(10).default([]), template: z.enum(["social", "gaming", "study", "creators"]).default("social") }), req.body);
     if ((await moderateText(`${b.name} ${b.description}`)).blocked) throw badRequest("content_policy_violation");
     const uid = me(req).id;
+    const n = defaultNames(me(req).locale);
     const c = await db.transaction(async (tx) => {
       const [dup] = await tx.select({ id: CO.id }).from(CO).where(sql`lower(${CO.slug}) = ${b.slug}`);
       if (dup) throw conflict("slug_taken");
       const [c] = await tx.insert(CO).values({ name: b.name, slug: b.slug, description: b.description, isPrivate: b.isPrivate, topics: b.topics, ownerId: uid, memberCount: 1 }).returning();
-      const [mod] = await tx.insert(CR).values({ communityId: c.id, name: "Moderator", color: "#4285E8", position: 10, permissions: [...MEMBER_DEFAULT, "kick_members", "ban_members", "manage_messages", "pin_messages", "manage_events", "mention_everyone"] }).returning();
-      const [mem] = await tx.insert(CR).values({ communityId: c.id, name: "Member", position: 0, isDefault: true, permissions: MEMBER_DEFAULT }).returning();
+      const [mod] = await tx.insert(CR).values({ communityId: c.id, name: n.moderator, color: "#4285E8", position: 10, permissions: [...MEMBER_DEFAULT, "kick_members", "ban_members", "manage_messages", "pin_messages", "manage_events", "mention_everyone"] }).returning();
+      const [mem] = await tx.insert(CR).values({ communityId: c.id, name: n.member, position: 0, isDefault: true, permissions: MEMBER_DEFAULT }).returning();
       void mod;
       await tx.insert(CMB).values({ communityId: c.id, userId: uid, roleId: mem.id });
       const chans: Array<typeof CH.$inferInsert> = [
-        { communityId: c.id, name: "announcements", type: "announcement", category: "Info", position: 0 },
-        { communityId: c.id, name: "general", type: "text", category: "Text", position: 1 },
-        { communityId: c.id, name: "Lounge", type: "voice", purpose: "social", category: "Voice", position: 2 },
+        { communityId: c.id, name: n.announcements, type: "announcement", category: n.info, position: 0 },
+        { communityId: c.id, name: n.general, type: "text", category: n.text, position: 1 },
+        { communityId: c.id, name: n.lounge, type: "voice", purpose: "social", category: n.voice, position: 2 },
       ];
-      if (b.template === "gaming") chans.push({ communityId: c.id, name: "Game Room", type: "video", purpose: "gaming", category: "Voice", position: 3 });
-      if (b.template === "study") chans.push({ communityId: c.id, name: "Study Hall", type: "video", purpose: "study", category: "Voice", position: 3 });
-      if (b.template === "creators") chans.push({ communityId: c.id, name: "Stage", type: "stage", purpose: "presentation", category: "Voice", position: 3 });
+      if (b.template === "gaming") chans.push({ communityId: c.id, name: n.gameRoom, type: "video", purpose: "gaming", category: n.voice, position: 3 });
+      if (b.template === "study") chans.push({ communityId: c.id, name: n.studyHall, type: "video", purpose: "study", category: n.voice, position: 3 });
+      if (b.template === "creators") chans.push({ communityId: c.id, name: n.stage, type: "stage", purpose: "presentation", category: n.voice, position: 3 });
       await tx.insert(CH).values(chans);
       return c;
     });
