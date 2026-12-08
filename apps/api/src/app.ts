@@ -58,7 +58,7 @@ export async function buildApp(opts: { logger?: boolean } = {}): Promise<Fastify
     const body = {
       rtc: await rtcHealth(),
       storage: { driver: config.S3_BUCKET && config.S3_ACCESS_KEY_ID ? "s3" : "local_disk" },
-      mail: { provider: config.MAIL_PROVIDER },
+      mail: await (await import("./lib/mailer.js")).mailHealth(),
       time: new Date().toISOString(),
     };
     svcCache = { at: Date.now(), body };

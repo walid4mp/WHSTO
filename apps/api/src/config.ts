@@ -84,6 +84,6 @@ if (isProd) {
   if (config.JWT_SECRET.startsWith("dev-only")) throw new Error("JWT_SECRET must be set in production");
   if (/^0+$/.test(config.DATA_ENCRYPTION_KEY)) throw new Error("DATA_ENCRYPTION_KEY must be set in production");
   // مزود "log" يكتب رموز التحقق في السجلات: ممنوع في الإنتاج
-  const mailOk = (config.MAIL_PROVIDER === "smtp" && config.SMTP_HOST) || (config.MAIL_PROVIDER === "resend" && config.RESEND_API_KEY) || (config.MAIL_PROVIDER === "brevo" && config.BREVO_API_KEY);
+  const mailOk = (config.MAIL_PROVIDER === "smtp" && config.SMTP_HOST) || (config.MAIL_PROVIDER === "resend" && config.RESEND_API_KEY) || (config.MAIL_PROVIDER === "brevo" && (config.BREVO_API_KEY || config.SMTP_PASS?.startsWith("xkeysib-")));
   if (!mailOk) throw new Error("A real mail provider is required in production: MAIL_PROVIDER=smtp (SMTP_HOST), resend (RESEND_API_KEY) or brevo (BREVO_API_KEY)");
 }
