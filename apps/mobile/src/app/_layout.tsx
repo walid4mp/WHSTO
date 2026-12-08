@@ -59,6 +59,15 @@ function RootNav() {
         <Stack.Screen name="live/index" />
         <Stack.Screen name="live/[id]" options={{ animation: "fade", contentStyle: { backgroundColor: "#000" } }} />
         <Stack.Screen name="hub" />
+        <Stack.Screen name="tag/[tag]" />
+        <Stack.Screen name="ai" />
+        <Stack.Screen name="love" />
+        <Stack.Screen name="creator" />
+        <Stack.Screen name="ads" />
+        <Stack.Screen name="communities/index" />
+        <Stack.Screen name="c/[id]/index" />
+        <Stack.Screen name="c/[id]/[channelId]" />
+        <Stack.Screen name="invite/[code]" />
       </Stack.Protected>
     </Stack>
     </CallProvider>

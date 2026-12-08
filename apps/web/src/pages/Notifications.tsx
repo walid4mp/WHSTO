@@ -12,6 +12,8 @@ const FOLLOW_TYPES = ["follow", "follow_request", "friend_request", "friend_acce
 /** وجهة الإشعار (نفس منطق تطبيق الجوال في lib/links.ts) */
 const href = (n: N) => {
   if (["gift_received", "recharge", "payout"].includes(n.type)) return "/wallet";
+  if (n.entityType === "relationship") return "/love";
+  if (n.entityType === "campaign") return "/ads";
   if (n.actor && FOLLOW_TYPES.includes(n.type)) return `/u/${n.actor.username}`;
   if (!n.entityId) return "#";
   return ({ post: `/post/${n.entityId}`, conversation: `/messages/${n.entityId}`, live: `/live/${n.entityId}`, voice_room: `/rooms/${n.entityId}`, game_session: `/games/session/${n.entityId}`, community: `/c/${n.entityId}`, call: "/messages" } as Record<string, string>)[n.entityType ?? ""] ?? "#";

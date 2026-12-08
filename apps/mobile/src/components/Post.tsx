@@ -26,7 +26,7 @@ export function RichText({ text }: { text: string }) {
       {parts.map((p, i) => {
         const m = p.match(/^(\s?)([#@])([\p{L}\p{N}_.]+)$/u);
         if (!m) return <Text key={i}>{p}</Text>;
-        return <Text key={i}>{m[1]}<Text style={{ color: C.blue }} onPress={() => (m[2] === "@" ? router.push(`/u/${m[3]}`) : router.push({ pathname: "/search", params: { q: `#${m[3]}` } }))}>{m[2]}{m[3]}</Text></Text>;
+        return <Text key={i}>{m[1]}<Text style={{ color: C.blue }} onPress={() => (m[2] === "@" ? router.push(`/u/${m[3]}`) : router.push(`/tag/${encodeURIComponent(m[3])}`))}>{m[2]}{m[3]}</Text></Text>;
       })}
     </Txt>
   );
