@@ -3,7 +3,8 @@ import { FlatList, KeyboardAvoidingView, Platform, Pressable, TextInput, View } 
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import { router, useLocalSearchParams } from "expo-router";
-import { api, abs, uploadUri, waitReady } from "../../lib/api";
+import { api, abs, isCancelled, uploadUri, waitReady, type MediaRef } from "../../lib/api";
+import { checkFile, fileFromAsset, getLimits, type PickedFile } from "../../lib/media";
 import { useAuth } from "../../lib/auth";
 import { useI18n } from "../../lib/i18n";
 import { errorText } from "../../lib/errors";
@@ -13,6 +14,7 @@ import { uuid } from "../../lib/uuid";
 import { timeAgo } from "@whsto/i18n";
 import { Avatar, Empty, ErrorState, IconButton, Loading, Row, Screen, Txt, useToast } from "../../components/ui";
 import { VideoBlock } from "../../components/Post";
+import { Icon } from "../../components/Icon";
 import { convName } from "../../lib/chat";
 import { useCalls } from "../../components/Calls";
 import { C, R, S } from "../../lib/theme";
@@ -33,7 +35,9 @@ export default function Chat() {
   const [text, setText] = useState("");
   const [typing, setTyping] = useState(false);
   const [replyTo, setReplyTo] = useState<Msg | null>(null);
-  const [uploading, setUploading] = useState(false);
+  // ملف قيد الإرسال في المحادثة: نسبة التقدم، الإلغاء، وإعادة المحاولة دون إعادة الاختيار
+  const [upl, setUpl] = useState<{ file: PickedFile; progress: number; state: "uploading" | "processing" | "error"; error?: unknown; ready?: MediaRef } | null>(null);
+  const uplCtl = useRef<AbortController | null>(null);
   const lastTyping = useRef(0);
   const markRead = useCallback(() => { api(`/conversations/${id}/read`, { method: "POST" }).catch(() => {}); }, [id]);
 
@@ -55,28 +59,48 @@ export default function Chat() {
     return () => { s?.off("message:new", onMsg); s?.off("typing", onTyping); s?.off("message:updated", onUpd); s?.off("message:deleted", onDel); };
   }, [id, user?.id, markRead]);
 
-  const send = async (extra: Record<string, unknown> = {}) => {
+  const send = async (extra: Record<string, unknown> = {}): Promise<boolean> => {
     const draft = text, reply = replyTo;
-    if (!draft.trim() && !extra.mediaId) return;
+    if (!draft.trim() && !extra.mediaId) return false;
     setText(""); setReplyTo(null);
     try {
       const r = await api<{ message: Msg }>(`/conversations/${id}/messages`, { body: { body: draft.trim() || undefined, clientId: uuid(), replyToId: reply?.id, ...extra } });
       setMsgs((x) => (x.some((y) => y.id === r.message.id) ? x : [{ ...r.message, mine: true }, ...x]));
-    } catch (e) { setText(draft); setReplyTo(reply); toast(errorText(e, t)); }
+      return true;
+    } catch (e) { setText(draft); setReplyTo(reply); toast(errorText(e, t)); return false; }
+  };
+  const uploadAndSend = async (file: PickedFile, readyBefore?: MediaRef) => {
+    uplCtl.current?.abort();
+    const c = new AbortController();
+    uplCtl.current = c;
+    setUpl({ file, progress: 0, state: readyBefore ? "processing" : "uploading" });
+    try {
+      let ready = readyBefore;
+      if (!ready) {
+        const up = await uploadUri(file, { purpose: "message", private: "true" }, { signal: c.signal, onProgress: (p) => setUpl((u) => (u ? { ...u, progress: p } : u)) });
+        setUpl((u) => (u ? { ...u, state: "processing", progress: 1 } : u));
+        ready = up.media.status === "ready" ? up.media : await waitReady(up.media.id, file.kind === "video" ? 30 * 60_000 : 3 * 60_000, c.signal);
+      }
+      // الرسالة تُرسل فقط بعد حفظ الملف وتجهيزه؛ وإن فشل الإرسال نعيده بالملف نفسه دون رفع جديد
+      if (await send({ kind: ready.kind === "video" ? "video" : "image", mediaId: ready.id })) setUpl(null);
+      else setUpl({ file, progress: 1, state: "error", ready });
+    } catch (e) {
+      if (isCancelled(e)) { setUpl(null); return; }
+      setUpl({ file, progress: 0, state: "error", error: e });
+      toast(errorText(e, t));
+    }
   };
   const sendMedia = async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) { toast(t("mobile.photosDenied")); return; }
     const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images", "videos"], quality: 0.85 });
-    if (res.canceled) return;
-    const a = res.assets[0];
-    setUploading(true);
-    try {
-      const up = await uploadUri({ uri: a.uri, name: a.fileName ?? (a.type === "video" ? "video.mp4" : "photo.jpg"), type: a.mimeType ?? (a.type === "video" ? "video/mp4" : "image/jpeg") }, { purpose: "message", private: "true" });
-      await waitReady(up.media.id);
-      await send({ kind: a.type === "video" ? "video" : "image", mediaId: up.media.id });
-    } catch (e) { toast(errorText(e, t)); } finally { setUploading(false); }
+    if (res.canceled || !res.assets?.length) return;
+    const file = fileFromAsset(res.assets[0]);
+    const bad = checkFile(file, "message", await getLimits());
+    if (bad) { toast(errorText(bad, t)); return; }
+    void uploadAndSend(file);
   };
+  const cancelUpload = () => { uplCtl.current?.abort(); setUpl(null); };
   const onType = (v: string) => { setText(v); if (Date.now() - lastTyping.current > 2500) { lastTyping.current = Date.now(); getSocket()?.emit("typing", { conversationId: id, typing: true }); } };
   const del = async (m: Msg) => { try { await api(`/messages/${m.id}`, { method: "DELETE", query: { for: "everyone" } }); setMsgs((x) => x.map((y) => (y.id === m.id ? { ...y, deleted: true, body: null, media: null } : y))); } catch (e) { toast(errorText(e, t)); } };
 
@@ -127,10 +151,25 @@ export default function Chat() {
           />
         )}
         {replyTo && <Row style={{ paddingHorizontal: S(2), paddingVertical: S(1), borderTopWidth: 1, borderTopColor: C.border }}><Txt variant="muted" numberOfLines={1} style={{ flex: 1 }}>↩ {replyTo.body ?? "…"}</Txt><IconButton name="x" size={18} label={t("common.cancel")} onPress={() => setReplyTo(null)} /></Row>}
+        {upl && (
+          <Row style={{ paddingHorizontal: S(2), paddingVertical: S(1), borderTopWidth: 1, borderTopColor: C.border, gap: S(1.5) }}>
+            <View style={{ width: 44, height: 44, borderRadius: R.sm, overflow: "hidden", backgroundColor: C.surface2, alignItems: "center", justifyContent: "center" }}>
+              {upl.file.kind === "image" ? <Image source={{ uri: upl.file.uri }} style={{ width: 44, height: 44 }} contentFit="cover" /> : <Icon name="video" size={22} color={C.muted} />}
+            </View>
+            <View style={{ flex: 1, gap: 4 }}>
+              <Txt variant="small" numberOfLines={2} style={{ color: upl.state === "error" ? C.danger : C.text }}>
+                {upl.state === "uploading" ? t("upload.uploading", { p: Math.round(upl.progress * 100) }) : upl.state === "processing" ? t("upload.processing") : upl.error ? errorText(upl.error, t) : t("upload.failed")}
+              </Txt>
+              {upl.state !== "error" && <View style={{ height: 3, borderRadius: 2, backgroundColor: C.surface2, overflow: "hidden" }}><View style={{ height: 3, width: `${upl.state === "processing" ? 100 : Math.max(4, Math.round(upl.progress * 100))}%`, backgroundColor: upl.state === "processing" ? C.gold : C.purple }} /></View>}
+            </View>
+            {upl.state === "error" && <IconButton name="refresh" label={t("upload.retry")} onPress={() => void uploadAndSend(upl.file, upl.ready)} />}
+            <IconButton name="x" size={18} label={upl.state === "error" ? t("common.delete") : t("upload.cancel")} onPress={cancelUpload} />
+          </Row>
+        )}
         <Row style={{ padding: S(1), gap: S(1), borderTopWidth: 1, borderTopColor: C.border, backgroundColor: C.surface }}>
-          <IconButton name="image" label={t("feed.addMedia")} onPress={sendMedia} />
-          <TextInput value={text} onChangeText={onType} placeholder={uploading ? t("feed.processing") : t("messages.typeMessage")} placeholderTextColor={C.faint} multiline maxLength={4000} accessibilityLabel={t("messages.typeMessage")}
-            style={{ flex: 1, maxHeight: 120, minHeight: 44, color: C.text, fontSize: 16, backgroundColor: C.surface2, borderRadius: R.lg, paddingHorizontal: S(2), paddingVertical: S(1.25), textAlign: rtl ? "right" : "left" }} />
+          <IconButton name="image" label={t("feed.addMedia")} onPress={sendMedia} disabled={!!upl && upl.state !== "error"} />
+          <TextInput value={text} onChangeText={onType} placeholder={t("messages.typeMessage")} placeholderTextColor={C.faint} multiline maxLength={4000} accessibilityLabel={t("messages.typeMessage")}
+            style={{ flex: 1, minWidth: 0, maxHeight: 120, minHeight: 44, color: C.text, fontSize: 16, backgroundColor: C.surface2, borderRadius: R.lg, paddingHorizontal: S(2), paddingVertical: S(1.25), textAlign: rtl ? "right" : "left" }} />
           <IconButton name="send" label={t("common.send")} color={text.trim() ? C.purple : C.faint} onPress={() => send()} />
         </Row>
       </KeyboardAvoidingView>

@@ -1,22 +1,23 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { and, eq, isNull, ne, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, ne, sql } from "drizzle-orm";
 import { OAuth2Client } from "google-auth-library";
 import { generateSecret, generateURI, verify as verifyTotp } from "otplib";
-import { db, schema } from "../db/index.js";
+import { db, schema, type DBOrTx } from "../db/index.js";
 import { config } from "../config.js";
 import {
   createSession, hashPassword, verifyPassword, requireAuth, me, signPurpose, verifyPurpose, signAccess,
 } from "../lib/auth.js";
 import { parse, zPassword, zUsername, zLocale, zPhone, idParam } from "../lib/validate.js";
 import { badRequest, conflict, forbidden, notFound, unauthorized } from "../lib/errors.js";
-import { consumeOtp, issueOtp } from "../lib/otp.js";
+import { activeOtp, consumeOtp, issueOtp } from "../lib/otp.js";
 import { audit, securityEvent } from "../lib/audit.js";
 import { encrypt, decrypt, randomToken, sha256 } from "../lib/crypto.js";
 import { sendMail } from "../lib/mailer.js";
 
 const U = schema.users;
 const otpLimit = { config: { rateLimit: { max: 10, timeWindow: "15 minutes" } } };
+const REFRESH_GRACE_MS = 2 * 60_000;
 const loginLimit = { config: { rateLimit: { max: 20, timeWindow: "15 minutes" } } };
 
 function ageFrom(birth: string) {
@@ -34,9 +35,15 @@ async function findByIdentifier(identifier: string) {
   return u;
 }
 
-export async function bootstrapUserRows(userId: string) {
-  await db.insert(schema.userSettings).values({ userId }).onConflictDoNothing();
-  await db.insert(schema.wallets).values({ userId }).onConflictDoNothing();
+export async function bootstrapUserRows(userId: string, q: DBOrTx = db) {
+  await q.insert(schema.userSettings).values({ userId }).onConflictDoNothing();
+  await q.insert(schema.wallets).values({ userId }).onConflictDoNothing();
+}
+
+/** رمز خطأ قيد التفرد في Postgres واسم القيد (لتحديد الحقل المكرر عند سباق تسجيلين) */
+function uniqueViolation(e: unknown): string | null {
+  const c = (e as { cause?: { code?: string; constraint?: string } }).cause ?? (e as { code?: string; constraint?: string });
+  return c?.code === "23505" ? (c.constraint ?? "") : null;
 }
 
 export function publicSelf(u: typeof U.$inferSelect) {
@@ -52,9 +59,11 @@ export function publicSelf(u: typeof U.$inferSelect) {
 
 export default async function authRoutes(app: FastifyInstance) {
   // ── التسجيل ──
+  // لا يُحفظ الحساب إلا بعد نجاح إرسال رمز التحقق (معاملة واحدة)، وحساب غير مؤكد بنفس البريد
+  // وكلمة المرور يُستأنف بإرسال رمز جديد بدل رسالة "موجود مسبقاً".
   app.post("/auth/register", otpLimit, async (req) => {
     const b = parse(z.object({
-      email: z.string().email().max(254).optional(),
+      email: z.string().trim().email().max(254).optional(),
       phone: zPhone.optional(),
       password: zPassword,
       username: zUsername,
@@ -65,48 +74,94 @@ export default async function authRoutes(app: FastifyInstance) {
       acceptTerms: z.literal(true),
     }).refine((v) => v.email || v.phone, "email_or_phone_required"), req.body);
     if (ageFrom(b.birthDate) < 13) throw badRequest("age_requirement", "Minimum age is 13");
-    const [dup] = await db.select({ email: U.email, username: U.username, phone: U.phone }).from(U).where(sql`
-      ${b.email ? sql`lower(${U.email}) = lower(${b.email}) OR` : sql``}
-      ${b.phone ? sql`${U.phone} = ${b.phone} OR` : sql``}
-      lower(${U.username}) = lower(${b.username})`).limit(1);
-    if (dup) throw conflict(dup.username.toLowerCase() === b.username.toLowerCase() ? "username_taken" : b.email && dup.email?.toLowerCase() === b.email.toLowerCase() ? "email_taken" : "phone_taken");
+    const channel = b.email ? "email" : "sms";
+    const contactTaken = b.email ? "email_taken" : "phone_taken";
+
+    // 1) حساب موجود بنفس البريد/الهاتف
+    const [existing] = await db.select().from(U).where(b.email ? sql`lower(${U.email}) = lower(${b.email})` : eq(U.phone, b.phone!)).limit(1);
+    if (existing) {
+      const verified = b.email ? !!existing.emailVerifiedAt : !!existing.phoneVerifiedAt;
+      if (verified || existing.status === "deleted") throw conflict(contactTaken);
+      if (existing.status === "banned") throw forbidden("account_banned");
+      // غير مؤكد: نفس الشخص إن طابقت كلمة المرور؛ وإلا نوجهه لتسجيل الدخول أو استعادة كلمة المرور
+      if (!(await verifyPassword(existing.passwordHash, b.password))) throw conflict(b.email ? "email_pending_verification" : "phone_pending_verification");
+      if (b.username.toLowerCase() !== existing.username.toLowerCase()) {
+        const [taken] = await db.select({ id: U.id }).from(U).where(and(sql`lower(${U.username}) = lower(${b.username})`, ne(U.id, existing.id))).limit(1);
+        if (taken) throw conflict("username_taken");
+      }
+      const verification = await issueOtp({ target: (b.email ?? b.phone)!, purpose: b.email ? "verify_email" : "verify_phone", userId: existing.id, locale: b.locale, channel, skipIfRecent: true });
+      let u = existing;
+      try {
+        [u] = await db.update(U).set({ username: b.username, displayName: b.displayName, birthDate: b.birthDate, locale: b.locale, updatedAt: new Date() }).where(eq(U.id, existing.id)).returning();
+      } catch (e) { if (uniqueViolation(e) !== null) throw conflict("username_taken"); throw e; }
+      await bootstrapUserRows(u.id);
+      await securityEvent(u.id, "register_resumed", req.ip, req.headers["user-agent"]);
+      const tokens = await createSession(u.id, req, b.deviceName);
+      return { user: publicSelf(u), ...tokens, resumed: true, verification };
+    }
+
+    // 2) اسم المستخدم
+    const [taken] = await db.select({ id: U.id }).from(U).where(sql`lower(${U.username}) = lower(${b.username})`).limit(1);
+    if (taken) throw conflict("username_taken");
+
+    // 3) الإنشاء والإرسال في معاملة واحدة: فشل الإرسال يلغي الحساب فلا تبقى حسابات يتيمة
     const passwordHash = await hashPassword(b.password);
-    const superadmin = b.email && config.BOOTSTRAP_SUPERADMIN_EMAIL && b.email.toLowerCase() === config.BOOTSTRAP_SUPERADMIN_EMAIL.toLowerCase();
-    const [u] = await db.insert(U).values({
-      email: b.email ?? null, phone: b.phone ?? null, passwordHash, username: b.username,
-      displayName: b.displayName, birthDate: b.birthDate, locale: b.locale,
-      adminRole: superadmin ? "super_admin" : null,
-    }).returning();
-    await bootstrapUserRows(u.id);
-    if (b.email) await issueOtp({ target: b.email, purpose: "verify_email", userId: u.id, locale: b.locale });
-    else await issueOtp({ target: b.phone!, purpose: "verify_phone", userId: u.id, locale: b.locale, channel: "sms" });
+    const superadmin = !!(b.email && config.BOOTSTRAP_SUPERADMIN_EMAIL && b.email.toLowerCase() === config.BOOTSTRAP_SUPERADMIN_EMAIL.toLowerCase());
+    let created: { u: typeof U.$inferSelect; verification: Awaited<ReturnType<typeof issueOtp>> };
+    try {
+      created = await db.transaction(async (tx) => {
+        const [u] = await tx.insert(U).values({
+          email: b.email ?? null, phone: b.phone ?? null, passwordHash, username: b.username,
+          displayName: b.displayName, birthDate: b.birthDate, locale: b.locale,
+          adminRole: superadmin ? "super_admin" : null,
+        }).returning();
+        await bootstrapUserRows(u.id, tx);
+        const verification = await issueOtp({ target: (b.email ?? b.phone)!, purpose: b.email ? "verify_email" : "verify_phone", userId: u.id, locale: b.locale, channel, tx });
+        return { u, verification };
+      });
+    } catch (e) {
+      const c = uniqueViolation(e);
+      if (c !== null) throw conflict(c.includes("username") ? "username_taken" : contactTaken);
+      throw e;
+    }
+    const { u, verification } = created;
     await securityEvent(u.id, "register", req.ip, req.headers["user-agent"]);
     if (superadmin) await audit({ actorId: u.id, action: "bootstrap_super_admin", targetType: "user", targetId: u.id });
     const tokens = await createSession(u.id, req, b.deviceName);
-    return { user: publicSelf(u), ...tokens };
+    return { user: publicSelf(u), ...tokens, verification };
   });
 
   // ── تأكيد البريد/الهاتف ──
+  const pendingChannel = (u: { email: string | null; emailVerifiedAt: Date | null; phone: string | null }) => (u.email && !u.emailVerifiedAt) || !u.phone ? "email" as const : "phone" as const;
   app.post("/auth/verify-contact", { preHandler: requireAuth, ...otpLimit }, async (req) => {
-    const { code, channel } = parse(z.object({ code: z.string().length(6), channel: z.enum(["email", "phone"]).default("email") }), req.body);
+    const b = parse(z.object({ code: z.string().length(6), channel: z.enum(["email", "phone"]).optional() }), req.body);
     const [u] = await db.select().from(U).where(eq(U.id, me(req).id));
+    // دون قناة صريحة: القناة غير المؤكدة (من سجّل بالهاتف يُؤكد هاتفه)
+    const channel = b.channel ?? pendingChannel(u);
     const target = channel === "email" ? u.email : u.phone;
     if (!target) throw badRequest("no_contact");
-    await consumeOtp(target, channel === "email" ? "verify_email" : "verify_phone", code);
+    await consumeOtp(target, channel === "email" ? "verify_email" : "verify_phone", b.code);
     await db.update(U).set(channel === "email" ? { emailVerifiedAt: new Date() } : { phoneVerifiedAt: new Date() }).where(eq(U.id, u.id));
     return { ok: true };
   });
   app.post("/auth/resend-verification", { preHandler: requireAuth, ...otpLimit }, async (req) => {
-    const { channel } = parse(z.object({ channel: z.enum(["email", "phone"]).default("email") }), req.body ?? {});
+    const b = parse(z.object({ channel: z.enum(["email", "phone"]).optional() }), req.body ?? {});
     const [u] = await db.select().from(U).where(eq(U.id, me(req).id));
+    const channel = b.channel ?? pendingChannel(u);
     if (channel === "email") {
       if (!u.email || u.emailVerifiedAt) throw badRequest("nothing_to_verify");
-      await issueOtp({ target: u.email, purpose: "verify_email", userId: u.id, locale: u.locale });
-    } else {
-      if (!u.phone || u.phoneVerifiedAt) throw badRequest("nothing_to_verify");
-      await issueOtp({ target: u.phone, purpose: "verify_phone", userId: u.id, locale: u.locale, channel: "sms" });
+      return { ok: true, verification: await issueOtp({ target: u.email, purpose: "verify_email", userId: u.id, locale: u.locale }) };
     }
-    return { ok: true };
+    if (!u.phone || u.phoneVerifiedAt) throw badRequest("nothing_to_verify");
+    return { ok: true, verification: await issueOtp({ target: u.phone, purpose: "verify_phone", userId: u.id, locale: u.locale, channel: "sms" }) };
+  });
+  // حالة التأكيد: هل يوجد رمز صالح أُرسل؟ تستخدمها الواجهات لإرسال رمز تلقائياً لمن دخل بحساب غير مؤكد
+  app.get("/auth/verification", { preHandler: requireAuth }, async (req) => {
+    const [u] = await db.select().from(U).where(eq(U.id, me(req).id));
+    const pendingEmail = !!u.email && !u.emailVerifiedAt;
+    const channel = pendingEmail ? "email" : u.phone && !u.phoneVerifiedAt ? "phone" : null;
+    const active = channel ? await activeOtp(channel === "email" ? u.email! : u.phone!, channel === "email" ? "verify_email" : "verify_phone") : null;
+    return { verified: !!(u.emailVerifiedAt || u.phoneVerifiedAt), channel, target: channel === "email" ? u.email : channel === "phone" ? u.phone : null, activeCode: !!active, expiresInSec: active?.expiresInSec ?? 0, resendAfterSec: active?.resendAfterSec ?? 0 };
   });
 
   // ── تسجيل الدخول ──
@@ -187,14 +242,22 @@ export default async function authRoutes(app: FastifyInstance) {
   });
 
   // ── تجديد الرمز (تدوير) ──
-  app.post("/auth/refresh", loginLimit, async (req) => {
+  // حد أوسع من تسجيل الدخول: التطبيق يجدد عند كل فتح، وعدة أجهزة قد تشترك في عنوان IP واحد
+  app.post("/auth/refresh", { config: { rateLimit: { max: 120, timeWindow: "15 minutes" } } }, async (req) => {
     const { refreshToken } = parse(z.object({ refreshToken: z.string().min(20) }), req.body);
     const h = sha256(refreshToken);
-    const [s] = await db.select().from(schema.sessions).where(eq(schema.sessions.refreshTokenHash, h)).limit(1);
+    const S = schema.sessions;
+    let [s] = await db.select().from(S).where(eq(S.refreshTokenHash, h)).limit(1);
+    // ضاع رد التجديد السابق (شبكة ضعيفة أو أُغلق التطبيق قبل الحفظ): الرمز السابق مقبول لدقيقتين بعد التدوير
+    let viaPrev = false;
+    if (!s) {
+      [s] = await db.select().from(S).where(and(eq(S.prevRefreshTokenHash, h), gt(S.rotatedAt, new Date(Date.now() - REFRESH_GRACE_MS)))).limit(1);
+      viaPrev = !!s;
+    }
     if (!s || s.revokedAt || s.expiresAt < new Date()) throw unauthorized("invalid_refresh_token");
     const next = randomToken(48);
-    const updated = await db.update(schema.sessions).set({ refreshTokenHash: sha256(next), lastUsedAt: new Date(), ip: req.ip })
-      .where(and(eq(schema.sessions.id, s.id), eq(schema.sessions.refreshTokenHash, h))).returning({ id: schema.sessions.id });
+    const updated = await db.update(S).set({ refreshTokenHash: sha256(next), prevRefreshTokenHash: viaPrev ? s.prevRefreshTokenHash : s.refreshTokenHash, rotatedAt: new Date(), lastUsedAt: new Date(), ip: req.ip })
+      .where(and(eq(S.id, s.id), eq(S.refreshTokenHash, s.refreshTokenHash))).returning({ id: S.id });
     if (!updated.length) throw unauthorized("invalid_refresh_token"); // سباق: استُخدم الرمز مرتين
     return { accessToken: await signAccess(s.userId, s.id), refreshToken: next, expiresIn: config.ACCESS_TOKEN_TTL_SEC };
   });
@@ -237,19 +300,23 @@ export default async function authRoutes(app: FastifyInstance) {
   app.post("/auth/password/forgot", otpLimit, async (req) => {
     const { identifier } = parse(z.object({ identifier: z.string().min(3).max(254) }), req.body);
     const u = await findByIdentifier(identifier);
-    // لا نكشف وجود الحساب
-    if (u && u.status !== "deleted") {
-      if (u.email) await issueOtp({ target: u.email, purpose: "reset_password", userId: u.id, locale: u.locale }).catch(() => {});
-      else if (u.phone) await issueOtp({ target: u.phone, purpose: "reset_password", userId: u.id, locale: u.locale, channel: "sms" }).catch(() => {});
+    // لا نكشف وجود الحساب: نفس الرد لحساب غير موجود. لكن فشل الإرسال الفعلي يُعاد كخطأ واضح
+    // بدل "تم" كاذبة يبقى بعدها المستخدم ينتظر رمزاً لن يصل.
+    if (u && u.status !== "deleted" && (u.email || u.phone)) {
+      const verification = await issueOtp({ target: (u.email ?? u.phone)!, purpose: "reset_password", userId: u.id, locale: u.locale, channel: u.email ? "email" : "sms", skipIfRecent: true });
+      return { ok: true, resendAfterSec: verification.resendAfterSec };
     }
-    return { ok: true };
+    return { ok: true, resendAfterSec: 60 };
   });
   app.post("/auth/password/reset", otpLimit, async (req) => {
     const b = parse(z.object({ identifier: z.string(), code: z.string().length(6), newPassword: zPassword }), req.body);
     const u = await findByIdentifier(b.identifier);
     if (!u) throw badRequest("otp_invalid");
-    await consumeOtp((u.email ?? u.phone)!, "reset_password", b.code);
-    await db.update(U).set({ passwordHash: await hashPassword(b.newPassword), updatedAt: new Date() }).where(eq(U.id, u.id));
+    const row = await consumeOtp((u.email ?? u.phone)!, "reset_password", b.code);
+    // الرمز وصل إلى البريد/الهاتف واستُخدم: هذا يثبت ملكيته، فيُؤكَّد إن لم يكن مؤكداً
+    const proved = u.email && row.target === u.email.toLowerCase() && !u.emailVerifiedAt ? { emailVerifiedAt: new Date() }
+      : !u.email && u.phone && row.target === u.phone.toLowerCase() && !u.phoneVerifiedAt ? { phoneVerifiedAt: new Date() } : {};
+    await db.update(U).set({ passwordHash: await hashPassword(b.newPassword), updatedAt: new Date(), ...proved }).where(eq(U.id, u.id));
     await db.update(schema.sessions).set({ revokedAt: new Date() }).where(and(eq(schema.sessions.userId, u.id), isNull(schema.sessions.revokedAt)));
     await securityEvent(u.id, "password_reset", req.ip, req.headers["user-agent"]);
     if (u.email) sendMail(u.email, "security_alert", { event: "password reset" }, u.locale).catch(() => {});

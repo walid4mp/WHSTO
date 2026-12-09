@@ -13,3 +13,9 @@ await app.ready();
 initRealtime(app.server);
 await app.listen({ port: config.PORT, host: config.HOST });
 startJobs(app.log);
+// المباريات الجارية (مؤقتات الأسئلة وأدوار الذكاء الاصطناعي ومهلات العودة) تُستأنف بعد إعادة التشغيل
+void import("./lib/match.js").then(({ resumeMatches }) => resumeMatches()).then((n) => n && console.log(`[games] resumed ${n} live matches`)).catch((e) => console.error("[games] resume failed", e));
+// فحص مسارات البريد عند الإقلاع (بالخلفية): يحدد المسار العامل قبل أول رسالة فلا ينتظر المستخدم مهلة منفذ محجوب
+void import("./lib/mailer.js").then(({ mailHealth }) => mailHealth(0)).then((h) => {
+  console.log(`[mail] provider=${h.provider} active=${h.active ?? "none"} ${h.routes.map((r) => `${r.id}:${r.ok ? "ok" : `fail(${r.error})`}`).join(" ")}`);
+}).catch((e) => console.error(`[mail] health check failed: ${(e as Error).message}`));

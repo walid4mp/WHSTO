@@ -2,6 +2,7 @@ import { cloneElement, createContext, isValidElement, useCallback, useContext, u
 import { Link } from "react-router-dom";
 import { useI18n } from "../lib/i18n";
 import { errorText } from "../lib/errors";
+import { isTransientError, onReconnected } from "../lib/api";
 import { Icon } from "./Icon";
 
 export function Avatar({ src, name, size = 40, online }: { src?: string | null; name?: string; size?: number; online?: boolean }) {
@@ -49,6 +50,8 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
   useEffect(() => { run(); }, [run]);
+  // تعثّر التحميل بسبب الشبكة أو استيقاظ الخادم؟ يُعاد تلقائياً حين يعود الاتصال
+  useEffect(() => (isTransientError(state.error) ? onReconnected(run) : undefined), [state.error, run]);
   return { ...state, reload: run, setData: (d: T | null | ((p: T | null) => T | null)) => setState((s) => ({ ...s, data: typeof d === "function" ? (d as (p: T | null) => T | null)(s.data) : d })) };
 }
 export function Async<T>({ s, children, empty, loading }: { s: { loading: boolean; error: unknown; data: T | null; reload: () => void }; children: (d: T) => ReactNode; empty?: (d: T) => boolean | undefined; loading?: ReactNode }) {

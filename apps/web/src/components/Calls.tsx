@@ -127,7 +127,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
       // مكالمة جماعية جارية في هذه المحادثة: ننضم إليها بدل بدء أخرى
       const callId = e instanceof ApiError && e.code === "call_in_progress" ? (e.details as { callId?: string } | undefined)?.callId : undefined;
       if (callId) { try { await join(callId, media); return; } catch (x) { toast(errorText(x, t)); return; } }
-      toast(errorText(e, t));
+      toast(e instanceof ApiError && e.code === "message_request_pending" ? t("calls.requestPending") : errorText(e, t));
     }
   }, [begin, join, t, toast]);
 

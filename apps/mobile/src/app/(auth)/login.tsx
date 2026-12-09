@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView } from "react-native";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { api } from "../../lib/api";
 import { useAuth, type Session } from "../../lib/auth";
 import { useI18n } from "../../lib/i18n";
@@ -12,7 +12,9 @@ import { deviceName } from "../../lib/device";
 export default function Login() {
   const { t } = useI18n();
   const { setSession } = useAuth();
-  const [identifier, setIdentifier] = useState("");
+  // قد يأتي البريد/الهاتف من شاشة التسجيل (حساب موجود) فيُملأ مسبقاً
+  const params = useLocalSearchParams<{ identifier?: string }>();
+  const [identifier, setIdentifier] = useState(typeof params.identifier === "string" ? params.identifier : "");
   const [password, setPassword] = useState("");
   const [mfa, setMfa] = useState<string | null>(null);
   const [code, setCode] = useState("");

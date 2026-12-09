@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { useI18n } from "../lib/i18n";
 import { useAuth, type Me } from "../lib/auth";
 import { api, ApiError } from "../lib/api";
@@ -31,7 +31,8 @@ export function Login() {
   const { setSession } = useAuth();
   const nav = useNavigate();
   const [sp] = useSearchParams();
-  const [identifier, setId] = useState("");
+  // البريد/الهاتف قد يأتي من صفحة التسجيل (حساب موجود) فيُملأ مسبقاً
+  const [identifier, setId] = useState(sp.get("identifier") ?? "");
   const [password, setPw] = useState("");
   const [mfa, setMfa] = useState<string | null>(null);
   const [code, setCode] = useState("");
@@ -52,6 +53,7 @@ export function Login() {
     <AuthCard title={mfa ? t("auth.twofaTitle") : t("auth.loginTitle")} sub={mfa ? t("auth.twofaSub") : t("auth.loginSub")}>
       <form onSubmit={submit} noValidate>
         {err && <div className="alert alert-error" style={{ marginBottom: 16 }} role="alert">{err}</div>}
+        {!err && sp.get("reset") && <div className="alert alert-success" style={{ marginBottom: 16 }} role="status">{t("auth.resetDone")}</div>}
         {mfa ? (
           <Field label={t("auth.code")}><input className="input otp" inputMode="text" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} maxLength={20} autoFocus required /></Field>
         ) : (<>
@@ -74,8 +76,11 @@ export function Register() {
   const [f, setF] = useState({ email: "", phone: "", password: "", username: "", displayName: "", birthDate: "", acceptTerms: false });
   const [errs, setErrs] = useState<Record<string, string>>({});
   const [err, setErr] = useState<string | null>(null);
+  /** حساب بهذه البيانات موجود: غير مؤكد (نوجّه لإكمال التأكيد) أو مؤكد (نوجّه لتسجيل الدخول) */
+  const [existing, setExisting] = useState<"pending" | "taken" | null>(null);
   const [busy, setBusy] = useState(false);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value });
+  const contact = mode === "email" ? f.email.trim() : f.phone.replace(/\s/g, "");
   const validate = () => {
     const x: Record<string, string> = {};
     if (mode === "email" && !/^\S+@\S+\.\S+$/.test(f.email)) x.email = t("errors.validation_error");
@@ -89,14 +94,18 @@ export function Register() {
     return !Object.keys(x).length;
   };
   const submit = async (e: FormEvent) => {
-    e.preventDefault(); setErr(null);
+    e.preventDefault(); setErr(null); setExisting(null);
     if (!validate()) return;
     setBusy(true);
     try {
-      const r = await api<Session>("/auth/register", { body: { ...(mode === "email" ? { email: f.email.trim() } : { phone: f.phone.replace(/\s/g, "") }), password: f.password, username: f.username.trim(), displayName: f.displayName.trim(), birthDate: f.birthDate, acceptTerms: f.acceptTerms, locale } });
-      setSession(r); nav("/verify");
+      const r = await api<Session & { resumed?: boolean }>("/auth/register", { body: { ...(mode === "email" ? { email: f.email.trim() } : { phone: f.phone.replace(/\s/g, "") }), password: f.password, username: f.username.trim(), displayName: f.displayName.trim(), birthDate: f.birthDate, acceptTerms: f.acceptTerms, locale } });
+      // حساب سابق غير مؤكد بنفس البيانات: نكمل تأكيده بدل إنشاء حساب مكرر
+      setSession(r); nav(r.resumed ? "/verify?resumed=1" : "/verify");
     } catch (e) {
-      if (e instanceof ApiError && e.code === "duplicate") setErr(t("errors.duplicate"));
+      const code = e instanceof ApiError ? e.code : "";
+      if (code === "email_pending_verification" || code === "phone_pending_verification") setExisting("pending");
+      else if (code === "email_taken" || code === "phone_taken") setExisting("taken");
+      if (code === "duplicate") setErr(t("errors.duplicate"));
       else setErr(errorText(e, t));
     } finally { setBusy(false); }
   };
@@ -104,6 +113,12 @@ export function Register() {
     <AuthCard title={t("auth.registerTitle")} sub={t("auth.registerSub")}>
       <form onSubmit={submit} noValidate>
         {err && <div className="alert alert-error" style={{ marginBottom: 16 }} role="alert">{err}</div>}
+        {existing && (
+          <div className="row" style={{ marginBottom: 16, flexWrap: "wrap", gap: 8 }}>
+            <Link className="btn btn-primary btn-sm" to={`/login?identifier=${encodeURIComponent(contact)}`}>{existing === "pending" ? t("auth.goLogin") : t("auth.login")}</Link>
+            <Link className="btn btn-ghost btn-sm" to={`/forgot?identifier=${encodeURIComponent(contact)}`}>{t("auth.forgot")}</Link>
+          </div>
+        )}
         <div className="row" style={{ marginBottom: 16 }}>
           <button type="button" className={`chip ${mode === "email" ? "active" : ""}`} onClick={() => setMode("email")}>{t("auth.useEmail")}</button>
           <button type="button" className={`chip ${mode === "phone" ? "active" : ""}`} onClick={() => setMode("phone")}>{t("auth.usePhone")}</button>
@@ -123,29 +138,80 @@ export function Register() {
   );
 }
 
+type VerifyStatus = { verified: boolean; channel: "email" | "phone" | null; target: string | null; activeCode: boolean; expiresInSec: number; resendAfterSec: number };
+/**
+ * تأكيد البريد/الهاتف: يعرف حالة الرمز من الخادم، فيرسل رمزاً تلقائياً لمن لا يملك رمزاً صالحاً
+ * (دخول بحساب غير مؤكد مثلاً)، مع عدّ تنازلي لإعادة الإرسال ورسائل واضحة عند تعذّر الإرسال.
+ */
 export function Verify() {
   const { t } = useI18n();
-  const { user, reload } = useAuth();
+  const { user, ready, reload, logout } = useAuth();
   const nav = useNavigate();
+  const [sp] = useSearchParams();
+  const [status, setStatus] = useState<VerifyStatus | null>(null);
   const [code, setCode] = useState("");
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(sp.get("resumed") ? { ok: true, text: t("auth.resumed") } : null);
   const [busy, setBusy] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [wait, setWait] = useState(0);
+  const autoSent = useRef(false);
+  const verified = !!user && (user.emailVerified || user.phoneVerified);
+  useEffect(() => {
+    if (wait <= 0) return;
+    const tm = setTimeout(() => setWait((w) => w - 1), 1000);
+    return () => clearTimeout(tm);
+  }, [wait]);
+  const send = useCallback(async (auto = false) => {
+    setSending(true); if (!auto) setMsg(null);
+    try {
+      const r = await api<{ ok: true; verification?: { expiresInSec: number; resendAfterSec: number } }>("/auth/resend-verification", { body: status?.channel ? { channel: status.channel } : {} });
+      setWait(r.verification?.resendAfterSec ?? 60);
+      setStatus((s) => (s ? { ...s, activeCode: true, expiresInSec: r.verification?.expiresInSec ?? 600 } : s));
+      setMsg({ ok: true, text: t("auth.resent") });
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "nothing_to_verify") { await reload(); return; }
+      const after = e instanceof ApiError ? (e.details as { retryAfterSec?: number } | undefined)?.retryAfterSec : undefined;
+      if (after) setWait(Math.ceil(after));
+      setMsg({ ok: false, text: errorText(e, t) });
+    } finally { setSending(false); }
+  }, [status?.channel, reload, t]);
+  useEffect(() => {
+    if (!user || verified) return;
+    let alive = true;
+    api<VerifyStatus>("/auth/verification").then(async (s) => {
+      if (!alive) return;
+      if (s.verified) { await reload(); return; }
+      setStatus(s); setWait(s.resendAfterSec);
+    }, (e) => { if (alive) setMsg({ ok: false, text: errorText(e, t) }); });
+    return () => { alive = false; };
+  }, [user, verified, reload, t]);
+  useEffect(() => {
+    if (!status || status.activeCode || autoSent.current) return;
+    autoSent.current = true;
+    void send(true);
+  }, [status, send]);
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setBusy(true); setMsg(null);
-    try { await api("/auth/verify-contact", { body: { code } }); await reload(); nav("/home"); }
+    try { await api("/auth/verify-contact", { body: { code, ...(status?.channel ? { channel: status.channel } : {}) } }); await reload(); nav("/home"); }
     catch (e) { setMsg({ ok: false, text: errorText(e, t) }); } finally { setBusy(false); }
   };
-  const resend = async () => {
-    try { await api("/auth/resend-verification", { method: "POST" }); setMsg({ ok: true, text: t("auth.resent") }); } catch (e) { setMsg({ ok: false, text: errorText(e, t) }); }
-  };
+  if (ready && !user) return <Navigate to="/login" replace />;
+  if (verified) return <Navigate to="/home" replace />;
+  const target = status?.target ?? user?.email ?? user?.phone ?? "";
   return (
-    <AuthCard title={t("auth.verifyTitle")} sub={`${t("auth.verifySub")} ${user?.email ?? user?.phone ?? ""}`}>
+    <AuthCard title={t("auth.verifyTitle")} sub={t("auth.verifySub")}>
       <form onSubmit={submit}>
+        <p className="bold" style={{ marginTop: -12, marginBottom: 4 }} dir="auto">{status?.activeCode ? t("auth.codeSentTo", { target }) : target}</p>
+        {status?.activeCode && <p className="small muted" style={{ marginBottom: 16 }}>{t("auth.codeValidFor", { m: Math.max(1, Math.round((status.expiresInSec || 600) / 60)) })}</p>}
         {msg && <div className={`alert ${msg.ok ? "alert-success" : "alert-error"}`} style={{ marginBottom: 16 }} role="status">{msg.text}</div>}
         <Field label={t("auth.code")}><input className="input otp" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} autoFocus dir="ltr" /></Field>
         <button className="btn btn-primary btn-lg btn-block" disabled={busy || code.length !== 6}>{busy ? t("common.loading") : t("auth.verify")}</button>
-        <button type="button" className="btn btn-ghost btn-block" style={{ marginTop: 12 }} onClick={resend}>{t("auth.resend")}</button>
+        <button type="button" className="btn btn-ghost btn-block" style={{ marginTop: 12 }} onClick={() => send()} disabled={sending || wait > 0}>
+          {sending ? t("auth.sending") : wait > 0 ? t("auth.resendIn", { s: wait }) : status && !status.activeCode ? t("auth.sendNow") : t("auth.resend")}
+        </button>
+        {status?.channel === "email" && <p className="small muted" style={{ textAlign: "center", marginTop: 12 }}>{t("auth.checkSpam")}</p>}
       </form>
+      <p className="small" style={{ textAlign: "center", marginTop: 24 }}><button type="button" className="btn btn-ghost btn-sm" onClick={() => { void logout().then(() => nav("/login")); }}>{t("nav.logout")}</button></p>
     </AuthCard>
   );
 }
@@ -153,28 +219,47 @@ export function Verify() {
 export function Forgot() {
   const { t } = useI18n();
   const nav = useNavigate();
+  const [sp] = useSearchParams();
   const [step, setStep] = useState<1 | 2>(1);
-  const [identifier, setId] = useState("");
+  const [identifier, setId] = useState(sp.get("identifier") ?? "");
   const [code, setCode] = useState("");
   const [pw, setPw] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [wait, setWait] = useState(0);
+  useEffect(() => {
+    if (wait <= 0) return;
+    const tm = setTimeout(() => setWait((w) => w - 1), 1000);
+    return () => clearTimeout(tm);
+  }, [wait]);
+  const fail = (e: unknown) => {
+    const after = e instanceof ApiError ? (e.details as { retryAfterSec?: number } | undefined)?.retryAfterSec : undefined;
+    if (after) setWait(Math.ceil(after));
+    setErr(errorText(e, t));
+  };
+  const sendCode = async () => {
+    const r = await api<{ ok: true; resendAfterSec?: number }>("/auth/password/forgot", { body: { identifier: identifier.trim() } });
+    setWait(r.resendAfterSec ?? 60);
+  };
+  const resend = async () => { setBusy(true); setErr(null); try { await sendCode(); } catch (e) { fail(e); } finally { setBusy(false); } };
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setBusy(true); setErr(null);
     try {
-      if (step === 1) { await api("/auth/password/forgot", { body: { identifier: identifier.trim() } }); setStep(2); }
+      if (step === 1) { await sendCode(); setStep(2); }
       else { await api("/auth/password/reset", { body: { identifier: identifier.trim(), code, newPassword: pw } }); nav("/login?reset=1"); }
-    } catch (e) { setErr(errorText(e, t)); } finally { setBusy(false); }
+    } catch (e) { fail(e); } finally { setBusy(false); }
   };
   return (
     <AuthCard title={t("auth.resetTitle")} sub={step === 1 ? t("auth.resetSub") : t("auth.verifySub")}>
       <form onSubmit={submit}>
         {err && <div className="alert alert-error" style={{ marginBottom: 16 }} role="alert">{err}</div>}
         {step === 1 ? <Field label={t("auth.identifier")}><input className="input" value={identifier} onChange={(e) => setId(e.target.value)} autoFocus /></Field> : (<>
-          <Field label={t("auth.code")}><input className="input otp" inputMode="numeric" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} dir="ltr" /></Field>
+          <p className="small muted" style={{ marginBottom: 12 }}>{t("auth.codeValidFor", { m: 10 })}</p>
+          <Field label={t("auth.code")}><input className="input otp" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} dir="ltr" /></Field>
           <Field label={t("auth.newPassword")} hint={t("auth.passwordHint")}><input className="input" type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} /></Field>
         </>)}
         <button className="btn btn-primary btn-lg btn-block" disabled={busy || (step === 1 ? identifier.length < 3 : code.length !== 6 || pw.length < 8)}>{busy ? t("common.loading") : step === 1 ? t("auth.sendCode") : t("common.save")}</button>
+        {step === 2 && <button type="button" className="btn btn-ghost btn-block" style={{ marginTop: 12 }} onClick={resend} disabled={busy || wait > 0}>{wait > 0 ? t("auth.resendIn", { s: wait }) : t("auth.resend")}</button>}
       </form>
       <p className="small" style={{ textAlign: "center", marginTop: 24 }}><Link to="/login" className="muted">{t("common.back")}</Link></p>
     </AuthCard>

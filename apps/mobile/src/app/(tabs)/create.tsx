@@ -1,16 +1,17 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, TextInput, View } from "react-native";
-import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import { router } from "expo-router";
-import { api, uploadUri, waitReady, type MediaRef } from "../../lib/api";
+import { api } from "../../lib/api";
+import { useUploads } from "../../lib/useUploads";
+import { uuid } from "../../lib/uuid";
+import { UploadTile } from "../../components/UploadTile";
 import { useI18n } from "../../lib/i18n";
 import { errorText } from "../../lib/errors";
 import { Button, Field, IconButton, Notice, Row, Screen, Tabs, Txt, useToast, Header } from "../../components/ui";
 import { C, R, S } from "../../lib/theme";
 
 type Kind = "post" | "reel" | "poll";
-type Picked = { uri: string; kind: "image" | "video"; media?: MediaRef; state: "uploading" | "processing" | "ready" | "error" };
 const VIS = ["public", "followers", "friends", "private"] as const;
 
 export default function Create() {
@@ -18,65 +19,75 @@ export default function Create() {
   const toast = useToast();
   const [kind, setKind] = useState<Kind>("post");
   const [body, setBody] = useState("");
-  const [media, setMedia] = useState<Picked[]>([]);
+  const posts = useUploads("post", { max: 10 });
+  const reels = useUploads("reel", { max: 1 });
+  const up = kind === "reel" ? reels : posts;
   const [visibility, setVisibility] = useState<(typeof VIS)[number]>("public");
   const [question, setQuestion] = useState("");
   const [options, setOptions] = useState(["", ""]);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // قفل فوري ضد النقر المزدوج (حالة React لا تتحدث قبل النقرة الثانية) ومفتاح مسودة يمنع التكرار في الخادم
+  const submitting = useRef(false);
+  const draftKey = useRef(uuid());
 
-  const pick = async () => {
+  const pick = async (source: "gallery" | "camera") => {
     setErr(null);
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) { setErr(t("mobile.photosDenied")); return; }
-    const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: kind === "reel" ? ["videos"] : ["images", "videos"], allowsMultipleSelection: kind === "post", selectionLimit: kind === "post" ? 10 - media.length : 1, quality: 0.9, videoMaxDuration: kind === "reel" ? 180 : undefined });
-    if (res.canceled) return;
-    for (const a of res.assets) {
-      const isVideo = a.type === "video";
-      const item: Picked = { uri: a.uri, kind: isVideo ? "video" : "image", state: "uploading" };
-      setMedia((m) => (kind === "post" ? [...m, item] : [item]));
-      try {
-        const name = a.fileName ?? `upload.${isVideo ? "mp4" : "jpg"}`;
-        const up = await uploadUri({ uri: a.uri, name, type: a.mimeType ?? (isVideo ? "video/mp4" : "image/jpeg") }, { purpose: "post" });
-        setMedia((m) => m.map((x) => (x.uri === a.uri ? { ...x, state: "processing", media: up.media } : x)));
-        const ready = await waitReady(up.media.id);
-        setMedia((m) => m.map((x) => (x.uri === a.uri ? { ...x, state: "ready", media: ready } : x)));
-      } catch (e) {
-        setMedia((m) => m.map((x) => (x.uri === a.uri ? { ...x, state: "error" } : x)));
-        setErr(errorText(e, t));
-      }
+    const video = kind === "reel";
+    let res: ImagePicker.ImagePickerResult;
+    if (source === "camera") {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) { setErr(t("upload.cameraDenied")); return; }
+      res = await ImagePicker.launchCameraAsync({ mediaTypes: video ? ["videos"] : ["images"], quality: 0.9, videoMaxDuration: video ? 180 : undefined });
+    } else {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) { setErr(t("mobile.photosDenied")); return; }
+      res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: video ? ["videos"] : ["images", "videos"], allowsMultipleSelection: !video, selectionLimit: video ? 1 : Math.max(1, 10 - posts.items.length), quality: 0.9 });
     }
+    if (res.canceled || !res.assets?.length) return;
+    // ملف مرفوض (حجم أو مدة أو نوع) يظهر سببه فوراً قبل أي رفع
+    const bad = await up.add(res.assets, video);
+    if (bad) setErr(errorText(bad, t));
   };
 
-  const ready = media.filter((m) => m.state === "ready" && m.media);
-  const pending = media.some((m) => m.state === "uploading" || m.state === "processing");
+  const failMsg = up.failed[0] ? errorText(up.failed[0].error, t) : null;
   const submit = async () => {
+    if (submitting.current) return;
     setErr(null);
     let type: string;
+    const ready = up.ready;
     if (kind === "poll") {
       if (!question.trim() || options.filter((o) => o.trim()).length < 2) { setErr(t("common.required")); return; }
       type = "poll";
-    } else if (kind === "reel") {
-      if (ready.length !== 1 || ready[0].kind !== "video") { setErr(t("mobile.reelNeedsVideo")); return; }
-      type = "reel";
-    } else if (!ready.length) {
-      if (!body.trim()) { setErr(t("common.required")); return; }
-      type = "text";
-    } else type = ready.every((m) => m.kind === "image") ? "photo" : ready.length === 1 ? "video" : "";
-    if (!type) { setErr(t("mobile.mixedMedia")); return; }
+    } else {
+      // لا ننشر أبداً دون الملفات التي اختارها المستخدم: ننتظر اكتمالها أو نطلب إعادة المحاولة
+      if (up.pending) { setErr(t("upload.waitUploads")); return; }
+      if (up.failed.length) { setErr(t("upload.someFailed")); return; }
+      if (kind === "reel") {
+        if (ready.length !== 1 || ready[0].media!.kind !== "video") { setErr(t("mobile.reelNeedsVideo")); return; }
+        type = "reel";
+      } else if (!ready.length) {
+        if (!body.trim()) { setErr(t("common.required")); return; }
+        type = "text";
+      } else type = ready.every((m) => m.media!.kind === "image") ? "photo" : ready.length === 1 ? "video" : "";
+      if (!type) { setErr(t("mobile.mixedMedia")); return; }
+    }
+    submitting.current = true;
     setBusy(true);
     try {
-      const r = await api<{ post: { id: string } }>("/posts", { body: { type, body, visibility, mediaIds: kind === "poll" ? [] : ready.map((m) => m.media!.id), ...(kind === "poll" ? { poll: { question: question.trim(), options: options.map((o) => o.trim()).filter(Boolean) } } : {}) } });
-      setBody(""); setMedia([]); setQuestion(""); setOptions(["", ""]);
-      toast(t("common.done"));
+      const r = await api<{ post: { id: string } }>("/posts", { body: { type, body, visibility, clientKey: draftKey.current, mediaIds: kind === "poll" ? [] : ready.map((m) => m.media!.id), ...(kind === "poll" ? { poll: { question: question.trim(), options: options.map((o) => o.trim()).filter(Boolean) } } : {}) } });
+      // النجاح يُعلن فقط بعد رد الخادم؛ عند الفشل يبقى النص والملفات كما هي لإعادة المحاولة
+      setBody(""); up.reset(); setQuestion(""); setOptions(["", ""]);
+      draftKey.current = uuid();
+      toast(t("upload.published"));
       router.push(`/post/${r.post.id}`);
-    } catch (e) { setErr(errorText(e, t)); } finally { setBusy(false); }
+    } catch (e) { setErr(errorText(e, t)); } finally { submitting.current = false; setBusy(false); }
   };
 
   return (
     <Screen>
       <Header title={t("nav.create")} />
-      <Tabs value={kind} onChange={(k) => { setKind(k); setMedia([]); setErr(null); }} items={[{ key: "post", label: t("feed.post") }, { key: "reel", label: t("nav.reels") }, { key: "poll", label: t("feed.addPoll") }]} />
+      <Tabs value={kind} onChange={(k) => { if (k !== kind) { posts.clear(); reels.clear(); } setKind(k); setErr(null); }} items={[{ key: "post", label: t("feed.post") }, { key: "reel", label: t("nav.reels") }, { key: "poll", label: t("feed.addPoll") }]} />
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={{ padding: S(2), gap: S(2) }} keyboardShouldPersistTaps="handled">
           {err && <Notice text={err} />}
@@ -95,18 +106,22 @@ export default function Create() {
             </View>
           ) : (
             <View style={{ gap: S(1.5) }}>
+              {up.items.length > 0 && (
+                <Row style={{ flexWrap: "wrap" }}>
+                  {up.items.map((m) => <UploadTile key={m.key} item={m} onRetry={() => up.retry(m.key)} onRemove={() => up.remove(m.key)} />)}
+                </Row>
+              )}
+              {failMsg && (
+                <View style={{ gap: S(1) }}>
+                  <Notice text={failMsg} />
+                  <Button small kind="ghost" icon="refresh" title={t("upload.retryAll")} onPress={up.retryFailed} style={{ alignSelf: "flex-start" }} />
+                </View>
+              )}
               <Row style={{ flexWrap: "wrap" }}>
-                {media.map((m) => (
-                  <View key={m.uri} style={{ width: 96, height: 96, borderRadius: R.md, overflow: "hidden", backgroundColor: C.surface2 }}>
-                    <Image source={{ uri: m.uri }} style={{ width: "100%", height: "100%" }} contentFit="cover" />
-                    <View style={{ position: "absolute", bottom: 0, start: 0, end: 0, backgroundColor: "#000a", padding: 2 }}>
-                      <Txt variant="faint" style={{ textAlign: "center", color: m.state === "error" ? C.danger : C.text }}>{m.state === "ready" ? "✓" : m.state === "error" ? "!" : t("feed.processing")}</Txt>
-                    </View>
-                    <Pressable onPress={() => setMedia((x) => x.filter((y) => y.uri !== m.uri))} accessibilityLabel={t("common.delete")} style={{ position: "absolute", top: 4, end: 4, backgroundColor: "#000a", borderRadius: 12, width: 24, height: 24, alignItems: "center", justifyContent: "center" }}><Txt variant="small">×</Txt></Pressable>
-                  </View>
-                ))}
+                <Button kind="ghost" icon={kind === "reel" ? "video" : "image"} title={kind === "reel" ? t("mobile.pickVideo") : t("feed.addMedia")} onPress={() => pick("gallery")} />
+                {Platform.OS !== "web" && <Button kind="ghost" icon="camera" title={t("upload.camera")} onPress={() => pick("camera")} />}
               </Row>
-              <Button kind="ghost" icon={kind === "reel" ? "video" : "image"} title={kind === "reel" ? t("mobile.pickVideo") : t("feed.addMedia")} onPress={pick} style={{ alignSelf: "flex-start" }} />
+              {kind === "reel" && <Txt variant="faint">{t("upload.videoHint")}</Txt>}
             </View>
           )}
           <View style={{ gap: S(1) }}>
@@ -120,7 +135,7 @@ export default function Create() {
               ))}
             </Row>
           </View>
-          <Button title={busy ? t("feed.publishing") : t("feed.post")} onPress={submit} loading={busy} disabled={pending} />
+          <Button title={busy ? t("feed.publishing") : up.pending && kind !== "poll" ? t("upload.uploadingFiles") : t("feed.post")} onPress={submit} loading={busy} disabled={busy || (kind !== "poll" && up.pending)} />
         </ScrollView>
       </KeyboardAvoidingView>
     </Screen>

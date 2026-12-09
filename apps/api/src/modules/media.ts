@@ -8,7 +8,8 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "../db/index.js";
 import { requireVerified, me, optionalAuth } from "../lib/auth.js";
-import { badRequest, forbidden, notFound } from "../lib/errors.js";
+import { AppError, badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
+import { config } from "../config.js";
 import { abs, ensureDir, ffprobe, mimeOf, openStored, verifyMediaSig, publicMediaUrl, signedMediaUrl } from "../lib/storage.js";
 import { enqueueMedia } from "../lib/media-processing.js";
 import { parse } from "../lib/validate.js";
@@ -42,47 +43,74 @@ export function mediaView(m: typeof M.$inferSelect) {
   const url = (v: string) => (m.isPrivate ? signedMediaUrl(m.id, v) : publicMediaUrl(m.id, v));
   const urls: Record<string, string> = {};
   for (const k of Object.keys(m.variants ?? {})) urls[k] = url(k);
-  return { id: m.id, kind: m.kind, status: m.status, mime: m.mime, width: m.width, height: m.height, durationMs: m.durationMs, urls };
+  // سبب الفشل للعميل: تعذّر الحفظ في الخادم (ليس ذنب الملف) أو ملف لم تمكن معالجته
+  const failReason = m.status === "failed" ? (m.error?.startsWith("storage:") ? "storage_unavailable" : m.error?.startsWith("media_lost") ? "media_lost" : "media_failed") : undefined;
+  return { id: m.id, kind: m.kind, status: m.status, mime: m.mime, width: m.width, height: m.height, durationMs: m.durationMs, urls, ...(failReason ? { failReason } : {}) };
 }
 
+/** حدود الرفع المعلنة للتطبيق والموقع (حتى يرفضا الملف المخالف قبل إرساله) */
+export const MAX_VIDEO_SEC = { post: 15 * 60, reel: 180, story: 60, message: 15 * 60 } as const;
+const maxSecFor = (purpose: string) => MAX_VIDEO_SEC[purpose as keyof typeof MAX_VIDEO_SEC] ?? 15 * 60;
+
 export default async function mediaRoutes(app: FastifyInstance) {
+  app.get("/media/limits", async () => ({ maxUploadMb: config.MAX_UPLOAD_MB, maxVideoSec: MAX_VIDEO_SEC }));
+
   app.post("/media", { preHandler: requireVerified, config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (req) => {
-    const q = parse(z.object({ private: z.enum(["true", "false"]).default("false"), purpose: z.enum(["post", "message", "story", "avatar", "verification", "love", "ad", "community", "sticker"]).default("post") }), req.query);
+    const q = parse(z.object({ private: z.enum(["true", "false"]).default("false"), purpose: z.enum(["post", "reel", "message", "story", "avatar", "verification", "love", "ad", "community", "sticker"]).default("post") }), req.query);
+    const t0 = Date.now();
+    const reject = (code: string, status = 400, details?: Record<string, unknown>) => {
+      req.log.warn({ purpose: q.purpose, code }, "media_upload_rejected");
+      return new AppError(status, code, undefined, details);
+    };
     const file = await req.file();
-    if (!file) throw badRequest("no_file");
+    if (!file) throw reject("no_file");
     const id = crypto.randomUUID();
     const d = new Date();
     const dir = `${d.getUTCFullYear()}/${String(d.getUTCMonth() + 1).padStart(2, "0")}/${id}`;
+    const cleanup = () => fsp.rm(abs(dir), { recursive: true, force: true }).catch(() => {});
     const tmpKey = `${dir}/upload.bin`;
     await ensureDir(tmpKey);
-    await pipeline(file.file, fs.createWriteStream(abs(tmpKey)));
-    if (file.file.truncated) { await fsp.rm(abs(dir), { recursive: true, force: true }); throw badRequest("file_too_large"); }
+    try {
+      await pipeline(file.file, fs.createWriteStream(abs(tmpKey)));
+    } catch (e) {
+      // انقطع الاتصال أثناء الرفع: لا نترك ملفاً ناقصاً على القرص
+      await cleanup();
+      req.log.warn({ purpose: q.purpose, err: (e as Error).message?.slice(0, 120) }, "media_upload_interrupted");
+      throw e;
+    }
+    if (file.file.truncated) { await cleanup(); throw reject("file_too_large", 413, { maxMb: config.MAX_UPLOAD_MB }); }
     const fh = await fsp.open(abs(tmpKey), "r");
     const head = Buffer.alloc(32);
     await fh.read(head, 0, 32, 0);
     await fh.close();
     const t = sniff(head);
     const allowDocs = q.purpose === "verification" || q.purpose === "message";
-    if (!t || (t.kind === "document" && !allowDocs)) { await fsp.rm(abs(dir), { recursive: true, force: true }); throw badRequest("unsupported_file_type"); }
+    if (!t || (t.kind === "document" && !allowDocs)) { await cleanup(); throw reject("unsupported_file_type"); }
+    if (q.purpose === "reel" && t.kind !== "video") { await cleanup(); throw reject("video_post_requires_one_video"); }
     const key = `${dir}/original.${t.ext}`;
     await fsp.rename(abs(tmpKey), abs(key));
+    let durationMs: number | undefined;
     if (t.kind === "video" || t.kind === "audio") {
+      let dur: number;
       try {
         const p = await ffprobe(abs(key));
-        const dur = Number(p.format.duration ?? 0);
-        if (q.purpose === "story" && dur > 60) throw new Error("too_long");
-        if (dur > 15 * 60) throw new Error("too_long");
-      } catch (e) {
-        await fsp.rm(abs(dir), { recursive: true, force: true });
-        throw badRequest((e as Error).message === "too_long" ? "media_too_long" : "corrupt_media");
+        dur = Number(p.format.duration ?? 0);
+        if (t.kind === "video" && !p.streams.some((s) => s.codec_type === "video")) throw new Error("no_video_stream");
+      } catch {
+        await cleanup();
+        throw reject("corrupt_media");
       }
+      const maxSec = maxSecFor(q.purpose);
+      if (dur > maxSec + 0.5) { await cleanup(); throw reject("media_too_long", 400, { maxSec, durationSec: Math.round(dur) }); }
+      durationMs = Math.round(dur * 1000);
     }
     const { size } = await fsp.stat(abs(key));
     const isPrivate = q.private === "true" || ["verification", "love", "message"].includes(q.purpose);
     const [row] = await db.insert(M).values({
-      id, ownerId: me(req).id, kind: t.kind === "document" ? "document" : t.kind, mime: t.mime, size, storageKey: key, isPrivate,
+      id, ownerId: me(req).id, kind: t.kind === "document" ? "document" : t.kind, mime: t.mime, size, storageKey: key, isPrivate, durationMs, purpose: q.purpose,
     }).returning();
-    enqueueMedia(row.id);
+    req.log.info({ mediaId: id, kind: row.kind, sizeKb: Math.round(size / 1024), purpose: q.purpose, ms: Date.now() - t0 }, "media_uploaded");
+    enqueueMedia(row.id, row.kind);
     return { media: mediaView(row) };
   });
 
@@ -131,9 +159,17 @@ export default async function mediaRoutes(app: FastifyInstance) {
     const [m] = await db.select().from(M).where(eq(M.id, id));
     if (!m) throw notFound();
     if (m.ownerId !== me(req).id && !hasPermission(me(req).adminRole, "content.moderate")) throw forbidden();
+    // وسيط ما زال جزءاً من منشور أو قصة أو رسالة لا يُحذف من هنا (يُحذف بحذف المحتوى نفسه)
+    const { mediaInUse } = await import("../lib/media-cleanup.js");
+    if (await mediaInUse(id)) throw conflict("media_in_use");
     await db.delete(M).where(eq(M.id, id));
+    // السجل حُذف فلم يعد الملف متاحاً لأحد (الحاوية خاصة والملفات تُقدَّم عبر الخادم فقط)؛
+    // فشل حذف الملف نفسه من التخزين يُسجَّل ولا يُفشل طلب المستخدم
     const { removeMediaFiles } = await import("../lib/media-processing.js");
-    await removeMediaFiles(m.storageKey);
+    await removeMediaFiles(m.storageKey).catch(async (e) => {
+      const { storageErrorCode } = await import("../lib/storage.js");
+      req.log.error(`[media] ${id} file removal failed: ${storageErrorCode(e)}`);
+    });
     return { ok: true };
   });
 }

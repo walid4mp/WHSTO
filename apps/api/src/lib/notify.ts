@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, gt, isNull } from "drizzle-orm";
 import { db, schema } from "../db/index.js";
 import { emitToUser } from "./realtime.js";
 
@@ -10,13 +10,24 @@ export const NOTIF_CATEGORY: Record<string, string> = {
   recharge: "recharge", promotion: "promotions", campaign: "advertising", security: "security", announcement: "announcements",
   relationship: "friends", call_missed: "messages", room_invite: "live", game_invite: "other",
   live_guest_invite: "live", live_invite: "live", live_battle: "live",
+  game_result: "games", game_streak: "games", game_comeback: "games", level_up: "games", game_turn_soon: "games", game_join_accepted: "games",
+  game_match_started: "games", game_player_back: "games", game_room_invite: "games", game_room_request: "games", game_partner_request: "games", game_room_owner: "games",
 };
+
+const DEDUPE_TYPES = new Set(["like", "follow", "follow_request", "friend_request", "friend_accept", "story_reaction", "relationship", "mention"]);
 
 export async function notify(n: { userId: string; type: string; actorId?: string | null; entityType?: string; entityId?: string; data?: Record<string, unknown> }) {
   if (n.actorId && n.actorId === n.userId) return;
   const [s] = await db.select({ prefs: schema.userSettings.notificationPrefs }).from(schema.userSettings).where(eq(schema.userSettings.userId, n.userId));
   const cat = NOTIF_CATEGORY[n.type] ?? "other";
   if (s?.prefs?.[cat] === false && cat !== "security") return;
+  // منع التكرار: أفعال قابلة للتراجع والإعادة (إعجاب ثم إلغاء ثم إعجاب، متابعة...) لا تُشعر مرتين خلال 10 دقائق
+  if (n.actorId && DEDUPE_TYPES.has(n.type)) {
+    const N = schema.notifications;
+    const [dup] = await db.select({ id: N.id }).from(N).where(and(eq(N.userId, n.userId), eq(N.type, n.type), eq(N.actorId, n.actorId),
+      n.entityId ? eq(N.entityId, n.entityId) : isNull(N.entityId), gt(N.createdAt, new Date(Date.now() - 10 * 60_000)))).limit(1);
+    if (dup) return;
+  }
   const [row] = await db.insert(schema.notifications).values({
     userId: n.userId, type: n.type, actorId: n.actorId ?? null, entityType: n.entityType, entityId: n.entityId, data: n.data ?? {},
   }).returning();

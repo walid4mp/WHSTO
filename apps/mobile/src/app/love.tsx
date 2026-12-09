@@ -5,6 +5,7 @@ import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import { fmtDay } from "@whsto/i18n";
 import { abs, api, uploadUri, waitReady } from "../lib/api";
+import { checkFile, fileFromAsset, getLimits } from "../lib/media";
 import { errorText } from "../lib/errors";
 import { useI18n } from "../lib/i18n";
 import { useAsync } from "../lib/useAsync";
@@ -182,8 +183,11 @@ function AddMemory({ relId, onClose, onDone }: { relId: string; onClose: () => v
   const pick = async () => {
     const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.9 });
     if (r.canceled) return;
-    const a = r.assets[0];
-    setPhoto({ uri: a.uri, name: a.fileName ?? "memory.jpg", type: a.mimeType ?? "image/jpeg" });
+    const file = fileFromAsset(r.assets[0]);
+    const bad = checkFile(file, "love", await getLimits());
+    if (bad) { setErr(errorText(bad, t)); return; }
+    setErr(null);
+    setPhoto(file);
   };
   const submit = async () => {
     if (!f.title.trim()) return setErr(t("common.required"));

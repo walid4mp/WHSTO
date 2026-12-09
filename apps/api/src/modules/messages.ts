@@ -11,6 +11,7 @@ import { emitToUser, isOnline, onSocket } from "../lib/realtime.js";
 import { decodeCursor, encodeCursor } from "../lib/pagination.js";
 import { mediaView } from "./media.js";
 import { moderateText } from "../lib/moderation.js";
+import { purgeLater } from "../lib/media-cleanup.js";
 
 const CV = schema.conversations, CM = schema.conversationMembers, MS = schema.messages;
 const EDIT_WINDOW_MS = 15 * 60_000;
@@ -354,6 +355,7 @@ export default async function messageRoutes(app: FastifyInstance) {
       if (!mem || !["owner", "admin"].includes(mem.role)) throw forbidden();
     }
     await db.update(MS).set({ deletedAt: new Date(), body: null, mediaId: null }).where(eq(MS.id, id));
+    purgeLater([m.mediaId], "message_deleted");
     await broadcast(m.conversationId, "message:deleted", { id, conversationId: m.conversationId });
     return { ok: true };
   });

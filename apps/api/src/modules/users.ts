@@ -364,7 +364,7 @@ export default async function userRoutes(app: FastifyInstance) {
   // ── الإبلاغ ──
   app.post("/reports", { preHandler: requireAuth, config: { rateLimit: { max: 30, timeWindow: "1 hour" } } }, async (req) => {
     const b = parse(z.object({
-      targetType: z.enum(["user", "post", "comment", "message", "story", "live", "community", "ad", "channel_message"]),
+      targetType: z.enum(["user", "post", "comment", "message", "story", "live", "community", "ad", "channel_message", "game_room", "game_message"]),
       targetId: z.string().uuid(),
       reason: z.enum(["spam", "harassment", "hate", "violence", "nudity", "self_harm", "misinformation", "scam", "impersonation", "minor_safety", "ip_violation", "other"]),
       details: z.string().max(2000).default(""),

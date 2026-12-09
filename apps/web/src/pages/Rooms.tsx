@@ -121,6 +121,14 @@ export function RoomView() {
       setJoinErr(null);
     } catch (e) { setJoinErr(e); }
   };
+  // بعد فشل الاتصال الصوتي: انضمام جديد يعطي رمزاً جديداً (صلاحية رمز الغرفة 10 دقائق) فيُعاد الاتصال به
+  const retryVoice = async () => {
+    try {
+      const r = await api<Detail & { rtc: { url: string; token: string } | null }>(`/rooms/${id}/join`, { body: {} });
+      setSnap({ room: r.room, members: r.members, games: r.games }); setMe(r.me);
+      setRtc(r.rtc); setRtcMissing(!r.rtc);
+    } catch (e) { toast(errorText(e, t)); }
+  };
 
   useEffect(() => {
     if (!first.data) return;
@@ -221,8 +229,9 @@ export function RoomView() {
       {joinErr ? <ErrorState error={joinErr} onRetry={join} /> : (
         <div className="row" role="status" style={{ marginBottom: 12, gap: 8 }}>
           {rtcMissing ? <span className="badge badge-warning">{t("errors.rtc_not_configured")}</span>
-            : <span className={`badge ${voice.state === "connected" ? "badge-success" : voice.state === "error" ? "badge-danger" : ""}`}>{voice.state === "connected" ? t("rooms.connected") : voice.state === "reconnecting" ? t("rooms.reconnecting") : voice.state === "error" ? t("common.error") : t("rooms.connecting")}</span>}
-          {voice.audioBlocked && <button className="btn btn-primary btn-sm" onClick={voice.unlockAudio}><Icon name="volume" size={16} /> {t("rooms.connected")}</button>}
+            : <span className={`badge ${voice.state === "connected" ? "badge-success" : voice.state === "error" ? "badge-danger" : ""}`}>{voice.state === "connected" ? t("rooms.connected") : voice.state === "reconnecting" ? t("rooms.reconnecting") : voice.state === "error" ? t("rtc.failed") : t("rooms.connecting")}</span>}
+          {!rtcMissing && voice.state === "error" && <button className="btn btn-ghost btn-sm" onClick={retryVoice}><Icon name="refresh" size={16} /> {t("common.retry")}</button>}
+          {voice.audioBlocked && <button className="btn btn-primary btn-sm" onClick={voice.unlockAudio}><Icon name="volume" size={16} /> {t("rtc.unmuteAudio")}</button>}
         </div>
       )}
       <div ref={voice.audioBox} hidden />

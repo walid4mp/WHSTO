@@ -124,6 +124,9 @@ export const sessions = pgTable("sessions", {
   id: id(),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   refreshTokenHash: varchar("refresh_token_hash", { length: 128 }).notNull(),
+  // الرمز السابق مقبول لدقيقتين بعد التدوير: إن ضاع رد التجديد على شبكة ضعيفة لا يُطرد المستخدم
+  prevRefreshTokenHash: varchar("prev_refresh_token_hash", { length: 128 }),
+  rotatedAt: ts("rotated_at"),
   deviceName: varchar("device_name", { length: 120 }),
   userAgent: text("user_agent"),
   ip: varchar("ip", { length: 64 }),
@@ -133,6 +136,7 @@ export const sessions = pgTable("sessions", {
   revokedAt: ts("revoked_at"),
 }, (t) => [
   uniqueIndex("sessions_token_uq").on(t.refreshTokenHash),
+  index("sessions_prev_token_idx").on(t.prevRefreshTokenHash),
   index("sessions_user_idx").on(t.userId),
 ]);
 
@@ -194,6 +198,8 @@ export const media = pgTable("media", {
   variants: jsonb("variants").$type<Record<string, string>>().notNull().default({}),
   blurhash: varchar("blurhash", { length: 64 }),
   error: text("error"),
+  // غرض الرفع (post|reel|story|message|...): يسمح بحذف الملفات المتروكة بأمان؛ فارغ للوسائط القديمة فلا تُمس
+  purpose: varchar("purpose", { length: 20 }),
   createdAt: createdAt(),
 }, (t) => [index("media_owner_idx").on(t.ownerId, t.createdAt)]);
 
@@ -297,10 +303,13 @@ export const posts = pgTable("posts", {
   watchTimeMs: big("watch_time_ms").notNull().default(0),
   removedReason: text("removed_reason"),
   isFeatured: boolean("is_featured").notNull().default(false),
+  /** مفتاح من العميل لكل مسودة: إعادة الإرسال (نقرتان أو انقطاع بعد الحفظ) تعيد المنشور نفسه بدل نسخة ثانية */
+  clientKey: varchar("client_key", { length: 64 }),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
   deletedAt: ts("deleted_at"),
 }, (t) => [
+  uniqueIndex("posts_client_key_uq").on(t.authorId, t.clientKey).where(sql`${t.clientKey} is not null`),
   index("posts_author_idx").on(t.authorId, t.createdAt),
   index("posts_feed_idx").on(t.status, t.visibility, t.publishedAt),
   index("posts_type_idx").on(t.type, t.publishedAt),
@@ -421,9 +430,13 @@ export const stories = pgTable("stories", {
   allowReplies: boolean("allow_replies").notNull().default(true),
   viewCount: integer("view_count").notNull().default(0),
   expiresAt: ts("expires_at").notNull(),
+  clientKey: varchar("client_key", { length: 64 }),
   createdAt: createdAt(),
   deletedAt: ts("deleted_at"),
-}, (t) => [index("stories_author_idx").on(t.authorId, t.expiresAt)]);
+}, (t) => [
+  index("stories_author_idx").on(t.authorId, t.expiresAt),
+  uniqueIndex("stories_client_key_uq").on(t.authorId, t.clientKey).where(sql`${t.clientKey} is not null`),
+]);
 export const storyViews = pgTable("story_views", {
   storyId: uuid("story_id").notNull().references(() => stories.id, { onDelete: "cascade" }),
   viewerId: uuid("viewer_id").notNull().references(() => users.id, { onDelete: "cascade" }),
@@ -692,6 +705,7 @@ export const giftTransactions = pgTable("gift_transactions", {
   postId: uuid("post_id").references(() => posts.id, { onDelete: "set null" }),
   conversationId: uuid("conversation_id").references(() => conversations.id, { onDelete: "set null" }),
   voiceRoomId: uuid("voice_room_id").references(() => voiceRooms.id, { onDelete: "set null" }),
+  gameRoomId: uuid("game_room_id").references((): AnyPgColumn => gameRooms.id, { onDelete: "set null" }),
   quantity: integer("quantity").notNull(),
   coinsSpent: big("coins_spent").notNull(),
   diamondsCredited: big("diamonds_credited").notNull(),
@@ -890,6 +904,8 @@ export const games = pgTable("games", {
   maxPlayers: smallint("max_players").notNull().default(2),
   maxScorePerSecond: integer("max_score_per_second").notNull().default(100), // anti-cheat
   active: boolean("active").notNull().default(true),
+  /** إعدادات الإدارة لكل لعبة: مستويات AI المسموحة، الدردشة والصوت والهدايا، مهلة العودة الافتراضية... */
+  settings: jsonb("settings").$type<Record<string, unknown>>().notNull().default({}),
 }, (t) => [uniqueIndex("game_slug_uq").on(t.slug)]);
 export const gameSessions = pgTable("game_sessions", {
   id: id(),
@@ -900,17 +916,37 @@ export const gameSessions = pgTable("game_sessions", {
   winnerId: uuid("winner_id").references(() => users.id),
   conversationId: uuid("conversation_id").references(() => conversations.id, { onDelete: "set null" }),
   voiceRoomId: uuid("voice_room_id").references(() => voiceRooms.id, { onDelete: "set null" }),
+  /** غرفة اللعب الدائمة التي جرت فيها المباراة (إن وُجدت) */
+  roomId: uuid("room_id").references((): AnyPgColumn => gameRooms.id, { onDelete: "set null" }),
+  mode: varchar("mode", { length: 8 }).notNull().default("1v1"), // 1v1|2v2|ffa
+  kind: varchar("kind", { length: 10 }).notNull().default("friend"), // friend|voice|room|match|ai|solo
+  /** المقاعد التي يلعبها الذكاء الاصطناعي: { "1": "hard" } */
+  aiSeats: jsonb("ai_seats").$type<Record<string, string>>().notNull().default({}),
+  moveSeq: integer("move_seq").notNull().default(0),
+  pausedAt: ts("paused_at"),
+  pauseReason: varchar("pause_reason", { length: 24 }),
+  /** المباريات بين بشر فقط تدخل التصنيف؛ مباريات AI تُحفظ منفصلة */
+  rated: boolean("rated").notNull().default(true),
+  statsAt: ts("stats_at"),
   startedAt: ts("started_at"),
   finishedAt: ts("finished_at"),
   createdAt: createdAt(),
-});
+}, (t) => [index("gsess_room_idx").on(t.roomId, t.createdAt), index("gsess_status_idx").on(t.status, t.createdAt)]);
 export const gamePlayers = pgTable("game_players", {
   sessionId: uuid("session_id").notNull().references(() => gameSessions.id, { onDelete: "cascade" }),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   seat: smallint("seat").notNull(),
   score: integer("score").notNull().default(0),
   state: varchar("state", { length: 12 }).notNull().default("invited"), // invited|joined|left
-}, (t) => [primaryKey({ columns: [t.sessionId, t.userId] })]);
+  team: smallint("team"),
+  /** لاعب بديل يتحكم مؤقتاً بهذا المقعد بموافقة المالك (متحكم واحد فقط في أي لحظة) */
+  controllerId: uuid("controller_id").references(() => users.id, { onDelete: "set null" }),
+  /** AI يلعب مكان اللاعب الغائب حتى يعود (سياسة الغرفة) */
+  aiTakeover: boolean("ai_takeover").notNull().default(false),
+  disconnectedAt: ts("disconnected_at"),
+  absentDeadline: ts("absent_deadline"),
+  result: varchar("result", { length: 6 }), // win|loss|draw
+}, (t) => [primaryKey({ columns: [t.sessionId, t.userId] }), index("gplayer_user_idx").on(t.userId)]);
 export const gameScores = pgTable("game_scores", {
   id: id(),
   gameId: uuid("game_id").notNull().references(() => games.id),
@@ -920,6 +956,131 @@ export const gameScores = pgTable("game_scores", {
   flagged: boolean("flagged").notNull().default(false),
   createdAt: createdAt(),
 }, (t) => [index("gs_game_idx").on(t.gameId, t.score)]);
+
+// ───────────────────────── Game rooms (persistent) ─────────────────────────
+/** غرفة لعب دائمة: تبقى مفتوحة حتى يغلقها مالكها، ولا تُحذف بانتهاء المباراة */
+export const gameRooms = pgTable("game_rooms", {
+  id: id(),
+  code: varchar("code", { length: 12 }).notNull(),
+  gameId: uuid("game_id").notNull().references(() => games.id),
+  ownerId: uuid("owner_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  title: varchar("title", { length: 80 }).notNull(),
+  isPublic: boolean("is_public").notNull().default(false),
+  status: varchar("status", { length: 10 }).notNull().default("open"), // open|locked|closed
+  settings: jsonb("settings").$type<Record<string, unknown>>().notNull().default({}),
+  /** اسم غرفة LiveKit الداخلي (gr_<uuid>) — لا يُرسل للعملاء */
+  rtcRoom: varchar("rtc_room", { length: 80 }).notNull(),
+  matchesPlayed: integer("matches_played").notNull().default(0),
+  closedReason: varchar("closed_reason", { length: 40 }),
+  closedAt: ts("closed_at"),
+  lastActivityAt: ts("last_activity_at").notNull().defaultNow(),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("groom_code_uq").on(t.code), index("groom_list_idx").on(t.status, t.isPublic, t.lastActivityAt), index("groom_owner_idx").on(t.ownerId)]);
+
+/** العضوية الدائمة وصلاحيات المشرفين محفوظة على الخادم */
+export const gameRoomMembers = pgTable("game_room_members", {
+  roomId: uuid("room_id").notNull().references(() => gameRooms.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  role: varchar("role", { length: 12 }).notNull().default("member"), // owner|moderator|member
+  state: varchar("state", { length: 12 }).notNull().default("member"), // member|invited|requested|banned
+  /** صلاحيات المشرف المنفصلة: requests|spectators|queue|mute|kick|mic|manage */
+  perms: jsonb("perms").$type<string[]>().notNull().default([]),
+  chatMutedUntil: ts("chat_muted_until"),
+  mic: varchar("mic", { length: 10 }).notNull().default("none"), // none|requested|granted
+  micMuted: boolean("mic_muted").notNull().default(false),
+  wins: integer("wins").notNull().default(0),
+  invitedBy: uuid("invited_by").references(() => users.id, { onDelete: "set null" }),
+  lastSeenAt: ts("last_seen_at"),
+  createdAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.roomId, t.userId] }), index("groom_member_user_idx").on(t.userId, t.state)]);
+
+/** طابور المباريات القادمة: ترتيب ثابت ووقت دخول، وشريك اختياري للعب الثنائي */
+export const gameRoomQueue = pgTable("game_room_queue", {
+  roomId: uuid("room_id").notNull().references(() => gameRooms.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  partnerId: uuid("partner_id").references(() => users.id, { onDelete: "set null" }),
+  partnerAccepted: boolean("partner_accepted").notNull().default(false),
+  pos: integer("pos").notNull(),
+  enqueuedAt: ts("enqueued_at").notNull().defaultNow(),
+  notifiedAt: ts("notified_at"),
+}, (t) => [primaryKey({ columns: [t.roomId, t.userId] }), index("groom_queue_idx").on(t.roomId, t.pos)]);
+
+export const gameRoomMessages = pgTable("game_room_messages", {
+  id: id(),
+  roomId: uuid("room_id").notNull().references(() => gameRooms.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }), // null = رسالة نظام
+  kind: varchar("kind", { length: 10 }).notNull().default("text"), // text|quick|emoji|system|gift
+  body: text("body"),
+  data: jsonb("data").$type<Record<string, unknown>>().notNull().default({}),
+  reactions: jsonb("reactions").$type<Record<string, string[]>>().notNull().default({}),
+  deletedAt: ts("deleted_at"),
+  createdAt: createdAt(),
+}, (t) => [index("groom_msg_idx").on(t.roomId, t.createdAt)]);
+
+/** سجل أحداث لكل غرفة ومباراة (دخول، طرد، بدء، انقطاع، عودة، بديل...) */
+export const gameRoomEvents = pgTable("game_room_events", {
+  id: id(),
+  roomId: uuid("room_id").references(() => gameRooms.id, { onDelete: "cascade" }),
+  sessionId: uuid("session_id").references(() => gameSessions.id, { onDelete: "cascade" }),
+  actorId: uuid("actor_id").references(() => users.id, { onDelete: "set null" }),
+  type: varchar("type", { length: 40 }).notNull(),
+  data: jsonb("data").$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: createdAt(),
+}, (t) => [index("groom_ev_room_idx").on(t.roomId, t.createdAt), index("groom_ev_session_idx").on(t.sessionId), index("groom_ev_type_idx").on(t.type, t.createdAt)]);
+
+/** سجل الحركات: تسلسل فريد لكل مباراة، ومعرّف العميل يمنع تنفيذ الحركة نفسها مرتين */
+export const gameMoves = pgTable("game_moves", {
+  sessionId: uuid("session_id").notNull().references(() => gameSessions.id, { onDelete: "cascade" }),
+  seq: integer("seq").notNull(),
+  seat: smallint("seat").notNull(),
+  actorId: uuid("actor_id").references(() => users.id, { onDelete: "set null" }), // null = AI
+  move: jsonb("move").$type<Record<string, unknown>>().notNull(),
+  clientMoveId: varchar("client_move_id", { length: 64 }),
+  createdAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.sessionId, t.seq] }), uniqueIndex("gmove_client_uq").on(t.sessionId, t.clientMoveId).where(sql`${t.clientMoveId} is not null`)]);
+
+/** إحصائيات كل لاعب لكل لعبة؛ مباريات AI منفصلة ولا تدخل التصنيف */
+export const gameStats = pgTable("game_stats", {
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  gameId: uuid("game_id").notNull().references(() => games.id, { onDelete: "cascade" }),
+  matches: integer("matches").notNull().default(0),
+  wins: integer("wins").notNull().default(0),
+  losses: integer("losses").notNull().default(0),
+  draws: integer("draws").notNull().default(0),
+  points: integer("points").notNull().default(0),
+  streak: integer("streak").notNull().default(0),
+  lossStreak: integer("loss_streak").notNull().default(0),
+  bestStreak: integer("best_streak").notNull().default(0),
+  playSeconds: integer("play_seconds").notNull().default(0),
+  rating: integer("rating").notNull().default(1000),
+  aiMatches: integer("ai_matches").notNull().default(0),
+  aiWins: integer("ai_wins").notNull().default(0),
+  lastPlayedAt: ts("last_played_at"),
+  updatedAt: updatedAt(),
+}, (t) => [primaryKey({ columns: [t.userId, t.gameId] }), index("gstats_rating_idx").on(t.gameId, t.rating), index("gstats_wins_idx").on(t.gameId, t.wins)]);
+
+/** المطابقة العشوائية: طلب بحث نشط واحد لكل مستخدم */
+export const matchmakingTickets = pgTable("matchmaking_tickets", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  gameId: uuid("game_id").notNull().references(() => games.id, { onDelete: "cascade" }),
+  mode: varchar("mode", { length: 8 }).notNull().default("1v1"),
+  partnerId: uuid("partner_id").references(() => users.id, { onDelete: "set null" }),
+  rating: integer("rating").notNull().default(1000),
+  status: varchar("status", { length: 10 }).notNull().default("searching"), // searching|matched|cancelled|expired
+  sessionId: uuid("session_id").references(() => gameSessions.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [index("mm_search_idx").on(t.gameId, t.mode, t.status, t.createdAt), uniqueIndex("mm_active_uq").on(t.userId).where(sql`${t.status} = 'searching'`)]);
+
+/** حظر من الألعاب تفرضه الإدارة (until فارغ = دائم) */
+export const gameBans = pgTable("game_bans", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  until: ts("until"),
+  reason: text("reason").notNull(),
+  bannedBy: uuid("banned_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+});
 
 export const achievements = pgTable("achievements", {
   id: id(),

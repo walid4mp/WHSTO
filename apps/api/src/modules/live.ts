@@ -51,8 +51,12 @@ export default async function liveRoutes(app: FastifyInstance) {
     socket.on("live:subscribe", async (p: { liveId?: string }) => {
       if (!p?.liveId || !/^[0-9a-f-]{36}$/.test(p.liveId)) return;
       const r = await role(p.liveId, uid);
-      const [l] = await db.select({ hostId: L.hostId }).from(L).where(eq(L.id, p.liveId));
-      if (l && (l.hostId === uid || (r && r !== "banned"))) socket.join(`live:${p.liveId}`);
+      const [l] = await db.select({ hostId: L.hostId, likeCount: L.likeCount }).from(L).where(eq(L.id, p.liveId));
+      if (!l || !(l.hostId === uid || (r && r !== "banned"))) return;
+      socket.join(`live:${p.liveId}`);
+      // لقطة فورية للمشترك نفسه: تحديث العدد عند انضمامه أُرسل قبل اشتراكه، فلا يراه إلا هكذا
+      socket.emit("live:viewers", { liveId: p.liveId, count: await viewerCount(p.liveId) });
+      socket.emit("live:likes", { liveId: p.liveId, total: l.likeCount });
     });
     socket.on("live:unsubscribe", (p: { liveId?: string }) => { if (p?.liveId) socket.leave(`live:${p.liveId}`); });
   });

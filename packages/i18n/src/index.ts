@@ -33,7 +33,7 @@ export const fmtDay = (d: string | Date, l: Locale) => new Intl.DateTimeFormat(t
 export function timeAgo(d: string | Date, t: (k: string) => string) {
   const s = Math.max(0, (Date.now() - new Date(d).getTime()) / 1000);
   if (s < 45) return t("common.now");
-  for (const [lim, div, u] of [[3600, 60, "m"], [86400, 3600, "h"], [604800, 86400, "d"], [Infinity, 604800, "w"]] as const) if (s < lim) return `${Math.floor(s / div)}${t(`time.${u}`)}`;
+  for (const [lim, div, u] of [[3600, 60, "m"], [86400, 3600, "h"], [604800, 86400, "d"], [Infinity, 604800, "w"]] as const) if (s < lim) return `${Math.max(1, Math.floor(s / div))}${t(`time.${u}`)}`; // بين 45 و60 ثانية: "1د" لا "0د"
   return "";
 }
 

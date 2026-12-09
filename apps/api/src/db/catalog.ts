@@ -28,6 +28,11 @@ const ACHIEVEMENTS: Array<[string, ReturnType<typeof L>, ReturnType<typeof L>, s
   ["first_post", L("أول منشور", "First post", "Première publication"), L("نشرت أول منشور لك", "You published your first post", "Vous avez publié votre première publication"), "pen", 20],
   ["first_game", L("لاعب جديد", "New player", "Nouveau joueur"), L("أنهيت أول لعبة", "Finished your first game", "Première partie terminée"), "gamepad", 10],
   ["first_win", L("أول فوز", "First win", "Première victoire"), L("فزت في أول مباراة", "Won your first match", "Premier match gagné"), "trophy", 50],
+  ["streak_5", L("خمسة متتالية", "Five in a row", "Cinq d'affilée"), L("فزت بخمس مباريات متتالية", "Won five matches in a row", "Cinq victoires consécutives"), "flame", 100],
+  ["matches_10", L("عشر مباريات", "Ten matches", "Dix matchs"), L("لعبت عشر مباريات ضد لاعبين حقيقيين", "Played ten matches against real players", "Dix matchs contre de vrais joueurs"), "gamepad", 40],
+  ["active_player", L("لاعب نشيط", "Active player", "Joueur actif"), L("لعبت 30 مباراة", "Played 30 matches", "30 matchs joués"), "zap", 80],
+  ["game_pro", L("محترف اللعبة", "Game pro", "Pro du jeu"), L("25 فوزاً في لعبة واحدة", "25 wins in a single game", "25 victoires dans un même jeu"), "medal", 150],
+  ["room_champion", L("بطل الغرفة", "Room champion", "Champion du salon"), L("صاحب أكثر الانتصارات في غرفة (10 على الأقل)", "Most wins in a room (at least 10)", "Le plus de victoires dans un salon (au moins 10)"), "crown", 150],
   ["competition_winner", L("بطل المسابقة", "Champion", "Champion"), L("حصلت على المركز الأول في مسابقة", "Took first place in a competition", "Première place dans un concours"), "crown", 200],
 ];
 const GAMES: Array<[string, ReturnType<typeof L>, number, number, number]> = [

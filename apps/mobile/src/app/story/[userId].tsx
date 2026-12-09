@@ -156,7 +156,7 @@ export default function StoryViewer() {
               {s.allowReplies !== false && (
                 <Row>
                   <TextInput value={reply} onChangeText={setReply} onFocus={() => setPaused(true)} onBlur={() => setPaused(false)} placeholder={t("stories.reply")} placeholderTextColor="rgba(255,255,255,0.6)" onSubmitEditing={sendReply} returnKeyType="send"
-                    style={{ flex: 1, height: 46, borderRadius: R.pill, borderWidth: 1, borderColor: "rgba(255,255,255,0.4)", paddingHorizontal: S(2), color: "#fff", fontFamily: FONT.regular, textAlign: rtl ? "right" : "left" }} />
+                    style={{ flex: 1, minWidth: 0, height: 46, borderRadius: R.pill, borderWidth: 1, borderColor: "rgba(255,255,255,0.4)", paddingHorizontal: S(2), color: "#fff", fontFamily: FONT.regular, textAlign: rtl ? "right" : "left" }} />
                   <Pressable onPress={sendReply} disabled={!reply.trim()} accessibilityRole="button" accessibilityLabel={t("common.send")} style={{ opacity: reply.trim() ? 1 : 0.5 }}>
                     <LinearGradient colors={G.primary} style={{ width: 46, height: 46, borderRadius: 23, alignItems: "center", justifyContent: "center" }}><Icon name="send" color="#fff" size={20} /></LinearGradient>
                   </Pressable>

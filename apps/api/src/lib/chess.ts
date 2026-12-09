@@ -18,7 +18,7 @@ export interface ChessState {
   lastMove: { from: number; to: number } | null;
   history: Record<string, number>;
 }
-interface Mv { from: number; to: number; promo?: string; ep?: boolean; castle?: "K" | "Q" }
+export interface Mv { from: number; to: number; promo?: string; ep?: boolean; castle?: "K" | "Q" }
 
 const START = "rnbqkbnrpppppppp" + " ".repeat(32) + "PPPPPPPPRNBQKBNR";
 const N_OFF = [[-2, -1], [-2, 1], [-1, -2], [-1, 2], [1, -2], [1, 2], [2, -1], [2, 1]];
@@ -50,7 +50,7 @@ export function attacked(b: Sq[], sq: number, by: number): boolean {
   return slide(DIAG, ["b", "q"]) || slide(ORTH, ["r", "q"]);
 }
 
-const kingSq = (b: Sq[], color: number) => b.indexOf(pc("k", color));
+export const kingSq = (b: Sq[], color: number) => b.indexOf(pc("k", color));
 
 function pseudo(s: ChessState, color: number): Mv[] {
   const b = s.board, out: Mv[] = [], enemy = 1 - color;
@@ -110,7 +110,7 @@ function pseudo(s: ChessState, color: number): Mv[] {
   return out;
 }
 
-function apply(s: ChessState, m: Mv): Pick<ChessState, "board" | "castling" | "ep" | "halfmove"> {
+export function apply(s: ChessState, m: Mv): Pick<ChessState, "board" | "castling" | "ep" | "halfmove"> {
   const b = [...s.board];
   const p = b[m.from]!, color = colorOf(p);
   let captured = b[m.to];

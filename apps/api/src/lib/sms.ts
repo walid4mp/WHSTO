@@ -1,4 +1,5 @@
 import { config, isProd } from "../config.js";
+import { AppError } from "./errors.js";
 
 /** مزوّد الرسائل القصيرة: Twilio عند توفر المفاتيح، وإلا سجل محلي في التطوير فقط */
 export const devSmsOutbox = new Map<string, string>();
@@ -11,10 +12,11 @@ export async function sendSms(to: string, code: string, locale = "ar") {
       headers: { Authorization: "Basic " + Buffer.from(`${sid}:${token}`).toString("base64"), "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ To: to, From: from, Body: body }),
     });
-    if (!res.ok) throw new Error("sms_delivery_failed");
+    if (!res.ok) { console.error(`[sms] delivery failed: HTTP ${res.status}`); throw new AppError(503, "sms_delivery_failed"); }
     return;
   }
-  if (isProd) throw new Error("sms_provider_not_configured");
+  // لا يوجد مزوّد رسائل قصيرة في الإنتاج: خطأ واضح بدل خطأ داخلي
+  if (isProd) throw new AppError(503, "sms_unavailable");
   devSmsOutbox.set(to, code);
   if (config.NODE_ENV === "development") console.log(`[sms:log] → ${to} | ${body}`);
 }

@@ -1,7 +1,7 @@
 import { lazy, Suspense, type ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "./lib/auth";
-import { I18nProvider } from "./lib/i18n";
+import { I18nProvider, useI18n } from "./lib/i18n";
 import { Loading, ToastProvider } from "./components/ui";
 import Layout from "./components/Layout";
 import { CmsPage, Landing, NotFound } from "./pages/Site";
@@ -36,18 +36,39 @@ const Admin = lazy(() => import("./pages/admin/Admin"));
 
 const Fallback = () => <main className="page"><Loading lines={2} /></main>;
 
+/** انتظار الجلسة: هيكل تحميل، وإن تعذّر الوصول إلى الخادم رسالة واضحة مع إعادة محاولة تلقائية (الحساب يبقى مسجلاً) */
+function SessionPending() {
+  const { connectError, connecting, retry } = useAuth();
+  const { t } = useI18n();
+  if (!connectError) return <Fallback />;
+  return (
+    <main className="page">
+      <div className="state" role="alert" aria-live="polite">
+        <div className="state-title">{t("mobile.connectFailed")}</div>
+        <div className="small">{t("mobile.connectFailedHint")}</div>
+        <button className="btn btn-primary" onClick={retry} disabled={connecting}>{connecting ? t("common.loading") : t("common.retry")}</button>
+      </div>
+    </main>
+  );
+}
+
 /** يتطلب تسجيل الدخول ووسيلة اتصال مؤكدة */
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, ready } = useAuth();
   const loc = useLocation();
-  if (!ready) return <Fallback />;
+  if (!ready) return <SessionPending />;
   if (!user) return <Navigate to={`/login?next=${encodeURIComponent(loc.pathname + loc.search)}`} replace />;
   if (!user.emailVerified && !user.phoneVerified) return <Navigate to="/verify" replace />;
   return <>{children}</>;
 }
+/** ينتظر معرفة الجلسة (مع رسالة الاتصال عند التعذر) ثم يعرض الصفحة */
+function AuthReady({ children }: { children: ReactNode }) {
+  const { ready } = useAuth();
+  return ready ? <>{children}</> : <SessionPending />;
+}
 function GuestOnly({ children }: { children: ReactNode }) {
   const { user, ready } = useAuth();
-  if (!ready) return <Fallback />;
+  if (!ready) return <SessionPending />;
   return user && (user.emailVerified || user.phoneVerified) ? <Navigate to="/home" replace /> : <>{children}</>;
 }
 
@@ -64,7 +85,7 @@ export default function App() {
                 <Route path="/login" element={<GuestOnly><Login /></GuestOnly>} />
                 <Route path="/register" element={<GuestOnly><Register /></GuestOnly>} />
                 <Route path="/forgot" element={<GuestOnly><Forgot /></GuestOnly>} />
-                <Route path="/verify" element={<Verify />} />
+                <Route path="/verify" element={<AuthReady><Verify /></AuthReady>} />
                 <Route path="/admin/*" element={<RequireAuth><Admin /></RequireAuth>} />
                 <Route element={<RequireAuth><Layout /></RequireAuth>}>
                   <Route path="/home" element={<Home />} />

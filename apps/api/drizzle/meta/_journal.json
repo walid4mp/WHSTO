@@ -57,6 +57,34 @@
       "when": 1796721428311,
       "tag": "0007_voice_rooms",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796775645431,
+      "tag": "0008_session_refresh_grace",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796815190912,
+      "tag": "0009_upload_idempotency",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796816489179,
+      "tag": "0010_media_purpose",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796818903831,
+      "tag": "0011_game_rooms",
+      "breakpoints": true
     }
   ]
 }

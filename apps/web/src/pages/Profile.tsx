@@ -2,13 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useI18n } from "../lib/i18n";
 import { useAuth } from "../lib/auth";
-import { api, upload, ApiError } from "../lib/api";
+import { api, ApiError } from "../lib/api";
 import { errorText } from "../lib/errors";
 import { fmtNum } from "../lib/format";
 import Feed from "../components/Feed";
 import { Avatar, Empty, ErrorState, Field, Loading, Modal, Verified, useAsync, useToast } from "../components/ui";
 import { Icon } from "../components/Icon";
-import { waitReady } from "../components/Composer";
+import { checkFile, uploadReady } from "../lib/uploads";
 
 type P = Record<string, any>;
 function EditProfile({ p, onClose, onSaved }: { p: P; onClose: () => void; onSaved: () => void }) {
@@ -22,19 +22,23 @@ function EditProfile({ p, onClose, onSaved }: { p: P; onClose: () => void; onSav
   useEffect(() => () => { if (coverPreview) URL.revokeObjectURL(coverPreview); }, [coverPreview]);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pct, setPct] = useState<number | null>(null);
   const save = async () => {
     setBusy(true); setErr(null);
     try {
+      // فحص الصورة قبل رفعها (النوع والحجم) برسالة واضحة
+      for (const f of [avatar, cover]) { const bad = f ? await checkFile(f, "avatar") : null; if (bad) throw bad; }
       let avatarMediaId: string | undefined;
-      if (avatar) { const u = await upload(avatar, { purpose: "avatar" }); await waitReady(u.media.id); avatarMediaId = u.media.id; }
+      if (avatar) { avatarMediaId = (await uploadReady(avatar, { purpose: "avatar" }, { onProgress: setPct })).id; setPct(null); }
       let coverMediaId: string | null | undefined = removeCover ? null : undefined;
-      if (cover) { const u = await upload(cover, { purpose: "avatar" }); await waitReady(u.media.id); coverMediaId = u.media.id; }
+      if (cover) { coverMediaId = (await uploadReady(cover, { purpose: "avatar" }, { onProgress: setPct })).id; setPct(null); }
       await api("/me/profile", { method: "PATCH", body: { displayName: f.displayName, bio: f.bio, website: f.website || null, isPrivate: f.isPrivate, ...(avatarMediaId ? { avatarMediaId } : {}), ...(coverMediaId !== undefined ? { coverMediaId } : {}) } });
       await reload(); onSaved(); onClose();
-    } catch (e) { setErr(errorText(e, t)); } finally { setBusy(false); }
+    } catch (e) { setErr(errorText(e, t)); } finally { setBusy(false); setPct(null); }
   };
   return (
     <Modal title={t("profile.editProfile")} onClose={onClose}>
+      {pct !== null && <div className="small muted" role="status" style={{ marginBottom: 8 }}>{pct < 1 ? t("upload.uploading", { p: Math.round(pct * 100) }) : t("upload.processing")}</div>}
       {err && <div className="alert alert-error" style={{ marginBottom: 16 }}>{err}</div>}
       <Field label={t("profile.cover")}>
         <div style={{ aspectRatio: "3 / 1", borderRadius: "var(--r-md)", background: coverPreview ? `url(${coverPreview}) center/cover` : !removeCover && p.coverUrl ? `url(${p.coverUrl}) center/cover` : "var(--grad-brand)", marginBottom: 8 }} />

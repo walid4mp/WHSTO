@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { FlatList, Pressable, StyleSheet, View, useWindowDimensions, type ListViewToken } from "react-native";
 import { router, useIsFocused } from "expo-router";
 import { useBottomTabBarHeight } from "expo-router/tabs";
-import { api } from "../../lib/api";
+import { api, isTransientError, onReconnected } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import { errorText } from "../../lib/errors";
 import { fmtNum } from "@whsto/i18n";
@@ -35,6 +35,10 @@ export default function Reels() {
     } catch (e) { setError(e); setState("error"); }
   }, []);
   useEffect(() => { load(0); }, [load]);
+  // تعثّر التحميل بسبب الشبكة؟ يُعاد تلقائياً حين يعود الاتصال (من حيث توقف)
+  const stalled = state === "error" && isTransientError(error);
+  const hasItems = items.length > 0;
+  useEffect(() => (stalled ? onReconnected(() => { if (hasItems && page != null) void load(page); else { setState("loading"); void load(0); } }) : undefined), [stalled, hasItems, page, load]);
 
   const flushView = useCallback((completed = false) => {
     const s = started.current;

@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Switch, TextInput, View } from "react-native";
 import { router } from "expo-router";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
-import { api, uploadUri, waitReady, type MediaRef } from "../lib/api";
+import { abs, api } from "../lib/api";
+import { useUploads } from "../lib/useUploads";
+import { uuid } from "../lib/uuid";
 import { useI18n } from "../lib/i18n";
 import { errorText } from "../lib/errors";
 import { C, FONT, R, S } from "../lib/theme";
@@ -22,42 +24,55 @@ export default function NewStory() {
   const [mode, setMode] = useState<Mode>("text");
   const [text, setText] = useState("");
   const [bg, setBg] = useState(BACKGROUNDS[0]);
-  const [media, setMedia] = useState<{ uri: string; kind: "image" | "video"; ref?: MediaRef; state: "uploading" | "ready" | "error" } | null>(null);
+  const up = useUploads("story", { max: 1 });
+  const media = up.items[0];
   const [audience, setAudience] = useState<(typeof AUDIENCES)[number]>("followers");
   const [allowReplies, setAllowReplies] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
+  const draftKey = useRef(uuid());
 
-  const pick = async () => {
+  const pick = async (source: "gallery" | "camera" = "gallery") => {
     setErr(null);
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) { setErr(t("mobile.photosDenied")); return; }
-    const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images", "videos"], quality: 0.9, videoMaxDuration: 60, allowsEditing: Platform.OS !== "web", aspect: [9, 16] });
-    if (res.canceled) return;
-    const a = res.assets[0];
-    const kind = a.type === "video" ? "video" : "image";
-    setMedia({ uri: a.uri, kind, state: "uploading" });
-    try {
-      const up = await uploadUri({ uri: a.uri, name: a.fileName ?? `story.${kind === "video" ? "mp4" : "jpg"}`, type: a.mimeType ?? (kind === "video" ? "video/mp4" : "image/jpeg") }, { purpose: "story" });
-      const ready = await waitReady(up.media.id);
-      setMedia({ uri: a.uri, kind, ref: ready, state: "ready" });
-    } catch (e) { setMedia((m) => (m ? { ...m, state: "error" } : m)); setErr(errorText(e, t)); }
+    let res: ImagePicker.ImagePickerResult;
+    if (source === "camera") {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) { setErr(t("upload.cameraDenied")); return; }
+      res = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 0.9 });
+    } else {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) { setErr(t("mobile.photosDenied")); return; }
+      res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images", "videos"], quality: 0.9, allowsEditing: Platform.OS !== "web", aspect: [9, 16] });
+    }
+    if (res.canceled || !res.assets?.length) return;
+    // فيديو أطول من 60 ثانية أو ملف كبير أو نوع غير مدعوم: السبب يظهر قبل أي رفع
+    const bad = await up.add(res.assets.slice(0, 1), true);
+    if (bad) setErr(errorText(bad, t));
   };
 
+  // القصة لا تُنشر إلا بعد أن يُحفظ ملفها ويُجهَّز في الخادم
   const canPublish = mode === "text" ? !!text.trim() : media?.state === "ready";
   const publish = async () => {
-    if (!canPublish) return;
+    if (!canPublish || submitting.current) return;
+    submitting.current = true;
     setBusy(true); setErr(null);
     try {
       const body = mode === "text"
-        ? { type: "text", text: text.trim(), background: bg, audience, allowReplies }
-        : { type: media!.kind, mediaId: media!.ref!.id, text: text.trim() || undefined, audience, allowReplies };
+        ? { type: "text", text: text.trim(), background: bg, audience, allowReplies, clientKey: draftKey.current }
+        : { type: media!.media!.kind, mediaId: media!.media!.id, text: text.trim() || undefined, audience, allowReplies, clientKey: draftKey.current };
       await api("/stories", { body });
+      up.reset();
+      draftKey.current = uuid();
       await fetchStories().catch(() => {});
       toast(t("stories.published"));
       router.back();
-    } catch (e) { setErr(errorText(e, t)); } finally { setBusy(false); }
+    } catch (e) { setErr(errorText(e, t)); } finally { submitting.current = false; setBusy(false); }
   };
+  const busyUpload = media && (media.state === "preparing" || media.state === "uploading" || media.state === "processing");
+  const stateLabel = !media ? "" : media.state === "uploading" ? t("upload.uploading", { p: Math.round(media.progress * 100) })
+    : media.state === "preparing" ? t("upload.preparing") : media.state === "processing" ? t("upload.processing") : media.state === "error" ? t("upload.failed") : "";
+  const preview = media?.file.kind === "image" ? media.file.uri : abs(media?.media?.urls?.poster);
 
   return (
     <Screen>
@@ -73,11 +88,19 @@ export default function NewStory() {
                 style={{ color: "#fff", fontSize: 24, lineHeight: 34, fontFamily: FONT.bold, textAlign: "center", padding: S(2), width: "100%" }} accessibilityLabel={t("stories.write")} />
             ) : media ? (
               <>
-                <Image source={{ uri: media.uri }} style={{ position: "absolute", top: 0, bottom: 0, start: 0, end: 0 }} contentFit="cover" />
-                {media.state === "uploading" && <View style={{ backgroundColor: C.overlay, padding: S(1), borderRadius: R.sm }}><Txt style={{ color: "#fff" }}>{t("feed.processing")}</Txt></View>}
+                {preview ? <Image source={{ uri: preview }} style={{ position: "absolute", top: 0, bottom: 0, start: 0, end: 0 }} contentFit="cover" />
+                  : <Icon name="video" size={44} color={C.muted} />}
+                {media.file.kind === "video" && <View style={{ position: "absolute", top: S(1), start: S(1), backgroundColor: "#0008", borderRadius: 12, padding: 4 }}><Icon name="play" size={14} color="#fff" fill /></View>}
+                {(busyUpload || media.state === "error") && (
+                  <View style={{ position: "absolute", bottom: S(1.5), start: S(1.5), end: S(1.5), backgroundColor: C.overlay, padding: S(1), borderRadius: R.sm, gap: 6 }}>
+                    <Txt style={{ color: media.state === "error" ? C.danger : "#fff", textAlign: "center" }}>{stateLabel}</Txt>
+                    {busyUpload && <View style={{ height: 4, borderRadius: 2, backgroundColor: "#fff3", overflow: "hidden" }}><View style={{ height: 4, width: `${media.state === "processing" ? 100 : Math.max(4, Math.round(media.progress * 100))}%`, backgroundColor: media.state === "processing" ? C.gold : C.purple }} /></View>}
+                    {media.state === "error" && <Button small kind="secondary" icon="refresh" title={t("upload.retry")} onPress={() => up.retry(media.key)} />}
+                  </View>
+                )}
               </>
             ) : (
-              <Pressable onPress={pick} accessibilityRole="button" style={{ alignItems: "center", gap: S(1) }}>
+              <Pressable onPress={() => pick("gallery")} accessibilityRole="button" style={{ alignItems: "center", gap: S(1) }}>
                 <Icon name="image" size={40} color={C.violet} /><Txt variant="muted">{t("feed.addMedia")}</Txt>
               </Pressable>
             )}
@@ -95,7 +118,13 @@ export default function NewStory() {
             </View>
           ) : (
             <>
-              {media && <Button kind="secondary" icon="image" title={t("feed.addMedia")} onPress={pick} />}
+              {media?.state === "error" && <Notice text={errorText(media.error, t)} />}
+              <Row style={{ flexWrap: "wrap" }}>
+                <Button kind="secondary" icon="image" title={t("feed.addMedia")} onPress={() => pick("gallery")} />
+                {Platform.OS !== "web" && <Button kind="secondary" icon="camera" title={t("upload.camera")} onPress={() => pick("camera")} />}
+                {busyUpload && <Button kind="ghost" icon="x" title={t("upload.cancel")} onPress={() => up.remove(media!.key)} />}
+              </Row>
+              <Txt variant="faint">{t("upload.storyVideoHint")}</Txt>
               <TextInput value={text} onChangeText={setText} placeholder={t("stories.write")} placeholderTextColor={C.faint} maxLength={500}
                 style={{ minHeight: 48, borderRadius: R.md, borderWidth: 1, borderColor: C.border, backgroundColor: C.surface, color: C.text, paddingHorizontal: S(1.5), fontFamily: FONT.regular, textAlign: rtl ? "right" : "left" }} />
             </>
@@ -112,7 +141,7 @@ export default function NewStory() {
             <Switch value={allowReplies} onValueChange={setAllowReplies} trackColor={{ true: C.purple, false: C.surface3 }} thumbColor="#fff" />
           </Row>
           {err && <Notice text={err} />}
-          <Button full title={t("stories.publish")} icon="send" loading={busy} disabled={!canPublish || busy} onPress={publish} />
+          <Button full title={mode === "media" && busyUpload ? t("upload.uploadingFiles") : t("stories.publish")} icon="send" loading={busy} disabled={!canPublish || busy} onPress={publish} />
         </ScrollView>
       </KeyboardAvoidingView>
     </Screen>

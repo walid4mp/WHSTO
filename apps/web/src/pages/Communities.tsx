@@ -120,11 +120,20 @@ export function CommunityView() {
       {!isMember ? <Empty icon="lock" title={c.isPrivate ? t("communities.privateNotice") : (c.description || t("communities.joinToSee"))} /> : (
         <div className="community-layout">
           <nav className="card community-channels" aria-label={t("communities.channels")}>
-            <div className="xs faint bold" style={{ marginBottom: 8 }}>{t("communities.channels")}</div>
-            {channels.map((ch) => (
-              <button key={ch.id} className={`navlink ${current?.id === ch.id ? "active" : ""}`} onClick={() => nav(`/c/${id}/${ch.id}`)}>
-                <Icon name={chIcon(ch.type)} size={18} /><span className="grow ellipsis">{ch.name}</span>{ch.voice.length > 0 && <span className="badge badge-success">{ch.voice.length}</span>}
-              </button>
+            {/* القنوات مجمّعة حسب القسم بترتيب ظهورها، كما في التطبيق */}
+            {channels.reduce<{ category: string | null; items: Channel[] }[]>((acc, ch) => {
+              const g = acc.find((x) => x.category === ch.category);
+              if (g) g.items.push(ch); else acc.push({ category: ch.category, items: [ch] });
+              return acc;
+            }, []).map((g) => (
+              <div key={g.category ?? "-"} className="channel-group" role="group" aria-label={g.category ?? t("communities.channels")}>
+                <div className="channel-group-title xs faint bold">{g.category ?? t("communities.channels")}</div>
+                {g.items.map((ch) => (
+                  <button key={ch.id} className={`navlink ${current?.id === ch.id ? "active" : ""}`} onClick={() => nav(`/c/${id}/${ch.id}`)}>
+                    <Icon name={chIcon(ch.type)} size={18} /><span className="grow ellipsis">{ch.name}</span>{ch.voice.length > 0 && <span className="badge badge-success">{ch.voice.length}</span>}
+                  </button>
+                ))}
+              </div>
             ))}
           </nav>
           <section className="card community-main">

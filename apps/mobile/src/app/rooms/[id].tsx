@@ -8,7 +8,7 @@ import { useAuth } from "../../lib/auth";
 import { confirmAction } from "../../lib/confirm";
 import { errorText } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
-import { getSocket } from "../../lib/realtime";
+import { getSocket, holdSocket } from "../../lib/realtime";
 import { useAsync } from "../../lib/useAsync";
 import { useRtc } from "../../lib/useRtc";
 import { C, R, S, glow, hexA } from "../../lib/theme";
@@ -31,6 +31,8 @@ export default function RoomScreen() {
   const toast = useToast();
   const ins = useSafeAreaInsets();
   const { width } = useWindowDimensions();
+  // الغرفة الصوتية تبقى متصلة حين ينتقل التطبيق إلى الخلفية
+  useEffect(() => holdSocket(), []);
   const first = useAsync(() => api<RoomDetail>(`/rooms/${id}`), [id]);
   const [snap, setSnap] = useState<Snap | null>(null);
   const [me, setMe] = useState<RoomMe | null>(null);
@@ -58,6 +60,14 @@ export default function RoomScreen() {
       setRtcMissing(!r.rtc);
       setJoinErr(null);
     } catch (e) { setJoinErr(e); }
+  };
+  // بعد فشل الاتصال الصوتي: انضمام جديد يعطي رمزاً جديداً (صلاحية رمز الغرفة 10 دقائق) فيُعاد الاتصال به
+  const retryVoice = async () => {
+    try {
+      const r = await api<RoomDetail & { rtc: Rtc | null }>(`/rooms/${id}/join`, { body: {} });
+      setSnap({ room: r.room, members: r.members, games: r.games }); setMe(r.me);
+      setRtc(r.rtc); setRtcMissing(!r.rtc);
+    } catch (e) { toast(errorText(e, t)); }
   };
 
   useEffect(() => {
@@ -150,7 +160,7 @@ export default function RoomScreen() {
   const status = rtcMissing ? { text: t("errors.rtc_not_configured"), color: C.gold }
     : voice.state === "connected" ? { text: t("rooms.connected"), color: C.success }
     : voice.state === "reconnecting" ? { text: t("rooms.reconnecting"), color: C.gold }
-    : voice.state === "error" ? { text: t("common.error"), color: C.danger } : { text: t("rooms.connecting"), color: C.muted };
+    : voice.state === "error" ? { text: t("rtc.failed"), color: C.danger } : { text: t("rooms.connecting"), color: C.muted };
 
   const roomActions: SheetAction[] = [
     ...(!r.isPrivate || canModerate ? [{ label: t("rooms.inviteFriend"), icon: "plus", onPress: () => setSheet("invite") }] : []),
@@ -168,6 +178,7 @@ export default function RoomScreen() {
           <Row gap={1} accessibilityLiveRegion="polite">
             <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: status.color }} />
             <Txt variant="small" style={{ color: status.color, flex: 1 }}>{status.text}</Txt>
+            {voice.state === "error" && <Button small kind="secondary" title={t("common.retry")} icon="refresh" onPress={retryVoice} />}
             <Row gap={0.5}><Icon name="headphones" size={16} color={C.muted} /><Txt variant="muted">{t("rooms.present", { n: r.present })}</Txt></Row>
           </Row>
         )}

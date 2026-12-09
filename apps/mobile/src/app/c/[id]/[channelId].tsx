@@ -7,7 +7,7 @@ import { api } from "../../../lib/api";
 import { errorText } from "../../../lib/errors";
 import { useI18n } from "../../../lib/i18n";
 import { useAsync } from "../../../lib/useAsync";
-import { getSocket } from "../../../lib/realtime";
+import { getSocket, holdSocket } from "../../../lib/realtime";
 import { VideoSurface, screenShareSupported } from "../../../lib/rtc";
 import { useRtc, type RtcPeer } from "../../../lib/useRtc";
 import { C, F, FONT, R, S } from "../../../lib/theme";
@@ -87,7 +87,7 @@ function ChannelChat({ channel }: { channel: Channel }) {
       )}
       <Row style={{ paddingHorizontal: S(2), paddingVertical: S(1), borderTopWidth: 1, borderTopColor: C.border, alignItems: "flex-end" }}>
         <TextInput value={body} onChangeText={setBody} placeholder={`#${channel.name}`} placeholderTextColor={C.faint} multiline maxLength={4000} accessibilityLabel={channel.name}
-          style={{ flex: 1, minHeight: 46, maxHeight: 120, borderRadius: R.lg, borderWidth: 1, borderColor: C.border, backgroundColor: C.surface, color: C.text, fontFamily: FONT.regular, fontSize: F.md, paddingHorizontal: S(1.5), paddingVertical: 11, textAlignVertical: "top" }} />
+          style={{ flex: 1, minWidth: 0, minHeight: 46, maxHeight: 120, borderRadius: R.lg, borderWidth: 1, borderColor: C.border, backgroundColor: C.surface, color: C.text, fontFamily: FONT.regular, fontSize: F.md, paddingHorizontal: S(1.5), paddingVertical: 11, textAlignVertical: "top" }} />
         <IconButton name="send" label={t("common.send")} onPress={send} disabled={!body.trim() || sending} filled />
       </Row>
     </KeyboardAvoidingView>
@@ -123,6 +123,8 @@ function VoiceChannel({ channel }: { channel: Channel }) {
   const [count, setCount] = useState(channel.voice.length);
   const joined = useRef<string | null>(null);
   const isVideo = channel.type === "video";
+  // القناة الصوتية تبقى متصلة حين ينتقل التطبيق إلى الخلفية
+  useEffect(() => holdSocket(), []);
   const rtc = useRtc(join ? { url: join.url, token: join.token } : null, { mic: !!join?.canSpeak && channel.type !== "stage", camera: false, speaker: true });
   useEffect(() => {
     const so = getSocket();
