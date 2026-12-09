@@ -56,6 +56,7 @@ function RootNav() {
         <Stack.Screen name="games/challenge" options={{ presentation: "modal" }} />
         <Stack.Screen name="games/reflex" />
         <Stack.Screen name="games/[id]" />
+        <Stack.Screen name="games/rooms/[id]" />
         <Stack.Screen name="rooms/index" />
         <Stack.Screen name="rooms/[id]" />
         <Stack.Screen name="call/[id]" options={{ animation: "slide_from_bottom", contentStyle: { backgroundColor: "#000" } }} />

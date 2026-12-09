@@ -20,7 +20,7 @@ export type Gift = { id: string; slug: string; name: Loc; category: string; pric
 export const giftIcon = (u?: string | null) => (!u ? undefined : /^https?:\/\//.test(u) ? u : `${WEB_URL}${u.startsWith("/") ? "" : "/"}${u}`);
 
 /** اختيار هدية وإرسالها — الخادم يتحقق من الرصيد ويمنع التكرار بمفتاح idempotency (نفس منطق الويب) */
-export function GiftPicker({ receiverId, liveId, postId, conversationId, voiceRoomId, onClose, onSent }: { receiverId: string; liveId?: string; postId?: string; conversationId?: string; voiceRoomId?: string; onClose: () => void; onSent?: (balance: number) => void }) {
+export function GiftPicker({ receiverId, liveId, postId, conversationId, voiceRoomId, gameRoomId, onClose, onSent }: { receiverId: string; liveId?: string; postId?: string; conversationId?: string; voiceRoomId?: string; gameRoomId?: string; onClose: () => void; onSent?: (balance: number) => void }) {
   const { t, locale } = useI18n();
   const toast = useToast();
   const gifts = useAsync(() => api<{ items: Gift[] }>("/gifts"), []);
@@ -36,7 +36,7 @@ export function GiftPicker({ receiverId, liveId, postId, conversationId, voiceRo
     if (!sel) return;
     setBusy(true); setErr(null);
     try {
-      const r = await api<{ balance: number }>("/gifts/send", { body: { giftId: sel.id, receiverId, quantity: qty, liveId, postId, conversationId, voiceRoomId, idempotencyKey: key } });
+      const r = await api<{ balance: number }>("/gifts/send", { body: { giftId: sel.id, receiverId, quantity: qty, liveId, postId, conversationId, voiceRoomId, gameRoomId, idempotencyKey: key } });
       toast(t("gifts.sent"));
       setKey(uuid());
       onSent?.(r.balance);

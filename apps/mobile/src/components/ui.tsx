@@ -139,7 +139,7 @@ export function Chip({ label, active, onPress, icon }: { label: string; active?:
     </Row>
   );
   return (
-    <Pressable onPress={onPress} accessibilityRole="tab" accessibilityState={{ selected: !!active }} style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}>
+    <Pressable onPress={onPress} accessibilityRole="tab" accessibilityState={{ selected: !!active }} aria-selected={!!active} style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}>
       {active ? <Gradient colors={G.primary} style={{ borderRadius: R.pill }}>{body}</Gradient> : <View style={{ borderRadius: R.pill, backgroundColor: C.surface2, borderWidth: 1, borderColor: C.border }}>{body}</View>}
     </Pressable>
   );

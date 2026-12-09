@@ -459,6 +459,29 @@ describe("نظام الألعاب الموحد", () => {
     void sb;
   });
 
+  it("16ب: نافذة التصنيف تتسع مع الانتظار، وسؤال المنتظر الدوري يطابق دون انتظار المهمة الدورية", async () => {
+    const a = await makeUser(), b = await makeUser();
+    await connect(a); await connect(b);
+    const [g] = await db.select({ id: schema.games.id }).from(schema.games).where(eq(schema.games.slug, "connect4"));
+    // فرق التصنيف 300 أكبر من النافذة الابتدائية (100)، فلا مطابقة فورية
+    await db.insert(schema.gameStats).values([{ userId: a.id, gameId: g.id, rating: 850 }, { userId: b.id, gameId: g.id, rating: 1150 }]);
+    const ta = await api("POST", "/matchmaking", { token: a.token, body: { game: "connect4" } });
+    expect(ta.body.ticket.status).toBe("searching");
+    const tb = await api("POST", "/matchmaking", { token: b.token, body: { game: "connect4" } });
+    expect(tb.body.ticket.status).toBe("searching");
+    expect((await api("GET", "/matchmaking", { token: a.token })).body.ticket.status).toBe("searching");
+    // بعد 25 ثانية من الانتظار تصبح النافذة 100 + 250 = 350 فتشمل الفرق
+    await db.update(schema.matchmakingTickets).set({ createdAt: new Date(Date.now() - 25_000) }).where(eq(schema.matchmakingTickets.id, ta.body.ticket.id));
+    const r = (await api("GET", "/matchmaking", { token: a.token })).body.ticket;
+    expect(r.status).toBe("matched");
+    expect(r.sessionId).toBeTruthy();
+    const rb = (await api("GET", "/matchmaking", { token: b.token })).body.ticket;
+    expect(rb).toMatchObject({ status: "matched", sessionId: r.sessionId });
+    const s = (await api("GET", `/game-sessions/${r.sessionId}`, { token: b.token })).body;
+    expect(s).toMatchObject({ kind: "match", rated: true });
+    expect(s.players.map((p: any) => p.id).sort()).toEqual([a.id, b.id].sort());
+  });
+
   it("19 + الإدارة: صلاحيات، مكافحة الغش، حظر من الألعاب، تعطيل لعبة، وإغلاق غرفة مخالفة", async () => {
     const owner = await makeUser(), x = await makeUser(), admin = await makeUser();
     await db.update(schema.users).set({ adminRole: "moderator" }).where(eq(schema.users.id, admin.id));

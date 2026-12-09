@@ -122,6 +122,15 @@ export default async function matchmakingRoutes(app: FastifyInstance) {
       await db.update(MM).set({ status: "expired" }).where(eq(MM.id, t.id));
       return { ticket: { ...t, status: "expired" } };
     }
+    if (t?.status === "searching") {
+      // نافذة التصنيف تتسع مع الانتظار: سؤال المنتظر الدوري يعيد محاولة المطابقة بدل انتظار المهمة الدورية (كل دقيقة)
+      const [g] = await db.select({ slug: G.slug }).from(G).where(eq(G.id, t.gameId));
+      if (g) {
+        await tryMatch(t.gameId, g.slug, t.mode as GameMode);
+        const [cur] = await db.select().from(MM).where(eq(MM.id, t.id));
+        return { ticket: cur ?? t };
+      }
+    }
     return { ticket: t ?? null };
   });
   app.delete("/matchmaking", { preHandler: requireAuth }, async (req) => {

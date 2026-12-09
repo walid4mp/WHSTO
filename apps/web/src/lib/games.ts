@@ -53,6 +53,9 @@ export function useServerOffset(serverNow: number | undefined) {
   return off;
 }
 
+/** أكبر عدد مقاعد تسمح به اللعبة في أي نمط (الحقل القديم maxPlayers يبقى 1 لألعاب الحفلات رغم أنها تُلعب حتى 8) */
+export const maxSeats = (g: GameInfo) => (g.meta ? Math.max(...Object.values(g.meta.seats).map((r) => r?.[1] ?? 0)) : g.maxPlayers);
+
 export const secondsLeft = (until: number | string | null | undefined, now: number) => {
   if (until === null || until === undefined) return null;
   const t = typeof until === "number" ? until : new Date(until).getTime();

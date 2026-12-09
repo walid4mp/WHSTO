@@ -15,10 +15,11 @@ const sqName = (i: number) => String.fromCharCode(97 + (i & 7)) + (8 - (i >> 3))
 const LIGHT = "#E6DDF7", DARK = "#6B4BC4";
 
 /** رقعة الشطرنج: التلميح من الحركات القانونية التي يرسلها الخادم، والخادم وحده يقبل الحركة */
-export function ChessBoard({ state, seat, canMove, onMove }: { state: ChessView; seat: number; canMove: boolean; onMove: (m: { from: string; to: string; promotion?: string }) => void }) {
+export function ChessBoard({ state, seat, canMove, onMove, maxWidth }: { state: ChessView; seat: number; canMove: boolean; onMove: (m: { from: string; to: string; promotion?: string }) => void; maxWidth?: number }) {
   const { t } = useI18n();
   const { width } = useWindowDimensions();
-  const size = Math.min(width - S(4), 480);
+  // maxWidth: عرض الحاوية الفعلي (داخل بطاقة الغرفة) بدل عرض الشاشة كله
+  const size = Math.min(maxWidth ?? width - S(4), 480);
   const cell = size / 8;
   const [sel, setSel] = useState<string | null>(null);
   const [promo, setPromo] = useState<{ from: string; to: string } | null>(null);

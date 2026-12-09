@@ -6,7 +6,7 @@ import { errorText } from "../lib/errors";
 import { useI18n, useLocalized } from "../lib/i18n";
 import { fmtDay, fmtNum } from "../lib/format";
 import { getSocket } from "../lib/realtime";
-import { loadGames, useNow, type AiLevel, type GameInfo, type GameMode, type Loc, type MatchView } from "../lib/games";
+import { loadGames, maxSeats, useNow, type AiLevel, type GameInfo, type GameMode, type Loc, type MatchView } from "../lib/games";
 import { Async, Empty, ErrorState, Field, Modal, Tabs, UserLine, useAsync, useToast } from "../components/ui";
 import { Icon } from "../components/Icon";
 import { MatchBoard, useMatch } from "../components/games/MatchBoard";
@@ -97,7 +97,7 @@ function GameList() {
                 <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
                   {f?.ai && <button className="btn btn-primary btn-sm" onClick={() => setModal({ kind: "ai", game: g })}><Icon name="spark" size={16} /> {t("gr.vsAi")}</button>}
                   {f?.matchmaking && <button className="btn btn-sm" onClick={() => setModal({ kind: "quick", game: g })}><Icon name="search" size={16} /> {t("gr.quickMatch")}</button>}
-                  {g.maxPlayers > 1 && <button className="btn btn-sm" onClick={() => setModal({ kind: "challenge", game: g })}><Icon name="users" size={16} /> {t("games.challenge")}</button>}
+                  {maxSeats(g) > 1 && <button className="btn btn-sm" onClick={() => setModal({ kind: "challenge", game: g })}><Icon name="users" size={16} /> {t("games.challenge")}</button>}
                   {f?.rooms && <button className="btn btn-sm" onClick={() => setModal({ kind: "room", game: g })}><Icon name="plus" size={16} /> {t("gr.createRoom")}</button>}
                   {f?.solo && g.slug !== "reflex" && <button className="btn btn-ghost btn-sm" disabled={busy === g.slug} onClick={() => solo(g)}>{t("gr.solo")}</button>}
                   {g.slug === "reflex" && <Link className="btn btn-ghost btn-sm" to="/games/play/reflex">{t("gr.solo")}</Link>}
@@ -161,7 +161,9 @@ function QuickMatchModal({ game, onClose }: { game: GameInfo; onClose: () => voi
   const [err, setErr] = useState<string | null>(null);
   const now = useNow(1000);
   const searching = ticket?.status === "searching";
-  const go = (sid: string) => { onClose(); nav(`/games/session/${sid}`); };
+  // الحدث اللحظي والسؤال الدوري قد يصلان معاً: تُفتح المباراة مرة واحدة فقط
+  const went = useRef(false);
+  const go = (sid: string) => { if (went.current) return; went.current = true; onClose(); nav(`/games/session/${sid}`); };
   useEffect(() => {
     if (!searching) return;
     const so = getSocket();

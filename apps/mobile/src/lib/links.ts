@@ -15,6 +15,7 @@ export function notificationHref(n: NotifLike): Href | null {
     case "post": return `/post/${id}`;
     case "conversation": return `/chat/${id}`;
     case "game_session": return `/games/${id}`;
+    case "game_room": return `/games/rooms/${id}`;
     case "voice_room": return `/rooms/${id}`;
     case "call": return `/call/${id}`;
     case "live": return `/live/${id}`;
