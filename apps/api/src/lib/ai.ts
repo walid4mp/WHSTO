@@ -116,11 +116,11 @@ export async function listGeminiModels(force = false): Promise<GeminiModelInfo[]
 
 const EXCLUDE = /(image|tts|audio|live|embed|native|vision|robotics|computer|thinking|exp|learnlm|gemma|aqa|nano|veo|imagen|search|customtools)/i;
 /**
- * يختار نموذج Gemini من القائمة المتاحة (دالة صافية قابلة للاختبار):
- * GEMINI_MODEL إن وُجد → أحدث Flash مستقر → Flash-Lite مستقر → أحدث Flash تجريبي (preview) → gemini-flash-latest → Pro.
+ * يرتّب نماذج Gemini النصية المتاحة حسب الأفضلية (دالة صافية قابلة للاختبار):
+ * GEMINI_MODEL إن وُجد → Flash مستقر (الأحدث أولاً) → Flash-Lite مستقر → Flash تجريبي → gemini-flash-latest → Pro.
+ * يُستخدم الأول، والبقية بدائل تلقائية عند الضغط أو انتهاء المهلة.
  */
-export function pickGeminiModel(ids: string[], preferred?: string | null): string | null {
-  if (preferred && preferred !== AUTO_MODEL && ids.includes(preferred)) return preferred;
+export function rankGeminiModels(ids: string[], preferred?: string | null): string[] {
   type C = { id: string; v: number; tier: "flash" | "flash-lite" | "pro"; stable: boolean };
   const cands: C[] = [];
   for (const id of ids) {
@@ -132,24 +132,33 @@ export function pickGeminiModel(ids: string[], preferred?: string | null): strin
     if (!stable && !/^preview(?:-[\d-]+)?$/.test(suffix)) continue;
     cands.push({ id, v: parseFloat(m[1]), tier: m[2] as C["tier"], stable });
   }
-  const best = (tier: C["tier"], stable: boolean) =>
-    cands.filter((c) => c.tier === tier && c.stable === stable).sort((a, b) => b.v - a.v || a.id.length - b.id.length)[0]?.id;
-  return best("flash", true) ?? best("flash-lite", true) ?? best("flash", false)
-    ?? (ids.includes("gemini-flash-latest") ? "gemini-flash-latest" : undefined)
-    ?? best("pro", true) ?? best("flash-lite", false) ?? best("pro", false)
-    ?? ids.find((i) => /^gemini-.*flash/.test(i) && !EXCLUDE.test(i)) ?? null;
+  const group = (tier: C["tier"], stable: boolean) =>
+    cands.filter((c) => c.tier === tier && c.stable === stable).sort((a, b) => b.v - a.v || a.id.length - b.id.length).map((c) => c.id);
+  const out = [
+    ...(preferred && preferred !== AUTO_MODEL && ids.includes(preferred) ? [preferred] : []),
+    ...group("flash", true), ...group("flash-lite", true), ...group("flash", false),
+    ...(ids.includes("gemini-flash-latest") ? ["gemini-flash-latest"] : []),
+    ...group("pro", true), ...group("flash-lite", false), ...group("pro", false),
+  ];
+  if (!out.length) { const any = ids.find((i) => /^gemini-.*flash/.test(i) && !EXCLUDE.test(i)); if (any) out.push(any); }
+  return [...new Set(out)];
 }
+export const pickGeminiModel = (ids: string[], preferred?: string | null) => rankGeminiModels(ids, preferred)[0] ?? null;
 
-let resolvedModel: string | null = null;
-export async function resolveGeminiModel(requested?: string | null, force = false): Promise<string> {
+/** نموذج مضغوط أو بطيء يُتجاوز مؤقتاً فلا ينتظر كل طلب مهلته من جديد */
+const modelDown = new Map<string, number>();
+export async function geminiCandidates(requested?: string | null, force = false): Promise<string[]> {
   const want = requested && requested !== AUTO_MODEL && !requested.startsWith("claude") ? requested : config.GEMINI_MODEL ?? null;
-  if (!force && resolvedModel && (!want || want === resolvedModel)) return resolvedModel;
   const models = (await listGeminiModels(force)).filter((m) => m.methods.includes("generateContent"));
-  const pick = pickGeminiModel(models.map((m) => m.id), want);
-  if (!pick) throw unavailable("ai_model_unavailable", "No Gemini text model is available for this key");
-  if (want && pick !== want) console.warn(`[ai] requested Gemini model "${want}" is not available; using "${pick}"`);
-  resolvedModel = pick;
-  return pick;
+  const ranked = rankGeminiModels(models.map((m) => m.id), want);
+  if (!ranked.length) throw unavailable("ai_model_unavailable", "No Gemini text model is available for this key");
+  if (want && ranked[0] !== want) console.warn(`[ai] requested Gemini model "${want}" is not available; using "${ranked[0]}"`);
+  const now = Date.now();
+  const up = ranked.filter((id) => (modelDown.get(id) ?? 0) <= now);
+  return up.length ? [...up, ...ranked.filter((id) => !up.includes(id))] : ranked;
+}
+export async function resolveGeminiModel(requested?: string | null, force = false): Promise<string> {
+  return (await geminiCandidates(requested, force))[0];
 }
 
 /** إعداد "التفكير": يُقلَّل لسرعة الرد وكلفته، مع هامش للطول حتى لا يأتي الرد فارغاً */
@@ -163,7 +172,7 @@ function thinkingFor(model: string): { thinkingConfig?: Record<string, unknown>;
 const BLOCK_REASONS = new Set(["SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION", "IMAGE_SAFETY", "OTHER"]);
 type GenResult = { text: string; model: string; input: number; output: number; blocked: boolean; finish?: string };
 
-async function geminiGenerate(model: string, system: string, messages: AiMessage[], maxOutputTokens: number): Promise<GenResult> {
+async function geminiGenerate(model: string, system: string, messages: AiMessage[], maxOutputTokens: number, timeoutMs = 25_000): Promise<GenResult> {
   const t = thinkingFor(model);
   const body = (withThinking: boolean) => JSON.stringify({
     ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
@@ -172,10 +181,10 @@ async function geminiGenerate(model: string, system: string, messages: AiMessage
   });
   let j: any;
   try {
-    j = await geminiFetch(`/models/${encodeURIComponent(model)}:generateContent`, { method: "POST", body: body(true) });
+    j = await geminiFetch(`/models/${encodeURIComponent(model)}:generateContent`, { method: "POST", body: body(true), timeoutMs });
   } catch (e) {
     // نموذج لا يقبل إعداد التفكير المرسل: نعيد المحاولة بدونه
-    if (e instanceof GeminiError && e.status === 400 && /thinking/i.test(e.message) && t.thinkingConfig) j = await geminiFetch(`/models/${encodeURIComponent(model)}:generateContent`, { method: "POST", body: body(false) });
+    if (e instanceof GeminiError && e.status === 400 && /thinking/i.test(e.message) && t.thinkingConfig) j = await geminiFetch(`/models/${encodeURIComponent(model)}:generateContent`, { method: "POST", body: body(false), timeoutMs });
     else throw e;
   }
   const cand = j?.candidates?.[0];
@@ -213,24 +222,37 @@ export async function runAi(o: { feature: AiFeature; userId: string | null; mess
   const messages = o.messages.filter((m) => m.content.trim()).map((m) => ({ role: m.role, content: m.content.slice(0, 16000) }));
 
   if (provider === "gemini") {
-    let model = await resolveGeminiModel(s.model).catch((e) => { throw e instanceof GeminiError ? mapGeminiError(e) : e; });
+    const models = await geminiCandidates(s.model).catch((e) => { throw e instanceof GeminiError ? mapGeminiError(e) : e; });
+    // النموذج الأول، ثم بديلان عند الضغط (503/500) أو انتهاء المهلة أو حد الحصة (429، فالحصة لكل نموذج)؛ المجموع أقل من 70 ثانية
+    const plan = models.slice(0, 3).map((m, i) => ({ model: m, timeoutMs: i === 0 ? 25_000 : 18_000 }));
     let r: GenResult | null = null;
-    for (let attempt = 0; attempt < 3 && !r; attempt++) {
+    let last: GeminiError | null = null;
+    let used = plan[0].model;
+    for (const step of plan) {
+      used = step.model;
       try {
-        r = await geminiGenerate(model, system, messages, s.maxOutputTokens);
+        r = await geminiGenerate(step.model, system, messages, s.maxOutputTokens, step.timeoutMs);
+        modelDown.delete(step.model);
+        break;
       } catch (e) {
         if (!(e instanceof GeminiError)) throw e;
-        const retryable = e.status === 404 || e.status === 500 || e.status === 503 || e.apiStatus === "NETWORK";
-        if (attempt < 2 && retryable) {
-          if (e.status === 404) model = await resolveGeminiModel(null, true); // النموذج أُزيل: نعيد الاختيار
-          else await new Promise((res) => setTimeout(res, 1200 * (attempt + 1)));
+        last = e;
+        const overloaded = e.status === 500 || e.status === 503 || e.status === 504 || e.apiStatus === "TIMEOUT" || e.apiStatus === "NETWORK";
+        if (e.status === 404) { await listGeminiModels(true).catch(() => {}); continue; } // أُزيل النموذج
+        if (overloaded || e.status === 429) {
+          modelDown.set(step.model, Date.now() + (e.status === 429 ? 60_000 : 10 * 60_000));
+          console.warn(`[ai] Gemini ${step.model} ${e.status || e.apiStatus}; trying the next model`);
           continue;
         }
-        await log({ userId: o.userId, feature: o.feature, provider, model, status: "error", error: `${e.status} ${e.apiStatus}: ${e.message}`.slice(0, 500), latencyMs: Date.now() - started });
-        throw mapGeminiError(e);
+        break; // مفتاح خاطئ أو طلب مرفوض: لا فائدة من نموذج آخر
       }
     }
-    const res = r!;
+    if (!r) {
+      const e = last ?? new GeminiError(0, "NETWORK", "no model answered");
+      await log({ userId: o.userId, feature: o.feature, provider, model: used, status: "error", error: `${e.status} ${e.apiStatus}: ${e.message}`.slice(0, 500), latencyMs: Date.now() - started });
+      throw mapGeminiError(e);
+    }
+    const res = r;
     await log({ userId: o.userId, feature: o.feature, provider, model: res.model.slice(0, 64), inputTokens: res.input, outputTokens: res.output, costMicros: 0, status: res.blocked ? "blocked" : res.text ? "ok" : "error", error: !res.text && !res.blocked ? `empty (${res.finish ?? "?"})` : null, latencyMs: Date.now() - started });
     if (res.blocked) throw badRequest("ai_refused");
     if (!res.text) throw unavailable("ai_empty_response");
@@ -269,8 +291,8 @@ export async function aiHealth(maxAgeMs = 10 * 60_000) {
   let body: Record<string, unknown>;
   if (provider === "gemini") {
     try {
-      const model = await resolveGeminiModel(null, true);
-      body = { provider, configured: true, ok: true, model, claudeConfigured: !!config.ANTHROPIC_API_KEY };
+      const ranked = await geminiCandidates(null, true);
+      body = { provider, configured: true, ok: true, model: ranked[0], fallbacks: ranked.slice(1, 3), claudeConfigured: !!config.ANTHROPIC_API_KEY };
     } catch (e) {
       body = { provider, configured: true, ok: false, error: e instanceof GeminiError ? `${e.status} ${e.apiStatus}` : (e as Error).message };
     }

@@ -60,6 +60,7 @@ export async function buildApp(opts: { logger?: boolean } = {}): Promise<Fastify
       storage: { driver: config.S3_BUCKET && config.S3_ACCESS_KEY_ID ? "s3" : "local_disk" },
       mail: await (await import("./lib/mailer.js")).mailHealth(),
       ai: await (await import("./lib/ai.js")).aiHealth(),
+      push: { android: await (await import("./lib/firebase.js")).fcmHealth() },
       time: new Date().toISOString(),
     };
     svcCache = { at: Date.now(), body };

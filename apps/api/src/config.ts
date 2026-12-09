@@ -58,6 +58,9 @@ const schema = z.object({
   APNS_PRODUCTION: z.enum(["true", "false"]).default("false"),
   // الذكاء الاصطناعي
   // الذكاء الاصطناعي: Gemini هو الأساسي، وClaude اختياري. GEMINI_MODEL اختياري (وإلا يُختار أحدث Flash متاح للمفتاح)
+  // Firebase Admin: حساب خدمة كنص JSON/Base64 أو مسار ملف؛ وإلا يُبحث عنه في Render Secret Files (/etc/secrets)
+  FIREBASE_SERVICE_ACCOUNT: z.string().optional(),
+  FIREBASE_SERVICE_ACCOUNT_FILE: z.string().optional(),
   GEMINI_API_KEY: z.string().optional(),
   GEMINI_MODEL: z.string().optional(),
   AI_PROVIDER: z.enum(["gemini", "anthropic"]).optional(),

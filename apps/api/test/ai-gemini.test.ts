@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.hoisted(() => { Object.assign(process.env, { GEMINI_API_KEY: "test-gemini-key", ANTHROPIC_API_KEY: "" }); });
 
 import { api, makeUser } from "./helpers.js";
-import { pickGeminiModel } from "../src/lib/ai.js";
+import { pickGeminiModel, rankGeminiModels } from "../src/lib/ai.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -36,6 +36,7 @@ describe("Gemini", () => {
     expect(pickGeminiModel(["gemini-3-flash-preview", "gemini-2.5-pro"])).toBe("gemini-3-flash-preview");
     expect(pickGeminiModel(["gemini-flash-latest", "gemini-2.5-pro"])).toBe("gemini-flash-latest");
     expect(pickGeminiModel(["text-embedding-004"])).toBeNull();
+    expect(rankGeminiModels(ids).slice(0, 5)).toEqual(["gemini-3.5-flash", "gemini-2.5-flash", "gemini-2.0-flash-001", "gemini-2.5-flash-lite", "gemini-9.9-flash-preview-01-2027"]);
   });
 
   it("المحادثة: الطلب يحمل المفتاح في الترويسة فقط، تعليمات النظام، ودور model للسياق السابق", async () => {
@@ -77,10 +78,13 @@ describe("Gemini", () => {
     expect(b.status).toBe(400);
     expect(b.body.error.code).toBe("ai_refused");
 
-    stubGemini((_c, n) => n === 1 ? new Response(JSON.stringify({ error: { code: 503, status: "UNAVAILABLE", message: "overloaded" } }), { status: 503 }) : ok("غروب ذهبي ✨"));
+    // النموذج الأول مضغوط (503) → يُجرَّب البديل التالي تلقائياً
+    const calls = stubGemini((_c, n) => n === 1 ? new Response(JSON.stringify({ error: { code: 503, status: "UNAVAILABLE", message: "overloaded" } }), { status: 503 }) : ok("غروب ذهبي ✨"));
     const c = await api("POST", "/ai/caption", { token: u.token, body: { description: "غروب" } });
     expect(c.status).toBe(200);
     expect(c.body.caption).toBe("غروب ذهبي ✨");
+    const gen = calls.filter((x) => x.url.includes(":generateContent")).map((x) => x.url.split("/models/")[1].split(":")[0]);
+    expect(gen).toEqual(["gemini-3.5-flash", "gemini-2.0-flash-001"]);
 
     stubGemini(() => new Response(JSON.stringify({ error: { code: 400, status: "INVALID_ARGUMENT", message: "API key not valid", details: [{ reason: "API_KEY_INVALID" }] } }), { status: 400 }));
     const d = await api("POST", "/ai/caption", { token: u.token, body: { description: "غروب" } });

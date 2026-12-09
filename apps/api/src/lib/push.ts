@@ -1,12 +1,14 @@
 import http2 from "node:http2";
 import { eq, inArray } from "drizzle-orm";
 import { importPKCS8, SignJWT } from "jose";
+import type { Message } from "firebase-admin/messaging";
 import { db, schema } from "../db/index.js";
 import { config } from "../config.js";
+import { messaging } from "./firebase.js";
 
 /**
  * إشعارات الهاتف الفورية:
- *  - Android: عبر Firebase Cloud Messaging HTTP v1 (يتطلب FCM_PROJECT_ID و GOOGLE_APPLICATION_CREDENTIALS).
+ *  - Android: عبر Firebase Admin SDK (حساب الخدمة من Secret Files أو FIREBASE_SERVICE_ACCOUNT — انظر lib/firebase.ts).
  *  - iOS: مباشرة عبر APNs HTTP/2 برمز JWT (يتطلب APNS_KEY_ID و APNS_TEAM_ID و APNS_PRIVATE_KEY و APPLE_BUNDLE_ID).
  * بدون إعداد المزوّد: لا يُرسل شيء لتلك المنصة (الإشعارات داخل التطبيق تبقى تعمل عبر Socket.IO).
  */
@@ -29,6 +31,11 @@ const LABELS: Record<string, Record<Loc, string>> = {
   live_battle: L("يتحداك في مبارزة بث", "challenged you to a stream battle", "vous défie en battle de direct"),
   call_missed: L("مكالمة فائتة", "missed call", "appel manqué"),
   call_incoming: L("يتصل بك الآن", "is calling you", "vous appelle"),
+  story_reply: L("ردّ على قصتك", "replied to your story", "a répondu à votre story"),
+  story_reaction: L("تفاعل مع قصتك", "reacted to your story", "a réagi à votre story"),
+  relationship: L("أرسل لك طلب ارتباط", "sent you a relationship request", "vous a envoyé une demande de relation"),
+  achievement: L("حصلت على إنجاز جديد", "You unlocked an achievement", "Vous avez débloqué un succès"),
+  announcement: L("إعلان جديد من WHSTO", "New announcement from WHSTO", "Nouvelle annonce de WHSTO"),
   room_invite: L("دعاك إلى غرفة صوتية", "invited you to a voice room", "vous a invité dans un salon vocal"),
   game_invite: L("دعاك إلى مباراة", "challenged you to a game", "vous a défié à un jeu"),
   recharge: L("تمت إضافة الرصيد إلى محفظتك", "Coins were added to your wallet", "Des pièces ont été ajoutées à votre portefeuille"),
@@ -43,6 +50,37 @@ export function buildPushContent(type: string, locale: string | null | undefined
   const label = (LABELS[type] ?? LABELS.other)[loc];
   return { title: "WHSTO", body: actorName ? `${actorName} ${label}` : label };
 }
+
+/** قنوات Android (يُنشئها التطبيق بنفس المعرّفات): المكالمات بأعلى أولوية، ثم الرسائل، ثم التفاعلات، ثم العام */
+export function androidChannel(type: string): "calls" | "messages" | "social" | "default" {
+  if (type === "call_incoming") return "calls";
+  if (type === "message" || type === "story_reply" || type === "call_missed") return "messages";
+  if (["follow", "follow_request", "like", "comment", "reply", "mention", "friend_request", "friend_accept", "gift_received", "story_reaction",
+    "relationship", "live_started", "live_invite", "live_guest_invite", "live_battle", "room_invite", "game_invite"].includes(type)) return "social";
+  return "default";
+}
+
+type PushInput = { id?: string; type: string; actorId?: string | null; entityType?: string | null; entityId?: string | null };
+/**
+ * رسالة FCM لجهاز Android. tag يجمع إشعارات المحادثة الواحدة/المكالمة الواحدة في إشعار واحد يُستبدل
+ * بدل تكديس نسخ مكررة، وTTL قصير للمكالمة (لا معنى لرنين يصل بعد دقائق).
+ */
+export function buildAndroidMessage(token: string, n: PushInput, content: { title: string; body: string }, data: Record<string, string>): Message {
+  const call = n.type === "call_incoming";
+  const tag = call ? `call:${n.entityId}` : n.type === "message" && n.entityId ? `conv:${n.entityId}` : n.id ? `n:${n.id}` : undefined;
+  return {
+    token, notification: content, data,
+    android: {
+      priority: "high",
+      ttl: call ? 30_000 : 2 * 86400_000,
+      ...(tag ? { collapseKey: tag.slice(0, 64) } : {}),
+      notification: { channelId: androidChannel(n.type), color: "#7652D6", sound: "default", defaultVibrateTimings: true, visibility: "private", ...(tag ? { tag } : {}) },
+    },
+  };
+}
+
+/** أخطاء تعني أن الرمز نفسه لم يعد صالحاً (التطبيق أُزيل أو الرمز تغيّر) — عندها يُحذف */
+const FCM_DEAD = new Set(["messaging/registration-token-not-registered", "messaging/invalid-registration-token"]);
 
 let apnsJwt: { token: string; at: number } | null = null;
 /** JWT لـ APNs (ES256) — صالح ساعة، نجدده كل 50 دقيقة */
@@ -81,7 +119,7 @@ export function fcmTokenIsDead(status: number, body: unknown): boolean {
   return status === 400 && /registration token/i.test(err.message ?? "");
 }
 
-export async function sendPush(userId: string, n: { id?: string; type: string; actorId?: string | null; entityType?: string | null; entityId?: string | null }) {
+export async function sendPush(userId: string, n: PushInput) {
   const tokens = await db.select().from(schema.pushTokens).where(eq(schema.pushTokens.userId, userId));
   if (!tokens.length) return;
   const [u] = await db.select({ locale: schema.users.locale }).from(schema.users).where(eq(schema.users.id, userId));
@@ -90,19 +128,17 @@ export async function sendPush(userId: string, n: { id?: string; type: string; a
   const data = { type: n.type, notificationId: n.id ?? "", entityType: n.entityType ?? "", entityId: n.entityId ?? "" };
   const dead: string[] = [];
 
-  // ── Android (FCM) ──
+  // ── Android (FCM عبر Firebase Admin SDK) ──
   const android = tokens.filter((t) => t.platform === "android");
-  const project = process.env.FCM_PROJECT_ID;
-  if (android.length && project && process.env.GOOGLE_APPLICATION_CREDENTIALS) {
-    const { GoogleAuth } = await import("google-auth-library");
-    const access = await new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/firebase.messaging"] }).getAccessToken();
-    for (const t of android) {
-      const res = await fetch(`https://fcm.googleapis.com/v1/projects/${project}/messages:send`, {
-        method: "POST", headers: { Authorization: `Bearer ${access}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ message: { token: t.token, notification: content, data, android: { priority: "high", notification: { color: "#7652D6" } } } }),
-      });
-      if (!res.ok && fcmTokenIsDead(res.status, await res.json().catch(() => null))) dead.push(t.id);
-    }
+  const fcm = android.length ? messaging() : null;
+  if (fcm) {
+    const res = await fcm.sendEach(android.map((t) => buildAndroidMessage(t.token, n, content, data)));
+    res.responses.forEach((r, i) => {
+      if (r.success) return;
+      const code = r.error?.code ?? "unknown";
+      if (FCM_DEAD.has(code)) dead.push(android[i].id);
+      else console.error(`[fcm] send failed (${n.type}): ${code}`);
+    });
   }
 
   // ── iOS (APNs) ──
