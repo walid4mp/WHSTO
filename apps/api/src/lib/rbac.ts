@@ -8,7 +8,7 @@ export const PERMISSIONS = [
   "content.view", "content.moderate", "content.feature", "reports.handle",
   "live.monitor", "live.moderate",
   "finance.view", "finance.manage", "finance.refund", "payouts.manage",
-  "gifts.manage", "stickers.manage", "competitions.manage",
+  "gifts.manage", "stickers.manage", "competitions.manage", "games.monitor", "games.manage",
   "verification.view", "verification.decide", "verification.documents",
   "promotions.review", "ads.view", "ads.manage", "ads.review",
   "ai.view", "ai.manage",
@@ -19,12 +19,12 @@ export type Permission = (typeof PERMISSIONS)[number];
 const ROLE_PERMS: Record<string, readonly Permission[]> = {
   super_admin: PERMISSIONS,
   admin: PERMISSIONS.filter((p) => p !== "users.roles"),
-  moderator: ["dashboard.view", "users.view", "users.ban", "content.view", "content.moderate", "reports.handle", "live.monitor", "live.moderate"],
+  moderator: ["dashboard.view", "users.view", "users.ban", "content.view", "content.moderate", "reports.handle", "live.monitor", "live.moderate", "games.monitor", "games.manage"],
   support: ["dashboard.view", "users.view", "content.view", "reports.handle", "finance.view", "verification.view"],
   finance_manager: ["dashboard.view", "users.view", "finance.view", "finance.manage", "finance.refund", "payouts.manage", "gifts.manage", "audit.view"],
   ads_manager: ["dashboard.view", "users.view", "promotions.review", "ads.view", "ads.manage", "ads.review", "content.view"],
   verification_manager: ["dashboard.view", "users.view", "verification.view", "verification.decide", "verification.documents"],
-  content_manager: ["dashboard.view", "content.view", "content.moderate", "content.feature", "stickers.manage", "competitions.manage", "site.manage", "announcements.manage", "reports.handle"],
+  content_manager: ["dashboard.view", "content.view", "content.moderate", "content.feature", "stickers.manage", "competitions.manage", "games.monitor", "games.manage", "site.manage", "announcements.manage", "reports.handle"],
 };
 
 export const permissionsFor = (role: string | null | undefined): Permission[] => (role ? [...(ROLE_PERMS[role] ?? [])] : []);

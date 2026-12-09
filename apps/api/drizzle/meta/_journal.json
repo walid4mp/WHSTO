@@ -78,6 +78,13 @@
       "when": 1796816489179,
       "tag": "0010_media_purpose",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796818903831,
+      "tag": "0011_game_rooms",
+      "breakpoints": true
     }
   ]
 }

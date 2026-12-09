@@ -10,6 +10,8 @@ export const NOTIF_CATEGORY: Record<string, string> = {
   recharge: "recharge", promotion: "promotions", campaign: "advertising", security: "security", announcement: "announcements",
   relationship: "friends", call_missed: "messages", room_invite: "live", game_invite: "other",
   live_guest_invite: "live", live_invite: "live", live_battle: "live",
+  game_result: "games", game_streak: "games", game_comeback: "games", level_up: "games", game_turn_soon: "games", game_join_accepted: "games",
+  game_match_started: "games", game_player_back: "games", game_room_invite: "games", game_room_request: "games", game_partner_request: "games", game_room_owner: "games",
 };
 
 const DEDUPE_TYPES = new Set(["like", "follow", "follow_request", "friend_request", "friend_accept", "story_reaction", "relationship", "mention"]);

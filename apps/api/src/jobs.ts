@@ -82,6 +82,9 @@ export async function runJobsOnce(log?: FastifyBaseLogger, opts: { force?: boole
       }
       return rows.length;
     });
+    // 8.5) الألعاب: مباريات جارية بلا مؤقت، وانتهاء تذاكر المطابقة وإعادة المحاولة بنافذة أوسع
+    await step("matches", async () => (await import("./lib/match.js")).sweepMatches());
+    await step("matchmaking", async () => (await import("./modules/matchmaking.js")).sweepMatchmaking());
     // 9) تنظيف: رموز OTP والجلسات المنتهية ودعوات المجتمعات
     await step("cleanup", async () => {
       const a = await db.execute(sql`DELETE FROM otp_codes WHERE expires_at < now() - interval '1 day'`);

@@ -156,6 +156,15 @@ export default async function adminRoutes(app: FastifyInstance) {
       else if (r.targetType === "comment") { const [c] = await db.update(schema.comments).set({ status: "removed" }).where(eq(schema.comments.id, r.targetId)).returning(); ownerId = c?.authorId ?? null; }
       else if (r.targetType === "story") { const [s] = await db.update(schema.stories).set({ deletedAt: new Date() }).where(eq(schema.stories.id, r.targetId)).returning(); ownerId = s?.authorId ?? null; }
       else if (r.targetType === "campaign") await db.update(schema.campaigns).set({ status: "paused" }).where(eq(schema.campaigns.id, r.targetId));
+      else if (r.targetType === "game_room") {
+        // غرفة لعب مخالفة: تُغلق نهائياً (تبقى بياناتها وسجلها للمراجعة)
+        const [gr] = await db.select().from(schema.gameRooms).where(eq(schema.gameRooms.id, r.targetId));
+        if (gr && gr.status !== "closed") { const { closeRoom } = await import("../lib/game-rooms.js"); await closeRoom(gr, "admin_report", me(req).id); }
+        ownerId = gr?.ownerId ?? null;
+      } else if (r.targetType === "game_message") {
+        const [m] = await db.update(schema.gameRoomMessages).set({ deletedAt: new Date(), body: null }).where(eq(schema.gameRoomMessages.id, r.targetId)).returning();
+        ownerId = m?.userId ?? null;
+      }
       else throw badRequest("unsupported_target");
     }
     if ((b.action === "suspend_user" || b.action === "ban_user") && ownerId) {

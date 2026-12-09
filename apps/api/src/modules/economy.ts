@@ -183,7 +183,7 @@ export default async function economyRoutes(app: FastifyInstance) {
     const b = parse(z.object({
       giftId: z.string().uuid(), receiverId: z.string().uuid(), quantity: z.number().int().min(1).max(999).default(1),
       liveId: z.string().uuid().optional(), postId: z.string().uuid().optional(), conversationId: z.string().uuid().optional(),
-      voiceRoomId: z.string().uuid().optional(),
+      voiceRoomId: z.string().uuid().optional(), gameRoomId: z.string().uuid().optional(),
       idempotencyKey: z.string().min(8).max(100),
     }), req.body);
     const uid = me(req).id;
@@ -210,12 +210,23 @@ export default async function economyRoutes(app: FastifyInstance) {
       const r = await presentIn(b.receiverId);
       if (!r || (r.seat === null && room.hostId !== b.receiverId)) throw badRequest("receiver_not_on_stage");
     }
+    if (b.gameRoomId) {
+      // في غرفة اللعب: الهدايا مسموحة في الإعدادات، والمرسل حاضر، والمستلم عضو في الغرفة أو لاعب في مباراتها
+      const { loadRoom, isPresent, memberOf, settingsOf, isMember } = await import("../lib/game-rooms.js");
+      const room = await loadRoom(b.gameRoomId).catch(() => null);
+      if (!room || room.status === "closed" || !settingsOf(room).gifts) throw badRequest("room_not_accepting_gifts");
+      const [gm] = await db.select({ settings: schema.games.settings }).from(schema.games).where(eq(schema.games.id, room.gameId));
+      if ((gm?.settings as { gifts?: boolean } | undefined)?.gifts === false) throw badRequest("room_not_accepting_gifts");
+      if (!isPresent(room.id, uid)) throw badRequest("not_in_room");
+      const rm = await memberOf(room.id, b.receiverId);
+      if (!isMember(rm)) throw badRequest("receiver_not_in_room");
+    }
     const coins = gift.priceCoins * b.quantity;
     const diamonds = coinsToDiamonds(coins, config.DIAMONDS_PER_COIN_PERCENT);
     const result = await db.transaction(async (tx) => {
       const [prev] = await tx.select().from(GT).where(and(eq(GT.senderId, uid), eq(GT.idempotencyKey, b.idempotencyKey)));
       if (prev) return { gtx: prev, replay: true };
-      const [gtx] = await tx.insert(GT).values({ giftId: gift.id, senderId: uid, receiverId: b.receiverId, liveId: b.liveId, postId: b.postId, conversationId: b.conversationId, voiceRoomId: b.voiceRoomId, quantity: b.quantity, coinsSpent: coins, diamondsCredited: diamonds, idempotencyKey: b.idempotencyKey }).returning();
+      const [gtx] = await tx.insert(GT).values({ giftId: gift.id, senderId: uid, receiverId: b.receiverId, liveId: b.liveId, postId: b.postId, conversationId: b.conversationId, voiceRoomId: b.voiceRoomId, gameRoomId: b.gameRoomId ?? null, quantity: b.quantity, coinsSpent: coins, diamondsCredited: diamonds, idempotencyKey: b.idempotencyKey }).returning();
       // الهدايا تُدفع بالعملات المشحونة فقط (لا بالعملات الترويجية)
       await applyTx(tx, { userId: uid, currency: "coins", amount: -coins, type: "gift_sent", refType: "gift_tx", refId: gtx.id, idempotencyKey: `gift:${gtx.id}` });
       if (diamonds > 0) await applyTx(tx, { userId: b.receiverId, currency: "diamonds", amount: diamonds, type: "gift_received", refType: "gift_tx", refId: gtx.id, idempotencyKey: `gift:${gtx.id}`, allowFrozen: true });
@@ -229,7 +240,13 @@ export default async function economyRoutes(app: FastifyInstance) {
       const payload = { id: result.gtx.id, gift: { id: gift.id, slug: gift.slug, name: gift.name, iconUrl: gift.iconUrl, animationUrl: gift.animationUrl, rarity: gift.rarity }, quantity: b.quantity, coins, sender, receiverId: b.receiverId };
       if (b.liveId) emitToRoom(`live:${b.liveId}`, "live:gift", payload);
       if (b.voiceRoomId) emitToRoom(`voice:${b.voiceRoomId}`, "voice:gift", payload);
-      await notify({ userId: b.receiverId, type: "gift_received", actorId: uid, entityType: b.liveId ? "live" : b.voiceRoomId ? "voice_room" : b.postId ? "post" : "user", entityId: b.liveId ?? b.voiceRoomId ?? b.postId ?? uid, data: { giftSlug: gift.slug, quantity: b.quantity, diamonds } });
+      if (b.gameRoomId) {
+        // تظهر الهدية لكل الحاضرين وتُحفظ في دردشة الغرفة
+        const [m] = await db.insert(schema.gameRoomMessages).values({ roomId: b.gameRoomId, userId: uid, kind: "gift", body: gift.slug, data: { giftId: gift.id, quantity: b.quantity, receiverId: b.receiverId, coins } }).returning();
+        emitToRoom(`groom:${b.gameRoomId}`, "groom:gift", { ...payload, messageId: m.id });
+        emitToRoom(`groom:${b.gameRoomId}`, "groom:message", { ...m, user: sender });
+      }
+      await notify({ userId: b.receiverId, type: "gift_received", actorId: uid, entityType: b.liveId ? "live" : b.voiceRoomId ? "voice_room" : b.gameRoomId ? "game_room" : b.postId ? "post" : "user", entityId: b.liveId ?? b.voiceRoomId ?? b.gameRoomId ?? b.postId ?? uid, data: { giftSlug: gift.slug, quantity: b.quantity, diamonds } });
     }
     const w = await getWallet(uid);
     return { transaction: { id: result.gtx.id, coinsSpent: result.gtx.coinsSpent, quantity: result.gtx.quantity }, replay: result.replay, balance: w.coins };

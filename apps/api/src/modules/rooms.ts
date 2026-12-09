@@ -544,6 +544,12 @@ export default async function roomRoutes(app: FastifyInstance) {
         }
       }
     }
+    if (roomName.startsWith("gr_") && isUuid(identity) && ev.event === "participant_joined") {
+      // غرفة لعب: من حُظر أو أُغلقت غرفته لا يبقى في الصوت حتى لو احتفظ برمز قديم
+      const [gr] = await db.select().from(schema.gameRooms).where(eq(schema.gameRooms.rtcRoom, roomName));
+      const gm = gr ? (await db.select().from(schema.gameRoomMembers).where(and(eq(schema.gameRoomMembers.roomId, gr.id), eq(schema.gameRoomMembers.userId, identity))))[0] : undefined;
+      if (!gr || gr.status === "closed" || gm?.state === "banned") await rtcTry((svc) => svc.removeParticipant(roomName, identity));
+    }
     if (roomName.startsWith("call_") && isUuid(identity)) await rtcCallEvent(ev.event, roomName, identity);
     if (roomName.startsWith("live_") && isUuid(identity)) await rtcLiveEvent(ev.event, roomName, identity);
     return { ok: true };

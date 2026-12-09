@@ -18,4 +18,6 @@ import creator from "./creator.js";
 import admin from "./admin.js";
 import site from "./site.js";
 import rooms from "./rooms.js";
-export const modules = [auth, media, users, posts, notifications, stories, messages, love, calls, economy, live, verification, ai, communities, games, ads, creator, admin, site, rooms];
+import gameRooms from "./game-rooms.js";
+import matchmaking from "./matchmaking.js";
+export const modules = [auth, media, users, posts, notifications, stories, messages, love, calls, economy, live, verification, ai, communities, games, ads, creator, admin, site, rooms, gameRooms, matchmaking];

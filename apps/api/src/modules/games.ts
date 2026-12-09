@@ -1,35 +1,56 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { db, schema } from "../db/index.js";
 import { requireAuth, requireVerified, optionalAuth, me } from "../lib/auth.js";
 import { parse, idParam } from "../lib/validate.js";
 import { badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
 import { userCard, addXp, isBlockedEither } from "../lib/social.js";
-import { emitToRoom, emitToUser } from "../lib/realtime.js";
+import { emitToUser } from "../lib/realtime.js";
 import { notify } from "../lib/notify.js";
 import { applyTx } from "../lib/wallet.js";
 import { requirePermission } from "../lib/rbac.js";
 import { adminAudit as audit } from "../lib/audit.js";
-import { engineFor, isTurnBased, stateFor, type BaseState } from "../lib/game-engines.js";
+import { defaultMode, hasEngine, isTurnBased, metaFor, seatRange, stateFor, type GameMode } from "../lib/game-engines.js";
+import { AI_LEVELS } from "../lib/game-ai.js";
+import { applyMove, broadcastMatch, createMatch, forfeitSeat, isParticipant, loadMatch, matchView, reclaimSeat, schedule, seatOf, startMatch, type SeatSpec } from "../lib/match.js";
+import { statsFor } from "../lib/game-stats.js";
+import { canWatchRoom } from "../lib/game-rooms.js";
+import { awardAchievement } from "../lib/achievements.js";
 
 const G = schema.games, GS = schema.gameSessions, GP = schema.gamePlayers, CP = schema.competitions, CE = schema.competitionEntries;
 const zL = z.object({ ar: z.string().min(1).max(200), en: z.string().min(1).max(200), fr: z.string().min(1).max(200) });
 const zLLong = z.object({ ar: z.string().min(1).max(4000), en: z.string().min(1).max(4000), fr: z.string().min(1).max(4000) });
 
-/** ينشئ جلسة لعب بالأدوار ويدعو الخصم. voiceRoomId يربطها بغرفة صوتية ليتابعها الحاضرون كمشاهدين. */
-export async function createTurnSession(uid: string, slug: string, opponentId: string, voiceRoomId: string | null = null) {
-  if (!isTurnBased(slug)) throw badRequest("not_multiplayer");
-  if (opponentId === uid || (await isBlockedEither(uid, opponentId))) throw forbidden();
-  const [g] = await db.select().from(G).where(and(eq(G.slug, slug), eq(G.active, true)));
-  if (!g) throw notFound("game_not_found");
-  const s = await db.transaction(async (tx) => {
-    const [s] = await tx.insert(GS).values({ gameId: g.id, hostId: uid, voiceRoomId, state: engineFor(slug).init() as unknown as Record<string, unknown> }).returning();
-    await tx.insert(GP).values([{ sessionId: s.id, userId: uid, seat: 0, state: "joined" }, { sessionId: s.id, userId: opponentId, seat: 1, state: "invited" }]);
-    return s;
-  });
-  await notify({ userId: opponentId, type: "game_invite", actorId: uid, entityType: "game_session", entityId: s.id, data: { game: slug, voiceRoomId } });
-  emitToUser(opponentId, "game:invite", { sessionId: s.id, game: slug, from: uid, voiceRoomId });
+/** هل المستخدم محظور من الألعاب بقرار إداري؟ */
+export async function assertNotGameBanned(uid: string) {
+  const [b] = await db.select().from(schema.gameBans).where(and(eq(schema.gameBans.userId, uid), or(isNull(schema.gameBans.until), gt(schema.gameBans.until, new Date()))));
+  if (b) throw forbidden("game_banned", b.reason);
+}
+
+/**
+ * ينشئ مباراة مع أصدقاء ويدعوهم (كل لعبة بقواعدها: ثنائي، فريقان 2 ضد 2 في الدومينو، أو جماعي في الاختبار وردّة الفعل).
+ * voiceRoomId يربطها بغرفة صوتية ليتابعها الحاضرون كمشاهدين.
+ */
+export async function createTurnSession(uid: string, slug: string, opponentId: string | string[], voiceRoomId: string | null = null, o: { mode?: GameMode; partnerId?: string } = {}) {
+  if (!hasEngine(slug)) throw badRequest("not_multiplayer");
+  const opponents = Array.isArray(opponentId) ? opponentId : [opponentId];
+  const mode = o.mode ?? defaultMode(slug);
+  if (!seatRange(slug, mode)) throw badRequest("invalid_mode");
+  let seats: SeatSpec[];
+  if (mode === "2v2") {
+    if (!o.partnerId || opponents.length !== 2) throw badRequest("invalid_players");
+    seats = [{ seat: 0, userId: uid, state: "joined" }, { seat: 1, userId: opponents[0], state: "invited" }, { seat: 2, userId: o.partnerId, state: "invited" }, { seat: 3, userId: opponents[1], state: "invited" }];
+  } else seats = [{ seat: 0, userId: uid, state: "joined" }, ...opponents.map((id, i) => ({ seat: i + 1, userId: id, state: "invited" as const }))];
+  const others = seats.filter((x) => x.seat !== 0).map((x) => x.userId!);
+  if (others.includes(uid)) throw forbidden();
+  for (const other of others) if (await isBlockedEither(uid, other)) throw forbidden();
+  await assertNotGameBanned(uid);
+  const s = await createMatch({ slug, hostId: uid, kind: voiceRoomId ? "voice" : "friend", mode, seats, voiceRoomId, start: false });
+  for (const other of others) {
+    await notify({ userId: other, type: "game_invite", actorId: uid, entityType: "game_session", entityId: s.id, data: { game: slug, voiceRoomId, mode } });
+    emitToUser(other, "game:invite", { sessionId: s.id, game: slug, from: uid, voiceRoomId, mode });
+  }
   return s;
 }
 
@@ -40,16 +61,7 @@ async function presentInRoom(roomId: string, uid: string) {
   return !!m && m.role !== "banned";
 }
 
-/** منح إنجاز (مرة واحدة) مع نقاط الخبرة */
-export async function awardAchievement(userId: string, slug: string) {
-  const [a] = await db.select().from(schema.achievements).where(eq(schema.achievements.slug, slug));
-  if (!a) return false;
-  const ins = await db.insert(schema.userAchievements).values({ userId, achievementId: a.id }).onConflictDoNothing().returning();
-  if (!ins.length) return false;
-  if (a.xp) await addXp(userId, a.xp, "achievement", a.id);
-  await notify({ userId, type: "achievement", entityType: "achievement", entityId: a.id, data: { slug, name: a.name } });
-  return true;
-}
+export { awardAchievement };
 
 /** النتيجة الحية لكل مشارك تُحسب من البيانات الحقيقية فقط */
 async function liveScores(c: typeof CP.$inferSelect) {
@@ -97,7 +109,24 @@ export async function finalizeCompetition(id: string) {
 
 export default async function gameRoutes(app: FastifyInstance) {
   // ── الألعاب ──
-  app.get("/games", async () => ({ items: await db.select().from(G).where(eq(G.active, true)).orderBy(G.slug) }));
+  /** قائمة الألعاب مع قدرات كل لعبة (الأنماط، المقاعد، الذكاء الاصطناعي) وإعدادات الإدارة المفعّلة، ليبني العميل واجهته منها */
+  app.get("/games", async () => {
+    const rows = await db.select().from(G).where(eq(G.active, true)).orderBy(G.slug);
+    return {
+      items: rows.map((g) => {
+        const meta = metaFor(g.slug);
+        const st = (g.settings ?? {}) as { aiEnabled?: boolean; aiLevels?: string[]; matchmaking?: boolean; rooms?: boolean; chat?: boolean; voice?: boolean; gifts?: boolean };
+        return {
+          ...g,
+          meta: meta ? { modes: meta.modes, seats: Object.fromEntries(meta.modes.map((m) => [m, seatRange(g.slug, m)])), defaultMode: defaultMode(g.slug), simultaneous: meta.simultaneous, ai: meta.ai, solo: meta.solo } : null,
+          features: meta ? {
+            ai: meta.ai && st.aiEnabled !== false, aiLevels: st.aiLevels ?? [...AI_LEVELS], matchmaking: st.matchmaking !== false, rooms: st.rooms !== false,
+            chat: st.chat !== false, voice: st.voice !== false, gifts: st.gifts !== false, solo: meta.solo,
+          } : null,
+        };
+      }),
+    };
+  });
 
   /** لعبة فردية بنقاط: الخادم يسجل وقت البداية، والمدة تُحسب على الخادم */
   app.post("/games/:slug/play", { preHandler: requireVerified, config: { rateLimit: { max: 60, timeWindow: "1 hour" } } }, async (req) => {
@@ -131,103 +160,125 @@ export default async function gameRoutes(app: FastifyInstance) {
     return { score: r.score.score, durationMs: r.score.durationMs, accepted: !r.flagged };
   });
 
-  /** لعبة جماعية بالأدوار — الحالة والقواعد على الخادم */
-  app.post("/games/:slug/sessions", { preHandler: requireVerified }, async (req) => {
+  /** مباراة مع أصدقاء — الحالة والقواعد على الخادم */
+  app.post("/games/:slug/sessions", { preHandler: requireVerified, config: { rateLimit: { max: 60, timeWindow: "10 minutes" } } }, async (req) => {
     const { slug } = parse(z.object({ slug: z.string().max(48) }), req.params);
-    const { opponentId } = parse(z.object({ opponentId: z.string().uuid() }), req.body);
-    return { session: await createTurnSession(me(req).id, slug, opponentId) };
+    const b = parse(z.object({
+      opponentId: z.string().uuid().optional(), opponentIds: z.array(z.string().uuid()).min(1).max(7).optional(),
+      partnerId: z.string().uuid().optional(), mode: z.enum(["1v1", "2v2", "ffa"]).optional(),
+    }).refine((v) => v.opponentId || v.opponentIds, "opponent_required"), req.body);
+    return { session: await createTurnSession(me(req).id, slug, b.opponentIds ?? [b.opponentId!], null, { mode: b.mode, partnerId: b.partnerId }) };
   });
-  const loadAny = async (id: string) => {
-    const [s] = await db.select({ s: GS, slug: G.slug }).from(GS).innerJoin(G, eq(G.id, GS.gameId)).where(eq(GS.id, id));
-    if (!s) throw notFound();
-    const players = await db.select({ p: GP, user: userCard }).from(GP).innerJoin(schema.users, eq(schema.users.id, GP.userId)).where(eq(GP.sessionId, id)).orderBy(asc(GP.seat));
-    return { ...s, players };
-  };
-  /** للاعبين فقط (الحركات والقبول والانسحاب) */
-  const loadSession = async (id: string, uid: string) => {
-    const x = await loadAny(id);
-    const mine = x.players.find((p) => p.p.userId === uid);
-    if (!mine) throw forbidden();
-    return { ...x, mine };
-  };
-  type Loaded = Awaited<ReturnType<typeof loadAny>>;
-  /** seat = null: نسخة المشاهد (لا أيدي مخفية ولا حركات مقترحة) */
-  const view = (x: Loaded, seat: number | null) => ({ ...x.s, state: stateFor(x.slug, x.s.state, seat), game: x.slug, mySeat: seat, players: x.players.map((p) => ({ ...p.user, seat: p.p.seat, state: p.p.state, score: p.p.score })) });
-  /** كل لاعب يستلم نسخته الخاصة من الحالة، والحاضرون في الغرفة الصوتية يستلمون نسخة المشاهد */
-  const broadcast = (x: Loaded) => {
-    for (const p of x.players) emitToUser(p.p.userId, "game:update", view(x, p.p.seat));
-    if (x.s.voiceRoomId) emitToRoom(`voice:${x.s.voiceRoomId}`, "voice:game", view(x, null));
-  };
+  /** اللعب ضد الذكاء الاصطناعي (4 مستويات). النتيجة تُحفظ منفصلة عن التصنيف */
+  app.post("/games/:slug/ai", { preHandler: requireVerified, config: { rateLimit: { max: 60, timeWindow: "10 minutes" } } }, async (req) => {
+    const { slug } = parse(z.object({ slug: z.string().max(48) }), req.params);
+    const b = parse(z.object({ level: z.enum(AI_LEVELS).default("medium"), mode: z.enum(["1v1", "2v2", "ffa"]).optional(), aiCount: z.number().int().min(1).max(7).default(1) }), req.body ?? {});
+    const meta = metaFor(slug);
+    if (!meta?.ai) throw notFound("game_not_found");
+    const [gRow] = await db.select({ settings: G.settings }).from(G).where(eq(G.slug, slug));
+    const gs = (gRow?.settings ?? {}) as { aiEnabled?: boolean; aiLevels?: string[] };
+    if (gs.aiEnabled === false) throw badRequest("ai_disabled");
+    if (gs.aiLevels && !gs.aiLevels.includes(b.level)) throw badRequest("ai_level_disabled");
+    await assertNotGameBanned(me(req).id);
+    const mode = b.mode ?? defaultMode(slug);
+    const range = seatRange(slug, mode);
+    if (!range) throw badRequest("invalid_mode");
+    const n = mode === "ffa" ? Math.min(range[1], 1 + b.aiCount) : range[0];
+    const seats: SeatSpec[] = [...Array(n).keys()].map((seat) => (seat === 0 ? { seat, userId: me(req).id } : { seat, ai: b.level }));
+    const s = await createMatch({ slug, hostId: me(req).id, kind: "ai", mode, seats, start: true });
+    const x = await loadMatch(s.id);
+    return { session: matchView(x, 0) };
+  });
+  /** لعب فردي بمحرك الخادم (الاختبار وردّة الفعل): الوقت والنقاط تُحسب على الخادم */
+  app.post("/games/:slug/solo", { preHandler: requireVerified, config: { rateLimit: { max: 60, timeWindow: "1 hour" } } }, async (req) => {
+    const { slug } = parse(z.object({ slug: z.string().max(48) }), req.params);
+    if (!metaFor(slug)?.solo) throw notFound("game_not_found");
+    await assertNotGameBanned(me(req).id);
+    const s = await createMatch({ slug, hostId: me(req).id, kind: "solo", mode: "ffa", seats: [{ seat: 0, userId: me(req).id }], start: true });
+    return { session: matchView(await loadMatch(s.id), 0) };
+  });
   app.get("/game-sessions/:id", { preHandler: requireAuth }, async (req) => {
-    const x = await loadAny(parse(idParam, req.params).id);
-    const mine = x.players.find((p) => p.p.userId === me(req).id);
-    if (mine) return view(x, mine.p.seat);
-    if (x.s.voiceRoomId && (await presentInRoom(x.s.voiceRoomId, me(req).id))) return view(x, null);
+    const x = await loadMatch(parse(idParam, req.params).id);
+    const uid = me(req).id;
+    const seat = seatOf(x, uid);
+    if (seat !== null) return matchView(x, seat);
+    if (isParticipant(x, uid)) return matchView(x, null);
+    if (x.s.voiceRoomId && (await presentInRoom(x.s.voiceRoomId, uid))) return matchView(x, null);
+    if (x.s.roomId && (await canWatchRoom(x.s.roomId, uid))) return matchView(x, null);
     throw forbidden();
+  });
+  /** سجل حركات المباراة (للاعبين والمشاهدين المسموح لهم) */
+  app.get("/game-sessions/:id/moves", { preHandler: requireAuth }, async (req) => {
+    const x = await loadMatch(parse(idParam, req.params).id);
+    const uid = me(req).id;
+    const allowed = isParticipant(x, uid) || (x.s.voiceRoomId && (await presentInRoom(x.s.voiceRoomId, uid))) || (x.s.roomId && (await canWatchRoom(x.s.roomId, uid)));
+    if (!allowed) throw forbidden();
+    // حركات الدومينو تكشف القطع؛ نعرضها بعد انتهاء المباراة فقط
+    if (x.slug === "domino" && x.s.status === "playing") return { items: [], hidden: true };
+    const rows = await db.select().from(schema.gameMoves).where(eq(schema.gameMoves.sessionId, x.s.id)).orderBy(asc(schema.gameMoves.seq)).limit(1000);
+    return { items: x.slug === "quiz" && x.s.status === "playing" ? rows.map((r) => ({ ...r, move: {} })) : rows };
   });
   app.post("/game-sessions/:id/accept", { preHandler: requireVerified }, async (req) => {
     const { id } = parse(idParam, req.params);
-    const x = await loadSession(id, me(req).id);
-    if (x.s.status !== "waiting" || x.mine.p.state !== "invited") throw conflict("invalid_state");
-    await db.update(GP).set({ state: "joined" }).where(and(eq(GP.sessionId, id), eq(GP.userId, me(req).id)));
-    await db.update(GS).set({ status: "playing", startedAt: new Date() }).where(eq(GS.id, id));
-    const y = await loadSession(id, me(req).id);
-    broadcast(y);
-    return { session: view(y, y.mine.p.seat) };
+    const uid = me(req).id;
+    const x = await loadMatch(id);
+    const mine = x.players.find((p) => p.p.userId === uid);
+    if (!mine) throw forbidden();
+    if (x.s.status !== "waiting" || mine.p.state !== "invited") throw conflict("invalid_state");
+    await assertNotGameBanned(uid);
+    await db.update(GP).set({ state: "joined" }).where(and(eq(GP.sessionId, id), eq(GP.userId, uid)));
+    if (await startMatch(id)) {
+      schedule(id, 0);
+      for (const p of x.players) if (p.p.userId !== uid) await notify({ userId: p.p.userId, type: "game_match_started", actorId: uid, entityType: "game_session", entityId: id, data: { game: x.slug } });
+    }
+    const y = await loadMatch(id);
+    broadcastMatch(y);
+    return { session: matchView(y, mine.p.seat) };
+  });
+  const zMove = z.object({
+    cell: z.number().int().optional(), column: z.number().int().optional(),
+    from: z.string().regex(/^[a-h][1-8]$/).optional(), to: z.string().regex(/^[a-h][1-8]$/).optional(), promotion: z.enum(["q", "r", "b", "n"]).optional(),
+    action: z.enum(["play", "draw", "pass", "answer", "submit"]).optional(), tile: z.array(z.number().int().min(0).max(6)).length(2).optional(), side: z.enum(["left", "right"]).optional(),
+    choice: z.number().int().min(0).max(3).optional(), rounds: z.array(z.number().int().min(0).max(5000)).max(10).optional(),
+    clientMoveId: z.string().min(6).max(64).regex(/^[A-Za-z0-9_-]+$/).optional(), seq: z.number().int().min(0).optional(),
   });
   app.post("/game-sessions/:id/move", { preHandler: requireVerified, config: { rateLimit: { max: 120, timeWindow: "1 minute" } } }, async (req) => {
     const { id } = parse(idParam, req.params);
-    const move = parse(z.object({
-      cell: z.number().int().optional(), column: z.number().int().optional(),
-      from: z.string().regex(/^[a-h][1-8]$/).optional(), to: z.string().regex(/^[a-h][1-8]$/).optional(), promotion: z.enum(["q", "r", "b", "n"]).optional(),
-      action: z.enum(["play", "draw", "pass"]).optional(), tile: z.array(z.number().int().min(0).max(6)).length(2).optional(), side: z.enum(["left", "right"]).optional(),
-    }), req.body);
+    const { clientMoveId, seq, ...move } = parse(zMove, req.body);
     const uid = me(req).id;
-    const result = await db.transaction(async (tx) => {
-      const [s] = await tx.select({ s: GS, slug: G.slug }).from(GS).innerJoin(G, eq(G.id, GS.gameId)).where(eq(GS.id, id)).for("update", { of: GS });
-      if (!s) throw notFound();
-      if (s.s.status !== "playing") throw conflict("game_not_playing");
-      const [p] = await tx.select().from(GP).where(and(eq(GP.sessionId, id), eq(GP.userId, uid)));
-      if (!p) throw forbidden();
-      if (!isTurnBased(s.slug)) throw badRequest("not_multiplayer");
-      let next: BaseState;
-      try { next = engineFor(s.slug).move(s.s.state as unknown as BaseState, p.seat, move); } catch (e) { throw badRequest((e as Error).message); }
-      const done = next.winnerSeat !== null || next.draw;
-      let winnerId: string | null = null;
-      if (next.winnerSeat !== null) {
-        const [w] = await tx.select().from(GP).where(and(eq(GP.sessionId, id), eq(GP.seat, next.winnerSeat)));
-        winnerId = w.userId;
-        await tx.update(GP).set({ score: sql`${GP.score} + 1` }).where(and(eq(GP.sessionId, id), eq(GP.userId, winnerId)));
-        await addXp(winnerId, 20, "game_win", id, tx);
-      }
-      await tx.update(GS).set({ state: next as unknown as Record<string, unknown>, ...(done ? { status: "finished", finishedAt: new Date(), winnerId } : {}) }).where(eq(GS.id, id));
-      return { winnerId };
-    });
-    if (result.winnerId) await awardAchievement(result.winnerId, "first_win");
-    const y = await loadSession(id, uid);
-    broadcast(y);
-    return { session: view(y, y.mine.p.seat) };
+    const y = await applyMove(id, { userId: uid }, move, { clientMoveId, seq });
+    return { session: matchView(y, seatOf(y, uid)) };
   });
   app.post("/game-sessions/:id/resign", { preHandler: requireAuth }, async (req) => {
     const { id } = parse(idParam, req.params);
-    const x = await loadSession(id, me(req).id);
+    const uid = me(req).id;
+    const x = await loadMatch(id);
+    const mine = x.players.find((p) => p.p.userId === uid);
+    if (!mine) throw forbidden();
     if (!["waiting", "playing"].includes(x.s.status)) throw conflict("invalid_state");
-    const other = x.players.find((p) => p.p.userId !== me(req).id);
-    const winnerId = x.s.status === "playing" ? other?.p.userId ?? null : null;
-    await db.update(GS).set({ status: x.s.status === "waiting" ? "abandoned" : "finished", finishedAt: new Date(), winnerId }).where(eq(GS.id, id));
-    const y = await loadSession(id, me(req).id);
-    broadcast(y);
-    return { session: view(y, y.mine.p.seat) };
+    const y = await forfeitSeat(id, mine.p.seat, "resign", uid);
+    return { session: matchView(y, mine.p.seat) };
+  });
+  /** اللاعب الأصلي يستعيد مقعده من البديل أو من الذكاء الاصطناعي بعد عودته */
+  app.post("/game-sessions/:id/reclaim", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const y = await reclaimSeat(id, me(req).id);
+    return { session: matchView(y, seatOf(y, me(req).id)) };
   });
   app.get("/game-sessions", { preHandler: requireAuth }, async (req) => {
-    const rows = await db.select({ s: GS, slug: G.slug, seat: GP.seat }).from(GP).innerJoin(GS, eq(GS.id, GP.sessionId)).innerJoin(G, eq(G.id, GS.gameId))
-      .where(eq(GP.userId, me(req).id)).orderBy(desc(GS.createdAt)).limit(50);
-    return { items: rows.map((r) => ({ ...r.s, state: stateFor(r.slug, r.s.state, r.seat), game: r.slug })) };
+    const { status } = parse(z.object({ status: z.enum(["active", "finished"]).optional() }), req.query);
+    const rows = await db.select({ s: GS, slug: G.slug, seat: GP.seat, result: GP.result }).from(GP).innerJoin(GS, eq(GS.id, GP.sessionId)).innerJoin(G, eq(G.id, GS.gameId))
+      .where(and(eq(GP.userId, me(req).id), status === "active" ? inArray(GS.status, ["waiting", "playing"]) : status === "finished" ? eq(GS.status, "finished") : undefined))
+      .orderBy(desc(GS.createdAt)).limit(50);
+    return { items: rows.map((r) => ({ ...r.s, state: stateFor(r.slug, r.s.state, r.seat), game: r.slug, mySeat: r.seat, myResult: r.result })) };
   });
+  /** إحصائيات اللاعب لكل لعبة وإجمالية (مباريات، فوز، خسارة، تعادل، نقاط، سلاسل، وقت اللعب، التصنيف) */
+  app.get("/me/game-stats", { preHandler: requireAuth }, async (req) => statsFor(me(req).id));
+  app.get("/users/:id/game-stats", { preHandler: requireAuth }, async (req) => statsFor(parse(idParam, req.params).id));
 
   // ── لوحات الصدارة ──
   app.get("/leaderboards", { preHandler: optionalAuth }, async (req) => {
-    const q = parse(z.object({ type: z.enum(["xp", "game", "gifts_received", "gifts_sent"]).default("xp"), game: z.string().max(48).optional(), period: z.enum(["day", "week", "month", "all"]).default("week") }), req.query);
+    const q = parse(z.object({ type: z.enum(["xp", "game", "rating", "wins", "points", "gifts_received", "gifts_sent"]).default("xp"), game: z.string().max(48).optional(), period: z.enum(["day", "week", "month", "all"]).default("week") }), req.query);
     const since = q.period === "all" ? new Date(0) : new Date(Date.now() - { day: 1, week: 7, month: 30 }[q.period] * 86400_000);
     let rows;
     if (q.type === "xp") rows = q.period === "all"
@@ -236,6 +287,15 @@ export default async function gameRoutes(app: FastifyInstance) {
     else if (q.type === "game") {
       if (!q.game) throw badRequest("game_required");
       rows = await db.execute(sql`SELECT s.user_id AS "userId", max(s.score)::bigint AS value FROM game_scores s JOIN games g ON g.id = s.game_id WHERE g.slug = ${q.game} AND NOT s.flagged AND s.created_at >= ${since} GROUP BY s.user_id ORDER BY value DESC LIMIT 100`);
+    } else if (q.type === "rating" || q.type === "wins" || q.type === "points") {
+      // تصنيف المباريات بين البشر فقط (مباريات الذكاء الاصطناعي لا تدخل)
+      const col = sql.raw({ rating: "st.rating", wins: "st.wins", points: "st.points" }[q.type]);
+      const agg = sql.raw({ rating: "max(st.rating)", wins: "sum(st.wins)", points: "sum(st.points)" }[q.type]);
+      const recent = q.period === "all" ? sql`` : sql`AND st.last_played_at >= ${since}`;
+      rows = q.game
+        ? await db.execute(sql`SELECT st.user_id AS "userId", ${col}::bigint AS value FROM game_stats st JOIN games g ON g.id = st.game_id
+            WHERE st.matches > 0 AND g.slug = ${q.game} ${recent} ORDER BY value DESC, st.updated_at ASC LIMIT 100`)
+        : await db.execute(sql`SELECT st.user_id AS "userId", ${agg}::bigint AS value FROM game_stats st WHERE st.matches > 0 ${recent} GROUP BY st.user_id ORDER BY value DESC LIMIT 100`);
     } else {
       const col = q.type === "gifts_received" ? sql.raw("receiver_id") : sql.raw("sender_id");
       rows = await db.execute(sql`SELECT ${col} AS "userId", sum(coins_spent)::bigint AS value FROM gift_transactions WHERE created_at >= ${since} GROUP BY ${col} ORDER BY value DESC LIMIT 100`);
