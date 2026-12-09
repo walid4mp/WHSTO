@@ -16,7 +16,7 @@ const href = (n: N) => {
   if (n.entityType === "campaign") return "/ads";
   if (n.actor && FOLLOW_TYPES.includes(n.type)) return `/u/${n.actor.username}`;
   if (!n.entityId) return "#";
-  return ({ post: `/post/${n.entityId}`, conversation: `/messages/${n.entityId}`, live: `/live/${n.entityId}`, voice_room: `/rooms/${n.entityId}`, game_session: `/games/session/${n.entityId}`, community: `/c/${n.entityId}`, call: "/messages" } as Record<string, string>)[n.entityType ?? ""] ?? "#";
+  return ({ post: `/post/${n.entityId}`, conversation: `/messages/${n.entityId}`, live: `/live/${n.entityId}`, voice_room: `/rooms/${n.entityId}`, game_session: `/games/session/${n.entityId}`, game_room: `/games/rooms/${n.entityId}`, community: `/c/${n.entityId}`, call: "/messages" } as Record<string, string>)[n.entityType ?? ""] ?? "#";
 };
 
 export default function Notifications() {

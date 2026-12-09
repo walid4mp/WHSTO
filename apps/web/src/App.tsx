@@ -27,6 +27,7 @@ const InviteAccept = lazy(() => import("./pages/Communities").then((m) => ({ def
 const Games = lazy(() => import("./pages/Games"));
 const GameSession = lazy(() => import("./pages/Games").then((m) => ({ default: m.GameSession })));
 const ReflexGame = lazy(() => import("./pages/Games").then((m) => ({ default: m.ReflexGame })));
+const GameRoom = lazy(() => import("./pages/GameRoom"));
 const Love = lazy(() => import("./pages/Love"));
 const Ai = lazy(() => import("./pages/Ai"));
 const Creator = lazy(() => import("./pages/Creator"));
@@ -109,6 +110,7 @@ export default function App() {
                   <Route path="/games" element={<Games />} />
                   <Route path="/games/session/:id" element={<GameSession />} />
                   <Route path="/games/play/reflex" element={<ReflexGame />} />
+                  <Route path="/games/rooms/:id" element={<GameRoom />} />
                   <Route path="/love" element={<Love />} />
                   <Route path="/ai" element={<Ai />} />
                   <Route path="/creator" element={<Creator />} />

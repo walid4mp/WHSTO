@@ -19,8 +19,11 @@ export function DominoTile({ t, vertical, onClick, disabled, dim }: { t: Tile; v
     : <span className={cls} aria-label={`${t[0]}-${t[1]}`}>{body}</span>;
 }
 
-/** طاولة الدومينو: الخادم يرسل يدك فقط، وعدد قطع الخصم والمخزون */
-export function DominoTable({ state, seat, canMove, onMove, spectator = false }: { state: DominoView; seat: number; canMove: boolean; onMove: (m: { action: "play" | "draw" | "pass"; tile?: Tile; side?: "left" | "right" }) => void; spectator?: boolean }) {
+/**
+ * طاولة الدومينو (لاعبان أو أربعة في فريقين: المقعدان 0 و2 ضد 1 و3): الخادم يرسل يدك فقط،
+ * وعدد قطع الآخرين والمخزون، ويكشف كل الأيدي بعد النهاية.
+ */
+export function DominoTable({ state, seat, canMove, onMove, spectator = false, names, teams = false }: { state: DominoView; seat: number; canMove: boolean; onMove: (m: { action: "play" | "draw" | "pass"; tile?: Tile; side?: "left" | "right" }) => void; spectator?: boolean; names?: string[]; teams?: boolean }) {
   const { t } = useI18n();
   const [choose, setChoose] = useState<Tile | null>(null);
   const ends = state.line.length ? [state.line[0][0], state.line[state.line.length - 1][1]] : null;
@@ -31,11 +34,16 @@ export function DominoTable({ state, seat, canMove, onMove, spectator = false }:
     if (ends && fitsLeft(x) && fitsRight(x) && ends[0] !== ends[1]) { setChoose(x); return; }
     onMove({ action: "play", tile: x, side: !ends ? undefined : fitsRight(x) ? "right" : "left" });
   };
-  const opp = 1 - seat;
+  const n = state.handCounts.length;
+  const others = Array.from({ length: n }, (_, i) => i).filter((i) => spectator || i !== seat);
+  // النقاط: لكل لاعب في الثنائي، ولكل فريق في الرباعي (فريقك أولاً)
+  const pipsLine = state.pips ? (teams && n === 4
+    ? t("games.domino.pips", { a: state.pips[seat % 2] + state.pips[(seat % 2) + 2], b: state.pips[1 - (seat % 2)] + state.pips[3 - (seat % 2)] })
+    : n === 2 ? t("games.domino.pips", { a: state.pips[seat], b: state.pips[1 - seat] })
+    : state.pips.map((x, i) => `${names?.[i] ?? i + 1}: ${x}`).join(" · ")) : null;
   return (
     <div className="stack">
       <div className="small muted">{t("games.domino.boneyard", { n: state.boneyardCount })}</div>
-      {state.revealed && !spectator && <div className="dhand" dir="ltr">{state.revealed[opp].map((x, i) => <DominoTile key={i} t={x} vertical dim />)}</div>}
       <div className="dline card" dir="ltr">
         {state.line.length === 0 ? <span className="muted small">—</span> : state.line.map((x, i) => <DominoTile key={i} t={x} vertical={x[0] === x[1]} />)}
       </div>
@@ -46,7 +54,13 @@ export function DominoTable({ state, seat, canMove, onMove, spectator = false }:
           <button className="btn btn-ghost btn-sm" onClick={() => setChoose(null)}>{t("common.cancel")}</button>
         </div>
       )}
-      {spectator ? state.revealed && state.revealed.map((h, k) => <div key={k} className="dhand" dir="ltr">{h.map((x, i) => <DominoTile key={i} t={x} vertical dim />)}</div>) : <>
+      {state.revealed && others.map((k) => (
+        <div key={k} className="stack-1">
+          {names?.[k] && <span className="xs muted" style={{ textAlign: "center" }}>{names[k]}</span>}
+          <div className="dhand" dir="ltr">{state.revealed![k].map((x, i) => <DominoTile key={i} t={x} vertical dim />)}</div>
+        </div>
+      ))}
+      {spectator ? null : <>
       <div className="small"><b>{t("games.domino.yourHand")}</b></div>
       <div className="dhand" dir="ltr">
         {state.hand.map((x, i) => <DominoTile key={`${x[0]}${x[1]}${i}`} t={x} vertical onClick={() => play(x)} disabled={!canMove || !fits(x)} dim={canMove && !fits(x)} />)}
@@ -59,7 +73,7 @@ export function DominoTable({ state, seat, canMove, onMove, spectator = false }:
             : <button className="btn btn-primary btn-sm" onClick={() => onMove({ action: "pass" })}>{t("games.domino.pass")}</button>}
         </div>
       )}
-      {state.pips && <p className="small muted" style={{ textAlign: "center" }}>{t("games.domino.pips", { a: state.pips[seat], b: state.pips[opp] })}</p>}
+      {pipsLine && <p className="small muted" style={{ textAlign: "center" }}>{pipsLine}</p>}
     </div>
   );
 }

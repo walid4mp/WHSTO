@@ -9,7 +9,7 @@ import { Icon } from "./Icon";
 export type Gift = { id: string; slug: string; name: { ar: string; en: string; fr: string }; category: string; priceCoins: number; iconUrl: string; rarity: string };
 
 /** نافذة اختيار هدية وإرسالها — الخادم يتحقق من الرصيد ويمنع التكرار بمفتاح idempotency */
-export default function GiftPicker({ receiverId, liveId, postId, conversationId, voiceRoomId, onClose, onSent }: { receiverId: string; liveId?: string; postId?: string; conversationId?: string; voiceRoomId?: string; onClose: () => void; onSent?: (balance: number) => void }) {
+export default function GiftPicker({ receiverId, liveId, postId, conversationId, voiceRoomId, gameRoomId, onClose, onSent }: { receiverId: string; liveId?: string; postId?: string; conversationId?: string; voiceRoomId?: string; gameRoomId?: string; onClose: () => void; onSent?: (balance: number) => void }) {
   const { t, locale } = useI18n();
   const L = useLocalized();
   const toast = useToast();
@@ -24,7 +24,7 @@ export default function GiftPicker({ receiverId, liveId, postId, conversationId,
     if (!sel) return;
     setBusy(true); setErr(null);
     try {
-      const r = await api<{ balance: number }>("/gifts/send", { body: { giftId: sel.id, receiverId, quantity: qty, liveId, postId, conversationId, voiceRoomId, idempotencyKey: key } });
+      const r = await api<{ balance: number }>("/gifts/send", { body: { giftId: sel.id, receiverId, quantity: qty, liveId, postId, conversationId, voiceRoomId, gameRoomId, idempotencyKey: key } });
       toast(t("gifts.sent"));
       setKey(crypto.randomUUID());
       wallet.setData({ wallet: { coins: r.balance } });

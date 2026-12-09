@@ -1,34 +1,34 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { errorText } from "../lib/errors";
 import { useI18n, useLocalized } from "../lib/i18n";
 import { fmtDay, fmtNum } from "../lib/format";
 import { getSocket } from "../lib/realtime";
-import { Async, Avatar, Empty, ErrorState, Field, Loading, Modal, Tabs, UserLine, useAsync, useToast } from "../components/ui";
+import { loadGames, useNow, type AiLevel, type GameInfo, type GameMode, type Loc, type MatchView } from "../lib/games";
+import { Async, Empty, ErrorState, Field, Modal, Tabs, UserLine, useAsync, useToast } from "../components/ui";
 import { Icon } from "../components/Icon";
-import { ChessBoard, type ChessView } from "../components/games/ChessBoard";
-import { DominoTable, type DominoView } from "../components/games/DominoTable";
+import { MatchBoard, useMatch } from "../components/games/MatchBoard";
+import { CreateRoomModal, JoinByCode, RoomCard, UserSearch, type RoomListItem } from "../components/games/RoomBits";
 
-type Loc = { ar: string; en: string; fr: string };
-type Game = { id: string; slug: string; name: Loc; minPlayers: number; maxPlayers: number };
-type Player = { id: string; username: string; displayName: string; avatarUrl: string | null; seat: number; state: string };
-type GridView = { board: Array<number | null>; turn: number; winnerSeat: number | null; draw: boolean; reason?: string | null; check?: boolean };
-type Session = { id: string; game: string; status: string; state: GridView; winnerId: string | null; players: Player[]; mySeat?: number | null; voiceRoomId?: string | null };
-type UserCard = { id: string; username: string; displayName: string; avatarUrl: string | null; verifiedType: string | null };
-
-const CLIENTS = new Set(["tictactoe", "connect4", "chess", "domino", "reflex"]);
+type UserCard = { id: string; username: string; displayName: string; avatarUrl: string | null; verifiedType?: string | null };
+type TabKey = "play" | "rooms" | "matches" | "stats" | "board" | "achievements" | "competitions";
+const TABS: TabKey[] = ["play", "rooms", "matches", "stats", "board", "achievements", "competitions"];
 
 export default function Games() {
   const { t } = useI18n();
-  const [tab, setTab] = useState<"play" | "matches" | "board" | "achievements" | "competitions">("play");
+  const [sp, setSp] = useSearchParams();
+  const tab = TABS.includes(sp.get("tab") as TabKey) ? (sp.get("tab") as TabKey) : "play";
+  const setTab = (k: TabKey) => setSp(k === "play" ? {} : { tab: k }, { replace: true });
   return (
     <main className="page page-wide">
       <div className="page-head"><h1 className="h2">{t("games.title")}</h1><XpBadge /></div>
-      <Tabs value={tab} onChange={setTab} items={[["play", t("games.play")], ["matches", t("games.matches")], ["board", t("games.leaderboard")], ["achievements", t("games.achievements")], ["competitions", t("games.competitions")]]} />
+      <Tabs value={tab} onChange={setTab} items={[["play", t("games.play")], ["rooms", t("gr.rooms")], ["matches", t("games.matches")], ["stats", t("gr.stats")], ["board", t("games.leaderboard")], ["achievements", t("games.achievements")], ["competitions", t("games.competitions")]]} />
       {tab === "play" && <GameList />}
+      {tab === "rooms" && <RoomsTab />}
       {tab === "matches" && <Matches />}
+      {tab === "stats" && <Stats />}
       {tab === "board" && <Leaderboard />}
       {tab === "achievements" && <Achievements />}
       {tab === "competitions" && <Competitions />}
@@ -44,135 +44,324 @@ function XpBadge() {
   return <div className="stack-1" style={{ minWidth: 160 }}><div className="row between small"><b>{t("profile.level")} {s.data.level}</b><span className="muted">{fmtNum(s.data.xp, locale)} {t("games.xp")}</span></div><div className="progress"><i style={{ width: `${pct}%` }} /></div></div>;
 }
 
+type ActiveGame = { id: string; game: string; status: string; kind: string; roomId: string | null; mode: GameMode; seat: number | null; myState: string | undefined; players: Array<UserCard & { seat: number }> };
+/** المباريات الجارية: للعودة إليها بعد إغلاق الصفحة أو انقطاع الاتصال */
+function ActiveGames() {
+  const { t } = useI18n();
+  const s = useAsync(() => api<{ items: ActiveGame[] }>("/me/active-games"), []);
+  useEffect(() => {
+    const so = getSocket();
+    const h = () => s.reload();
+    so?.on("mm:found", h);
+    so?.on("game:invite", h);
+    return () => { so?.off("mm:found", h); so?.off("game:invite", h); };
+  }, [s.reload]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!s.data?.items.length) return null;
+  return (
+    <div className="card stack-1" style={{ marginBottom: "var(--s2)" }}>
+      <b className="small">{t("gr.activeGames")}</b>
+      {s.data.items.map((g) => (
+        <Link key={g.id} to={g.roomId ? `/games/rooms/${g.roomId}` : `/games/session/${g.id}`} className="row between" style={{ color: "inherit" }}>
+          <span className="small"><b>{t(`games.names.${g.game}`)}</b> · {g.players.map((p) => p.displayName).join("، ")}</span>
+          <span className="btn btn-primary btn-sm">{g.myState === "invited" ? t("games.accept") : t("gr.resumeGame")}</span>
+        </Link>
+      ))}
+    </div>
+  );
+}
+
 function GameList() {
   const { t } = useI18n();
   const L = useLocalized();
   const nav = useNavigate();
-  const s = useAsync(() => api<{ items: Game[] }>("/games"), []);
-  const [challenge, setChallenge] = useState<Game | null>(null);
+  const toast = useToast();
+  const s = useAsync(loadGames, []);
+  const [modal, setModal] = useState<null | { kind: "ai" | "quick" | "challenge" | "room"; game: GameInfo }>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const solo = async (g: GameInfo) => {
+    setBusy(g.slug);
+    try { const r = await api<{ session: MatchView }>(`/games/${g.slug}/solo`, { body: {} }); nav(`/games/session/${r.session.id}`); }
+    catch (e) { toast(errorText(e, t)); }
+    finally { setBusy(null); }
+  };
   return (
     <>
+      <ActiveGames />
       <Async s={s}>{(d) => d.items.length === 0 ? <Empty icon="game" title={t("common.empty")} /> : (
-        <div className="grid-2">{d.items.map((g) => (
-          <div key={g.id} className="card stack-1">
-            <div className="row-2"><span className="state-icon" style={{ width: 48, height: 48 }}><Icon name="game" /></span><div><b>{L(g.name)}</b><div className="xs muted">{g.maxPlayers > 1 ? t("games.multi") : t("games.solo")}</div></div></div>
-            {!CLIENTS.has(g.slug) ? <span className="badge">{t("common.soon")}</span> : g.maxPlayers > 1
-              ? <button className="btn btn-primary btn-sm" onClick={() => setChallenge(g)}>{t("games.challenge")}</button>
-              : <button className="btn btn-primary btn-sm" onClick={() => nav(`/games/play/${g.slug}`)}>{t("games.play")}</button>}
-          </div>
-        ))}</div>
+        <div className="grid-2">{d.items.map((g) => {
+          const f = g.features;
+          return (
+            <div key={g.id} className="card stack-1">
+              <div className="row-2"><span className="state-icon" style={{ width: 48, height: 48 }}><Icon name="game" /></span><div className="grow"><b>{L(g.name)}</b><div className="xs muted">{g.meta ? g.meta.modes.map((x) => t(`gr.modes.${x}`)).join(" · ") : g.maxPlayers > 1 ? t("games.multi") : t("games.solo")}</div></div></div>
+              {!g.meta ? (g.slug === "reflex" ? <Link className="btn btn-primary btn-sm" to="/games/play/reflex">{t("games.play")}</Link> : <span className="badge">{t("common.soon")}</span>) : (
+                <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+                  {f?.ai && <button className="btn btn-primary btn-sm" onClick={() => setModal({ kind: "ai", game: g })}><Icon name="spark" size={16} /> {t("gr.vsAi")}</button>}
+                  {f?.matchmaking && <button className="btn btn-sm" onClick={() => setModal({ kind: "quick", game: g })}><Icon name="search" size={16} /> {t("gr.quickMatch")}</button>}
+                  {g.maxPlayers > 1 && <button className="btn btn-sm" onClick={() => setModal({ kind: "challenge", game: g })}><Icon name="users" size={16} /> {t("games.challenge")}</button>}
+                  {f?.rooms && <button className="btn btn-sm" onClick={() => setModal({ kind: "room", game: g })}><Icon name="plus" size={16} /> {t("gr.createRoom")}</button>}
+                  {f?.solo && g.slug !== "reflex" && <button className="btn btn-ghost btn-sm" disabled={busy === g.slug} onClick={() => solo(g)}>{t("gr.solo")}</button>}
+                  {g.slug === "reflex" && <Link className="btn btn-ghost btn-sm" to="/games/play/reflex">{t("gr.solo")}</Link>}
+                </div>
+              )}
+            </div>
+          );
+        })}</div>
       )}</Async>
-      {challenge && <Challenge game={challenge} onClose={() => setChallenge(null)} onCreated={(id) => nav(`/games/session/${id}`)} />}
+      {modal?.kind === "ai" && <AiModal game={modal.game} onClose={() => setModal(null)} />}
+      {modal?.kind === "quick" && <QuickMatchModal game={modal.game} onClose={() => setModal(null)} />}
+      {modal?.kind === "challenge" && <Challenge game={modal.game} onClose={() => setModal(null)} onCreated={(id) => nav(`/games/session/${id}`)} />}
+      {modal?.kind === "room" && <CreateRoomModal game={modal.game.slug} onClose={() => setModal(null)} />}
     </>
   );
 }
 
-function Challenge({ game, onClose, onCreated }: { game: Game; onClose: () => void; onCreated: (id: string) => void }) {
+/** اللعب ضد الذكاء الاصطناعي: المستوى والنمط وعدد اللاعبين الآليين (في اللعب الجماعي) */
+function AiModal({ game, onClose }: { game: GameInfo; onClose: () => void }) {
   const { t } = useI18n();
-  const [q, setQ] = useState("");
-  const [items, setItems] = useState<UserCard[]>([]);
+  const L = useLocalized();
+  const nav = useNavigate();
+  const levels = game.features?.aiLevels ?? ["easy", "medium", "hard", "expert"];
+  const modes = game.meta?.modes ?? ["1v1"];
+  const [level, setLevel] = useState<AiLevel>(levels.includes("medium") ? "medium" : levels[0]);
+  const [mode, setMode] = useState<GameMode>(game.meta?.defaultMode ?? modes[0]);
+  const max = (game.meta?.seats[mode]?.[1] ?? 2) - 1;
+  const [count, setCount] = useState(1);
+  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  useEffect(() => {
-    if (q.trim().length < 2) { setItems([]); return; }
-    const c = new AbortController();
-    const h = setTimeout(() => api<{ items: UserCard[] }>("/search/users", { query: { q: q.trim(), limit: "8" }, signal: c.signal }).then((r) => setItems(r.items), () => {}), 250);
-    return () => { clearTimeout(h); c.abort(); };
-  }, [q]);
-  const pick = async (u: UserCard) => {
-    setErr(null);
-    try { const r = await api<{ session: { id: string } }>(`/games/${game.slug}/sessions`, { body: { opponentId: u.id } }); onCreated(r.session.id); }
-    catch (x) { setErr(errorText(x, t)); }
+  const start = async () => {
+    setBusy(true); setErr(null);
+    try { const r = await api<{ session: MatchView }>(`/games/${game.slug}/ai`, { body: { level, mode, aiCount: mode === "ffa" ? Math.min(count, max) : undefined } }); nav(`/games/session/${r.session.id}`); }
+    catch (e) { setErr(errorText(e, t)); setBusy(false); }
   };
   return (
-    <Modal title={t("games.challenge")} onClose={onClose}>
+    <Modal title={`${t("gr.vsAi")} · ${L(game.name)}`} onClose={onClose}>
       <div className="stack">
-        <Field label={t("games.opponent")}><input className="input" value={q} onChange={(e) => setQ(e.target.value)} autoFocus /></Field>
+        <Field label={t("gr.aiLevel")}><div className="row" style={{ flexWrap: "wrap" }}>{levels.map((l) => <button key={l} className={`chip ${level === l ? "active" : ""}`} aria-pressed={level === l} onClick={() => setLevel(l)}>{t(`gr.levels.${l}`)}</button>)}</div></Field>
+        {modes.length > 1 && <Field label={t("gr.mode")}><div className="row" style={{ flexWrap: "wrap" }}>{modes.map((x) => <button key={x} className={`chip ${mode === x ? "active" : ""}`} aria-pressed={mode === x} onClick={() => setMode(x)}>{t(`gr.modes.${x}`)}</button>)}</div></Field>}
+        {mode === "ffa" && max > 1 && <Field label={t("gr.aiCount")}><input className="input" type="number" min={1} max={max} value={count} onChange={(e) => setCount(Math.max(1, Math.min(max, Number(e.target.value) || 1)))} /></Field>}
+        {mode === "2v2" && <p className="small muted">{t("gr.modes.2v2")}: {t("gr.aiPlayer", { level: t(`gr.levels.${level}`) })} ×3</p>}
+        <p className="xs muted">{t("gr.aiNote")}</p>
         {err && <div className="alert alert-error">{err}</div>}
-        {items.map((u) => <button key={u.id} className="card row between" style={{ textAlign: "start", cursor: "pointer", color: "inherit" }} onClick={() => pick(u)}><UserLine u={u} size={32} /><Icon name="arrow" size={18} /></button>)}
+        <button className="btn btn-primary btn-block" disabled={busy} onClick={start}>{busy ? t("common.loading") : t("games.play")}</button>
       </div>
     </Modal>
   );
 }
 
+type Ticket = { id: string; status: "searching" | "matched" | "cancelled" | "expired"; sessionId: string | null; createdAt: string; mode: GameMode };
+/** المطابقة السريعة: خصم بمستوى قريب. الخادم يبلغ بالعثور عليه لحظياً، ونسأله دورياً احتياطاً */
+function QuickMatchModal({ game, onClose }: { game: GameInfo; onClose: () => void }) {
+  const { t } = useI18n();
+  const L = useLocalized();
+  const nav = useNavigate();
+  const modes = (game.meta?.modes ?? ["1v1"]).filter((m) => m !== "ffa" || (game.meta?.seats.ffa?.[1] ?? 0) >= 2);
+  const [mode, setMode] = useState<GameMode>(modes.includes(game.meta?.defaultMode ?? "1v1") ? game.meta!.defaultMode : modes[0]);
+  const [partner, setPartner] = useState<UserCard | null>(null);
+  const [ticket, setTicket] = useState<Ticket | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const now = useNow(1000);
+  const searching = ticket?.status === "searching";
+  const go = (sid: string) => { onClose(); nav(`/games/session/${sid}`); };
+  useEffect(() => {
+    if (!searching) return;
+    const so = getSocket();
+    const found = (p: { sessionId: string }) => go(p.sessionId);
+    const expired = () => setTicket((x) => (x ? { ...x, status: "expired" } : x));
+    so?.on("mm:found", found);
+    so?.on("mm:expired", expired);
+    const poll = window.setInterval(async () => {
+      const r = await api<{ ticket: Ticket | null }>("/matchmaking").catch(() => null);
+      if (r?.ticket?.sessionId) go(r.ticket.sessionId);
+      else if (r?.ticket && r.ticket.status !== "searching") setTicket(r.ticket);
+    }, 5000);
+    return () => { so?.off("mm:found", found); so?.off("mm:expired", expired); window.clearInterval(poll); };
+  }, [searching]); // eslint-disable-line react-hooks/exhaustive-deps
+  const search = async () => {
+    setErr(null);
+    try {
+      const r = await api<{ ticket: Ticket; sessionId: string | null }>("/matchmaking", { body: { game: game.slug, mode, partnerId: mode === "2v2" ? partner?.id : undefined } });
+      if (r.sessionId) go(r.sessionId); else setTicket(r.ticket);
+    } catch (e) { setErr(errorText(e, t)); }
+  };
+  const cancel = async () => { await api("/matchmaking", { method: "DELETE" }).catch(() => {}); setTicket(null); };
+  const close = () => { if (searching) void cancel(); onClose(); };
+  const waited = ticket ? Math.max(0, Math.floor((now - new Date(ticket.createdAt).getTime()) / 1000)) : 0;
+  return (
+    <Modal title={`${t("gr.quickMatch")} · ${L(game.name)}`} onClose={close}>
+      <div className="stack">
+        {searching ? (
+          <div className="state">
+            <span className="spinner" />
+            <div className="state-title">{t("gr.searching")}</div>
+            <div className="small muted">{t("gr.searchingFor", { s: waited })}</div>
+            <button className="btn btn-ghost" onClick={cancel}>{t("gr.cancelSearch")}</button>
+          </div>
+        ) : (
+          <>
+            {ticket?.status === "expired" && <div className="alert alert-info">{t("gr.searchExpired")}</div>}
+            {modes.length > 1 && <Field label={t("gr.mode")}><div className="row" style={{ flexWrap: "wrap" }}>{modes.map((x) => <button key={x} className={`chip ${mode === x ? "active" : ""}`} aria-pressed={mode === x} onClick={() => setMode(x)}>{t(`gr.modes.${x}`)}</button>)}</div></Field>}
+            {mode === "2v2" && (partner
+              ? <div className="row between card"><UserLine u={partner} size={32} /><button className="icon-btn" aria-label={t("common.cancel")} onClick={() => setPartner(null)}><Icon name="x" /></button></div>
+              : <UserSearch label={t("gr.partnerOptional")} onPick={setPartner} />)}
+            {err && <div className="alert alert-error">{err}</div>}
+            <button className="btn btn-primary btn-block" onClick={search}>{t("gr.quickMatch")}</button>
+          </>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+/** تحدي أصدقاء: خصم واحد، أو شريك وخصمان (2 ضد 2)، أو عدة لاعبين (للجميع) */
+function Challenge({ game, onClose, onCreated }: { game: GameInfo; onClose: () => void; onCreated: (id: string) => void }) {
+  const { t } = useI18n();
+  const { user } = useAuth();
+  const modes = game.meta?.modes ?? ["1v1"];
+  const [mode, setMode] = useState<GameMode>(game.meta?.defaultMode ?? modes[0]);
+  const [partner, setPartner] = useState<UserCard | null>(null);
+  const [opps, setOpps] = useState<UserCard[]>([]);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const need = mode === "1v1" ? 1 : mode === "2v2" ? 2 : Math.max(1, (game.meta?.seats.ffa?.[1] ?? 2) - 1);
+  const send = async (list: UserCard[]) => {
+    setErr(null); setBusy(true);
+    try {
+      const r = await api<{ session: { id: string } }>(`/games/${game.slug}/sessions`, { body: { opponentIds: list.map((u) => u.id), mode, partnerId: mode === "2v2" ? partner?.id : undefined } });
+      onCreated(r.session.id);
+    } catch (x) { setErr(errorText(x, t)); setBusy(false); }
+  };
+  const pick = (u: UserCard) => {
+    if (mode === "1v1") { void send([u]); return; }
+    if (mode === "2v2" && !partner) { setPartner(u); return; }
+    setOpps((x) => (x.length < need ? [...x, u] : x));
+  };
+  const chosen = [...(partner ? [partner] : []), ...opps].map((u) => u.id);
+  const ready = mode === "2v2" ? !!partner && opps.length === 2 : opps.length >= 1;
+  return (
+    <Modal title={t("games.challenge")} onClose={onClose}>
+      <div className="stack">
+        {modes.length > 1 && <div className="row" style={{ flexWrap: "wrap" }}>{modes.map((x) => <button key={x} className={`chip ${mode === x ? "active" : ""}`} aria-pressed={mode === x} onClick={() => { setMode(x); setOpps([]); setPartner(null); }}>{t(`gr.modes.${x}`)}</button>)}</div>}
+        {mode === "2v2" && partner && <div className="row between card"><span className="small">{t("gr.partner")}</span><UserLine u={partner} size={28} /><button className="icon-btn" aria-label={t("common.cancel")} onClick={() => setPartner(null)}><Icon name="x" size={18} /></button></div>}
+        {opps.map((u) => <div key={u.id} className="row between card"><span className="small">{t("games.opponent")}</span><UserLine u={u} size={28} /><button className="icon-btn" aria-label={t("common.cancel")} onClick={() => setOpps((x) => x.filter((y) => y.id !== u.id))}><Icon name="x" size={18} /></button></div>)}
+        {(mode === "1v1" || (mode === "2v2" ? !partner || opps.length < 2 : opps.length < need)) && (
+          <UserSearch label={mode === "2v2" && !partner ? t("gr.partner") : t("games.opponent")} onPick={pick} exclude={[...chosen, user?.id ?? ""]} />
+        )}
+        {err && <div className="alert alert-error">{err}</div>}
+        {mode !== "1v1" && <button className="btn btn-primary btn-block" disabled={!ready || busy} onClick={() => send(opps)}>{t("games.challenge")}</button>}
+      </div>
+    </Modal>
+  );
+}
+
+function RoomsTab() {
+  const { t } = useI18n();
+  const L = useLocalized();
+  const games = useAsync(loadGames, []);
+  const [game, setGame] = useState<string>("");
+  const [create, setCreate] = useState(false);
+  const mine = useAsync(() => api<{ items: RoomListItem[] }>("/game-rooms", { query: { scope: "mine" } }), []);
+  const pub = useAsync(() => api<{ items: RoomListItem[] }>("/game-rooms", { query: { scope: "public", game: game || undefined } }), [game]);
+  return (
+    <div className="stack">
+      <div className="row between" style={{ flexWrap: "wrap", gap: 8 }}>
+        <JoinByCode />
+        <button className="btn btn-primary" onClick={() => setCreate(true)}><Icon name="plus" size={18} /> {t("gr.createRoom")}</button>
+      </div>
+      <h2 className="h3">{t("gr.myRooms")}</h2>
+      <Async s={mine}>{(d) => d.items.length === 0 ? <Empty icon="users" title={t("gr.noRooms")} /> : <div className="grid-2">{d.items.map((r) => <RoomCard key={r.id} r={r} />)}</div>}</Async>
+      <div className="row between" style={{ flexWrap: "wrap", gap: 8 }}>
+        <h2 className="h3">{t("gr.publicRooms")}</h2>
+        <div className="row" style={{ flexWrap: "wrap" }}>
+          <button className={`chip ${game === "" ? "active" : ""}`} onClick={() => setGame("")}>{t("gr.allGames")}</button>
+          {games.data?.items.filter((g) => g.features?.rooms).map((g) => <button key={g.slug} className={`chip ${game === g.slug ? "active" : ""}`} onClick={() => setGame(g.slug)}>{L(g.name)}</button>)}
+        </div>
+      </div>
+      <Async s={pub}>{(d) => d.items.length === 0 ? <Empty icon="globe" title={t("gr.noPublicRooms")} /> : <div className="grid-2">{d.items.map((r) => <RoomCard key={r.id} r={r} />)}</div>}</Async>
+      {create && <CreateRoomModal onClose={() => setCreate(false)} />}
+    </div>
+  );
+}
+
+type GameStat = { game: string; name: Loc; matches: number; wins: number; losses: number; draws: number; points: number; rating: number; streak: number; bestStreak: number; aiMatches: number; aiWins: number };
+function Stats() {
+  const { t, locale } = useI18n();
+  const L = useLocalized();
+  const s = useAsync(() => api<{ total: { matches: number; wins: number; losses: number; draws: number; points: number }; games: GameStat[] }>("/me/game-stats"), []);
+  return (
+    <Async s={s}>{(d) => d.games.length === 0 ? <Empty icon="chart" title={t("gr.noStats")} /> : (
+      <div className="stack">
+        <div className="grid-3">
+          {([["matches", d.total.matches], ["winsLbl", d.total.wins], ["lossesLbl", d.total.losses], ["drawsLbl", d.total.draws], ["points", d.total.points]] as const).map(([k, n]) => (
+            <div key={k} className="card stack-1" style={{ textAlign: "center" }}><span className="xs muted">{t(`gr.${k}`)}</span><b className="h3">{fmtNum(n ?? 0, locale)}</b></div>
+          ))}
+        </div>
+        <div className="grid-2">
+          {d.games.map((g) => {
+            const decided = g.matches - g.aiMatches;
+            const rate = decided > 0 ? Math.round(((g.wins - g.aiWins) / decided) * 100) : null;
+            return (
+              <div key={g.game} className="card stack-1">
+                <div className="row between"><b>{L(g.name)}</b><span className="badge badge-gold">{t("gr.rating")} {g.rating}</span></div>
+                <div className="stat-grid small">
+                  <span>{t("gr.matches")}</span><b>{g.matches}</b>
+                  <span>{t("gr.winsLbl")}</span><b>{g.wins}</b>
+                  <span>{t("gr.lossesLbl")}</span><b>{g.losses}</b>
+                  <span>{t("gr.drawsLbl")}</span><b>{g.draws}</b>
+                  <span>{t("gr.points")}</span><b>{fmtNum(g.points, locale)}</b>
+                  <span>{t("gr.streak")}</span><b>{g.streak}</b>
+                  <span>{t("gr.bestStreak")}</span><b>{g.bestStreak}</b>
+                  <span>{t("gr.aiMatches")}</span><b>{g.aiMatches}</b>
+                  {rate !== null && <><span>{t("gr.winRate")}</span><b>{rate}%</b></>}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        <p className="xs muted">{t("gr.rankedNote")}</p>
+      </div>
+    )}</Async>
+  );
+}
+
 function Matches() {
   const { t } = useI18n();
-  const s = useAsync(() => api<{ items: Array<{ id: string; game: string; status: string; createdAt: string }> }>("/game-sessions"), []);
+  const s = useAsync(() => api<{ items: Array<{ id: string; game: string; status: string; mode: GameMode; kind: string; roomId: string | null; myResult: string | null; createdAt: string }> }>("/game-sessions"), []);
   return <Async s={s}>{(d) => d.items.length === 0 ? <Empty icon="game" title={t("games.noMatches")} /> : (
-    <div className="stack-1">{d.items.map((m) => <Link key={m.id} to={`/games/session/${m.id}`} className="card row between" style={{ color: "inherit" }}><b>{t(`games.names.${m.game}`)}</b><span className="badge">{t(`games.status.${m.status}`)}</span></Link>)}</div>
+    <div className="stack-1">{d.items.map((m) => (
+      <Link key={m.id} to={`/games/session/${m.id}`} className="card row between" style={{ color: "inherit" }}>
+        <span><b>{t(`games.names.${m.game}`)}</b> <span className="xs muted">· {t(`gr.modes.${m.mode ?? "1v1"}`)}{m.kind === "ai" ? ` · ${t("gr.vsAi")}` : ""}</span></span>
+        <span className="row" style={{ gap: 4 }}>
+          {m.myResult && <span className={`badge ${m.myResult === "win" ? "badge-success" : m.myResult === "loss" ? "badge-danger" : ""}`}>{m.myResult === "win" ? t("games.won") : m.myResult === "loss" ? t("games.lost") : t("games.draw")}</span>}
+          <span className="badge">{t(`games.status.${m.status}`)}</span>
+        </span>
+      </Link>
+    ))}</div>
   )}</Async>;
 }
 
 export function GameSession() {
   const { id = "" } = useParams();
   const { t } = useI18n();
-  const s = useAsync(() => api<Session>(`/game-sessions/${id}`), [id]);
+  const m = useMatch(id);
+  const v = m.view;
   return (
     <main className="page">
-      <div className="page-head"><h1 className="h3">{s.data ? t(`games.names.${s.data.game}`) : t("games.title")}</h1><Link to="/games" className="btn btn-ghost btn-sm">{t("common.back")}</Link></div>
-      <GamePanel id={id} />
+      <div className="page-head">
+        <h1 className="h3">{v ? t(`games.names.${v.game}`) : t("games.title")}{v && v.kind === "ai" && <span className="badge badge-purple" style={{ marginInlineStart: 8 }}>{t("gr.vsAi")}</span>}</h1>
+        <div className="row">{v?.roomId && <Link to={`/games/rooms/${v.roomId}`} className="btn btn-sm">{t("gr.rooms")}</Link>}<Link to="/games" className="btn btn-ghost btn-sm">{t("common.back")}</Link></div>
+      </div>
+      <MatchBoard m={m} />
+      {v && (v.status === "finished" || v.status === "abandoned") && v.kind === "ai" && <p className="xs muted" style={{ textAlign: "center" }}>{t("gr.aiNote")}</p>}
     </main>
   );
 }
 
 /**
- * لوحة المباراة: للاعب (يلعب بدوره) أو للمشاهد داخل غرفة صوتية (للعرض فقط، بلا أيدٍ مخفية).
- * اللاعب يستلم game:update بنسخته الخاصة، والمشاهد يستلم voice:game بنسخة المشاهد.
+ * لوحة مباراة مدمجة (داخل الغرفة الصوتية): للاعب بنسخته الخاصة، وللحاضرين في الغرفة بنسخة المشاهد.
  */
 export function GamePanel({ id }: { id: string }) {
-  const { t } = useI18n();
-  const { user } = useAuth();
-  const toast = useToast();
-  const s = useAsync(() => api<Session>(`/game-sessions/${id}`), [id]);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    const so = getSocket();
-    const own = (v: Session) => { if (v.id === id) s.setData(v); };
-    // نسخة المشاهد لا تحلّ أبداً محل نسخة اللاعب (التي تحمل قطعه الخاصة)
-    const watch = (v: Session) => { if (v.id === id) s.setData((prev) => (prev && !prev.players.some((p) => p.id === user?.id) ? v : prev)); };
-    so?.on("game:update", own);
-    so?.on("voice:game", watch);
-    return () => { so?.off("game:update", own); so?.off("voice:game", watch); };
-  }, [id, user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  const act = async (path: string, body: object = {}) => {
-    setBusy(true);
-    try { const r = await api<{ session: Session }>(`/game-sessions/${id}/${path}`, { body }); s.setData(r.session); }
-    catch (x) { toast(errorText(x, t)); } finally { setBusy(false); }
-  };
-  if (s.loading && !s.data) return <Loading />;
-  if (s.error) return <ErrorState error={s.error} onRetry={s.reload} />;
-  const v = s.data!;
-  const mine = v.players.find((p) => p.id === user?.id);
-  const other = v.players.find((p) => p.id !== user?.id);
-  const st = v.state;
-  const over = v.status === "finished" || v.status === "abandoned";
-  const myTurn = v.status === "playing" && mine && st.turn === mine.seat;
-  const winner = v.players.find((p) => p.id === v.winnerId);
-  const turnName = v.players.find((p) => p.seat === st.turn)?.displayName ?? "";
-  const result = !over ? null : st.draw && !v.winnerId ? t("games.draw") : !mine ? (winner ? t("games.winnerIs", { name: winner.displayName }) : t("games.status.abandoned")) : v.winnerId === user?.id ? t("games.won") : t("games.lost");
-  const c4 = v.game === "connect4";
-  const isChess = v.game === "chess", isDomino = v.game === "domino";
-  const reasonText = st.reason && st.reason !== "domino" ? (isChess ? t(`games.chess.${st.reason}`) : t(`games.domino.${st.reason}`)) : null;
-  const seatMark = (seat: number) => isChess ? (seat === 0 ? t("games.chess.white") : t("games.chess.black")) : isDomino ? "" : c4 ? <span className={`disc s${seat}`} style={{ width: 12, height: 12, display: "inline-block" }} /> : seat === 0 ? "X" : "O";
-  const mark = (x: number | null) => x === null ? "" : c4 ? <span className={`disc s${x}`} /> : x === 0 ? "X" : "O";
-  return (
-    <div className="stack">
-      <div className="row between card">
-        {v.players.map((p) => <div key={p.id} className={`row-2 ${v.status === "playing" && st.turn === p.seat ? "turn-on" : ""}`}><Avatar src={p.avatarUrl} name={p.displayName} size={36} /><div><b className="small">{p.displayName}</b><div className="xs muted">{isDomino && v.status !== "waiting" ? t("games.domino.tiles", { n: (st as unknown as DominoView).handCounts[p.seat] }) : seatMark(p.seat)}</div></div></div>)}
-      </div>
-      <div className="alert alert-info" role="status">{result ? <>{result}{reasonText && ` · ${reasonText}`}</> : v.status === "waiting" ? t("games.waiting") : <>{!mine ? t("games.turnOf", { name: turnName }) : myTurn ? t("games.yourTurn") : t("games.theirTurn")}{isChess && st.check && ` · ${t("games.chess.check")}`}</>}</div>
-      {v.status === "waiting" && mine?.state === "invited" && <button className="btn btn-primary" disabled={busy} onClick={() => act("accept")}>{t("games.accept")}</button>}
-      {isChess && v.status !== "waiting" ? <ChessBoard state={st as unknown as ChessView} seat={mine?.seat ?? 0} canMove={!!myTurn && !busy} onMove={(m) => act("move", m)} />
-      : isDomino && v.status !== "waiting" ? <DominoTable state={st as unknown as DominoView} seat={mine?.seat ?? 0} spectator={!mine} canMove={!!myTurn && !busy} onMove={(m) => act("move", m)} />
-      : !isChess && !isDomino && <div className="board" style={{ gridTemplateColumns: `repeat(${c4 ? 7 : 3}, 1fr)`, maxWidth: c4 ? 448 : 320 }}>
-        {st.board.map((x, i) => (
-          <button key={i} className="cell" style={c4 ? { fontSize: 0 } : undefined} disabled={!myTurn || busy || (c4 ? st.board[i % 7] !== null : x !== null)}
-            onClick={() => act("move", c4 ? { column: i % 7 } : { cell: i })} aria-label={`${i}`}>{mark(x)}</button>
-        ))}
-      </div>}
-      {v.status === "playing" && mine && <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => confirm(t("games.resign") + "؟") && act("resign")}>{t("games.resign")}</button>}
-      {over && mine && other && <p className="small muted" style={{ textAlign: "center" }}>{other.displayName}</p>}
-    </div>
-  );
+  const m = useMatch(id);
+  return <MatchBoard m={m} />;
 }
 
 /** لعبة ردّة الفعل: 5 جولات. الخادم يقيس المدة الكاملة ويرفض النتائج غير الممكنة */
@@ -235,18 +424,32 @@ export function ReflexGame() {
   );
 }
 
+type LbType = "xp" | "rating" | "wins" | "points" | "gifts_received";
 function Leaderboard() {
   const { t, locale } = useI18n();
-  const [type, setType] = useState<"xp" | "gifts_received">("xp");
+  const L = useLocalized();
+  const games = useAsync(loadGames, []);
+  const [type, setType] = useState<LbType>("xp");
+  const [game, setGame] = useState("");
   const [period, setPeriod] = useState<"week" | "month" | "all">("week");
-  const s = useAsync(() => api<{ items: Array<{ rank: number; user: UserCard; value: number }> }>("/leaderboards", { query: { type, period } }), [type, period]);
+  // الترتيب حسب التصنيف والفوز والنقاط يحسب المباريات بين اللاعبين فقط
+  const perGame = type === "rating" || type === "wins" || type === "points";
+  const s = useAsync(() => api<{ items: Array<{ rank: number; user: UserCard; value: number }> }>("/leaderboards", { query: { type, period, game: perGame && game ? game : undefined } }), [type, period, game, perGame]);
+  const label = (k: LbType) => (k === "xp" || k === "gifts_received" ? t(`games.lb.${k}`) : t(`gr.lb.${k}`));
   return (
     <div className="stack">
       <div className="row" style={{ flexWrap: "wrap" }}>
-        {(["xp", "gifts_received"] as const).map((k) => <button key={k} className={`chip ${type === k ? "active" : ""}`} onClick={() => setType(k)}>{t(`games.lb.${k}`)}</button>)}
+        {(["xp", "rating", "wins", "points", "gifts_received"] as const).map((k) => <button key={k} className={`chip ${type === k ? "active" : ""}`} aria-pressed={type === k} onClick={() => setType(k)}>{label(k)}</button>)}
         <span className="grow" />
-        {(["week", "month", "all"] as const).map((k) => <button key={k} className={`chip ${period === k ? "active" : ""}`} onClick={() => setPeriod(k)}>{t(`games.period.${k}`)}</button>)}
+        {(["week", "month", "all"] as const).map((k) => <button key={k} className={`chip ${period === k ? "active" : ""}`} aria-pressed={period === k} onClick={() => setPeriod(k)}>{t(`games.period.${k}`)}</button>)}
       </div>
+      {perGame && (
+        <div className="row" style={{ flexWrap: "wrap" }}>
+          <button className={`chip ${game === "" ? "active" : ""}`} onClick={() => setGame("")}>{t("gr.allGames")}</button>
+          {games.data?.items.filter((g) => g.meta).map((g) => <button key={g.slug} className={`chip ${game === g.slug ? "active" : ""}`} onClick={() => setGame(g.slug)}>{L(g.name)}</button>)}
+        </div>
+      )}
+      {perGame && <p className="xs muted">{t("gr.rankedNote")}</p>}
       <Async s={s}>{(d) => d.items.length === 0 ? <Empty icon="trophy" title={t("common.empty")} /> : (
         <div className="stack-1">{d.items.map((r) => <div key={r.user.id} className="card row between"><div className="row-2"><b style={{ width: 28 }}>#{r.rank}</b><UserLine u={r.user} size={32} /></div><b>{fmtNum(r.value, locale)}</b></div>)}</div>
       )}</Async>
