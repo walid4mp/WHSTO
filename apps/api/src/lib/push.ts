@@ -123,9 +123,10 @@ export async function sendPush(userId: string, n: PushInput) {
   const tokens = await db.select().from(schema.pushTokens).where(eq(schema.pushTokens.userId, userId));
   if (!tokens.length) return;
   const [u] = await db.select({ locale: schema.users.locale }).from(schema.users).where(eq(schema.users.id, userId));
-  const [actor] = n.actorId ? await db.select({ name: schema.users.displayName }).from(schema.users).where(eq(schema.users.id, n.actorId)) : [];
+  const [actor] = n.actorId ? await db.select({ name: schema.users.displayName, username: schema.users.username }).from(schema.users).where(eq(schema.users.id, n.actorId)) : [];
   const content = buildPushContent(n.type, u?.locale, actor?.name);
-  const data = { type: n.type, notificationId: n.id ?? "", entityType: n.entityType ?? "", entityId: n.entityId ?? "" };
+  // actorUsername يفتح ملف المتابِع عند الضغط على إشعار متابعة أو صداقة
+  const data = { type: n.type, notificationId: n.id ?? "", entityType: n.entityType ?? "", entityId: n.entityId ?? "", actorUsername: actor?.username ?? "" };
   const dead: string[] = [];
 
   // ── Android (FCM عبر Firebase Admin SDK) ──

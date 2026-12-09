@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "../lib/api";
+import { api, isTransientError, onReconnected } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { PostCard, type Post } from "./Post";
 import { Empty, ErrorState, Loading, Spinner } from "./ui";
@@ -23,6 +23,10 @@ export default function Feed({ path, query, emptyTitle, emptySub, prepend }: { p
     } catch (e) { setError(e); setState("error"); }
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setItems([]); load(null); }, [load]);
+  // تعثّرت الخلاصة بسبب الشبكة؟ تُعاد تلقائياً حين يعود الاتصال (من حيث توقفت)
+  const stalled = state === "error" && isTransientError(error);
+  const hasItems = items.length > 0;
+  useEffect(() => (stalled ? onReconnected(() => { void load(hasItems ? cursor : null); }) : undefined), [stalled, hasItems, cursor, load]);
   useEffect(() => {
     const el = sentinel.current;
     if (!el) return;

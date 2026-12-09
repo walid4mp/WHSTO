@@ -7,7 +7,7 @@ import { api, ApiError } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { errorText } from "../lib/errors";
 import { useI18n } from "../lib/i18n";
-import { getSocket } from "../lib/realtime";
+import { getSocket, holdSocket } from "../lib/realtime";
 import { setSpeakerOutput } from "../lib/rtc";
 import { useRtc } from "../lib/useRtc";
 import { C, FONT, S, glow } from "../lib/theme";
@@ -105,6 +105,9 @@ export function CallProvider({ enabled, children }: { enabled: boolean; children
   const [parties, setParties] = useState<CallParty[]>([]);
   const [speaker, setSpeakerState] = useState(false);
   const activeRef = useRef<Active | null>(null);
+  // أثناء مكالمة (حتى مصغّرة) يبقى الاتصال الفوري قائماً في الخلفية
+  const inCall = !!active;
+  useEffect(() => (inCall ? holdSocket() : undefined), [inCall]);
   const partiesRef = useRef<CallParty[]>([]);
   const sharedRef = useRef(false);
   const rtc = useRtc(active?.rtc ?? null, { mic: true, camera: active?.media === "video", speaker: active?.media === "video" });

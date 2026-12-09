@@ -47,6 +47,7 @@ describe("FCM", () => {
     const m = sentTo(good)[0] as Message & { notification: { body: string } };
     expect(m.notification.body).toContain("بدأ متابعتك");
     expect(m.data).toMatchObject({ type: "follow", entityType: "user" });
+    expect(m.data.actorUsername).toMatch(/\w+/);
     expect(m.android?.notification?.channelId).toBe("social");
     expect(await until(async () => (await db.select().from(schema.pushTokens).where(eq(schema.pushTokens.token, dead))).length === 0)).toBe(true);
     expect((await db.select().from(schema.pushTokens).where(eq(schema.pushTokens.token, good))).length).toBe(1);

@@ -8,7 +8,7 @@ import { useAuth } from "../../lib/auth";
 import { confirmAction } from "../../lib/confirm";
 import { errorText } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
-import { getSocket } from "../../lib/realtime";
+import { getSocket, holdSocket } from "../../lib/realtime";
 import { useAsync } from "../../lib/useAsync";
 import { useRtc } from "../../lib/useRtc";
 import { C, R, S, glow, hexA } from "../../lib/theme";
@@ -31,6 +31,8 @@ export default function RoomScreen() {
   const toast = useToast();
   const ins = useSafeAreaInsets();
   const { width } = useWindowDimensions();
+  // الغرفة الصوتية تبقى متصلة حين ينتقل التطبيق إلى الخلفية
+  useEffect(() => holdSocket(), []);
   const first = useAsync(() => api<RoomDetail>(`/rooms/${id}`), [id]);
   const [snap, setSnap] = useState<Snap | null>(null);
   const [me, setMe] = useState<RoomMe | null>(null);

@@ -10,7 +10,7 @@ import { useAuth } from "../../lib/auth";
 import { confirmAction } from "../../lib/confirm";
 import { errorText } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
-import { getSocket } from "../../lib/realtime";
+import { getSocket, holdSocket } from "../../lib/realtime";
 import { VideoSurface, screenShareSupported } from "../../lib/rtc";
 import { useAsync } from "../../lib/useAsync";
 import { useRtc, type RtcPeer } from "../../lib/useRtc";
@@ -33,6 +33,8 @@ const GLASS = "rgba(0,0,0,0.45)";
  */
 export default function LiveScreen() {
   useKeepAwake();
+  // البث يبقى متصلاً حين ينتقل التطبيق إلى الخلفية
+  useEffect(() => holdSocket(), []);
   const { id } = useLocalSearchParams<{ id: string }>();
   const { t, locale, rtl } = useI18n();
   const { user } = useAuth();

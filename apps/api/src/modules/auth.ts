@@ -132,18 +132,22 @@ export default async function authRoutes(app: FastifyInstance) {
   });
 
   // ── تأكيد البريد/الهاتف ──
+  const pendingChannel = (u: { email: string | null; emailVerifiedAt: Date | null; phone: string | null }) => (u.email && !u.emailVerifiedAt) || !u.phone ? "email" as const : "phone" as const;
   app.post("/auth/verify-contact", { preHandler: requireAuth, ...otpLimit }, async (req) => {
-    const { code, channel } = parse(z.object({ code: z.string().length(6), channel: z.enum(["email", "phone"]).default("email") }), req.body);
+    const b = parse(z.object({ code: z.string().length(6), channel: z.enum(["email", "phone"]).optional() }), req.body);
     const [u] = await db.select().from(U).where(eq(U.id, me(req).id));
+    // دون قناة صريحة: القناة غير المؤكدة (من سجّل بالهاتف يُؤكد هاتفه)
+    const channel = b.channel ?? pendingChannel(u);
     const target = channel === "email" ? u.email : u.phone;
     if (!target) throw badRequest("no_contact");
-    await consumeOtp(target, channel === "email" ? "verify_email" : "verify_phone", code);
+    await consumeOtp(target, channel === "email" ? "verify_email" : "verify_phone", b.code);
     await db.update(U).set(channel === "email" ? { emailVerifiedAt: new Date() } : { phoneVerifiedAt: new Date() }).where(eq(U.id, u.id));
     return { ok: true };
   });
   app.post("/auth/resend-verification", { preHandler: requireAuth, ...otpLimit }, async (req) => {
-    const { channel } = parse(z.object({ channel: z.enum(["email", "phone"]).default("email") }), req.body ?? {});
+    const b = parse(z.object({ channel: z.enum(["email", "phone"]).optional() }), req.body ?? {});
     const [u] = await db.select().from(U).where(eq(U.id, me(req).id));
+    const channel = b.channel ?? pendingChannel(u);
     if (channel === "email") {
       if (!u.email || u.emailVerifiedAt) throw badRequest("nothing_to_verify");
       return { ok: true, verification: await issueOtp({ target: u.email, purpose: "verify_email", userId: u.id, locale: u.locale }) };

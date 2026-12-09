@@ -7,7 +7,7 @@ import { api } from "../../../lib/api";
 import { errorText } from "../../../lib/errors";
 import { useI18n } from "../../../lib/i18n";
 import { useAsync } from "../../../lib/useAsync";
-import { getSocket } from "../../../lib/realtime";
+import { getSocket, holdSocket } from "../../../lib/realtime";
 import { VideoSurface, screenShareSupported } from "../../../lib/rtc";
 import { useRtc, type RtcPeer } from "../../../lib/useRtc";
 import { C, F, FONT, R, S } from "../../../lib/theme";
@@ -123,6 +123,8 @@ function VoiceChannel({ channel }: { channel: Channel }) {
   const [count, setCount] = useState(channel.voice.length);
   const joined = useRef<string | null>(null);
   const isVideo = channel.type === "video";
+  // القناة الصوتية تبقى متصلة حين ينتقل التطبيق إلى الخلفية
+  useEffect(() => holdSocket(), []);
   const rtc = useRtc(join ? { url: join.url, token: join.token } : null, { mic: !!join?.canSpeak && channel.type !== "stage", camera: false, speaker: true });
   useEffect(() => {
     const so = getSocket();

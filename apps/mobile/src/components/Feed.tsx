@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { FlatList, RefreshControl, View } from "react-native";
-import { api } from "../lib/api";
+import { api, isTransientError, onReconnected } from "../lib/api";
 import { C, S } from "../lib/theme";
 import { Empty, ErrorState, Loading } from "./ui";
 import { PostCard, type Post } from "./Post";
@@ -26,6 +26,9 @@ export function Feed({ path, query, emptyTitle, header }: { path: string; query?
     } catch (e) { if (my === seq.current) { setError(e); setState("error"); } }
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { load(null, "loading"); }, [load]);
+  // تعثّرت الخلاصة بسبب الشبكة؟ تُعاد تلقائياً حين يعود الاتصال (من حيث توقفت)
+  const stalled = state === "error" && isTransientError(error);
+  useEffect(() => (stalled ? onReconnected(() => { void (items.length && next ? load(next, "more") : load(null, "loading")); }) : undefined), [stalled, items.length, next, load]);
   const body = state === "loading" ? <Loading /> : state === "error" && !items.length ? <ErrorState error={error} onRetry={() => load(null, "loading")} /> : <Empty icon="inbox" title={emptyTitle} />;
   return (
     <FlatList

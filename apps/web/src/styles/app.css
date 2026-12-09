@@ -14,9 +14,11 @@ img, video { max-width: 100%; display: block; }
 .btn:active { transform: scale(.98); }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
 .btn-primary { background: var(--grad); color: var(--on-primary); box-shadow: var(--glow); }
-.btn-primary:hover { filter: brightness(1.08); }
+.btn-primary:hover { background: var(--grad); filter: brightness(1.08); }
 .btn-gold { background: var(--grad-gold); color: #241800; }
+.btn-gold:hover { background: var(--grad-gold); filter: brightness(1.05); }
 .btn-blue { background: var(--blue); color: #fff; }
+.btn-blue:hover { background: var(--blue); filter: brightness(1.08); }
 .btn-ghost { background: transparent; border-color: var(--border-strong); }
 .btn-ghost:hover { background: var(--surface-2); }
 .btn-danger { background: transparent; color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }

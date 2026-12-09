@@ -7,6 +7,7 @@ import { AuthProvider, useAuth } from "../lib/auth";
 import { I18nProvider } from "../lib/i18n";
 import { ToastProvider } from "../components/ui";
 import { Connecting } from "../components/Connecting";
+import { ConnectionBanner } from "../components/ConnectionBanner";
 import { CallProvider } from "../components/Calls";
 import { usePushRegistration } from "../lib/push";
 import { C } from "../lib/theme";
@@ -27,8 +28,9 @@ function RootNav() {
   const showConnecting = !ready && (slow || connectError);
   useEffect(() => { if (ready || showConnecting) SplashScreen.hideAsync().catch(() => {}); }, [ready, showConnecting]);
   usePushRegistration(verified);
-  if (!ready) return showConnecting ? <Connecting failed={connectError && !connecting} onRetry={retry} /> : null;
+  if (!ready) return showConnecting ? <Connecting failed={connectError} busy={connecting} onRetry={retry} /> : null;
   return (
+    <>
     <CallProvider key={user?.id ?? "-"} enabled={!!user && verified}>
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.bg }, animation: "slide_from_right" }}>
       <Stack.Protected guard={!user}>
@@ -72,6 +74,8 @@ function RootNav() {
       </Stack.Protected>
     </Stack>
     </CallProvider>
+    <ConnectionBanner />
+    </>
   );
 }
 

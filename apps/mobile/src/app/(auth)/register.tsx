@@ -6,7 +6,7 @@ import { useAuth, type Session } from "../../lib/auth";
 import { useI18n } from "../../lib/i18n";
 import { errorText } from "../../lib/errors";
 import { WEB_URL } from "../../lib/config";
-import { Button, Field, Header, Notice, Row, Screen, Tabs, Txt } from "../../components/ui";
+import { Button, Field, Header, Notice, Row, Screen, Tabs, Txt, useToast } from "../../components/ui";
 import { C, S } from "../../lib/theme";
 import { deviceName } from "../../lib/device";
 
@@ -21,6 +21,9 @@ function validBirthDate(s: string) {
 export default function Register() {
   const { t, locale } = useI18n();
   const { setSession } = useAuth();
+  const toast = useToast();
+  /** حساب بهذه البيانات موجود: غير مؤكد (نوجّه لإكمال التأكيد) أو مؤكد (نوجّه لتسجيل الدخول) */
+  const [existing, setExisting] = useState<"pending" | "taken" | null>(null);
   const [mode, setMode] = useState<"email" | "phone">("email");
   const [f, setF] = useState({ email: "", phone: "", password: "", username: "", displayName: "", birthDate: "", acceptTerms: false });
   const [errs, setErrs] = useState<Record<string, string>>({});
@@ -40,14 +43,21 @@ export default function Register() {
     return !Object.keys(x).length;
   };
   const submit = async () => {
-    setErr(null);
+    setErr(null); setExisting(null);
     if (!validate()) return;
     if (!f.acceptTerms) { setErr(t("mobile.mustAccept")); return; }
     setBusy(true);
     try {
-      const r = await api<Session>("/auth/register", { body: { ...(mode === "email" ? { email: f.email.trim() } : { phone: f.phone.replace(/\s/g, "") }), password: f.password, username: f.username.trim(), displayName: f.displayName.trim(), birthDate: f.birthDate, acceptTerms: true, locale, deviceName: deviceName() } });
+      const r = await api<Session & { resumed?: boolean }>("/auth/register", { body: { ...(mode === "email" ? { email: f.email.trim() } : { phone: f.phone.replace(/\s/g, "") }), password: f.password, username: f.username.trim(), displayName: f.displayName.trim(), birthDate: f.birthDate, acceptTerms: true, locale, deviceName: deviceName() } });
       await setSession(r);
-    } catch (e) { setErr(e instanceof ApiError && e.code === "duplicate" ? t("errors.duplicate") : errorText(e, t)); } finally { setBusy(false); }
+      // حساب سابق غير مؤكد بنفس البيانات: نكمل تأكيده بدل إنشاء حساب مكرر
+      if (r.resumed) toast(t("auth.resumed"));
+    } catch (e) {
+      const code = e instanceof ApiError ? e.code : "";
+      if (code === "email_pending_verification" || code === "phone_pending_verification") setExisting("pending");
+      else if (code === "email_taken" || code === "phone_taken") setExisting("taken");
+      setErr(code === "duplicate" ? t("errors.duplicate") : errorText(e, t));
+    } finally { setBusy(false); }
   };
   return (
     <Screen>
@@ -57,6 +67,12 @@ export default function Register() {
           <Txt variant="muted">{t("auth.registerSub")}</Txt>
           <Tabs value={mode} onChange={setMode} items={[{ key: "email", label: t("auth.email") }, { key: "phone", label: t("auth.phone") }]} />
           {err && <Notice text={err} />}
+          {existing ? (
+            <Row gap={1} style={{ flexWrap: "wrap" }}>
+              <Button small title={existing === "pending" ? t("auth.goLogin") : t("auth.login")} onPress={() => router.replace({ pathname: "/login", params: { identifier: mode === "email" ? f.email.trim() : f.phone.replace(/\s/g, "") } })} />
+              <Button small kind="ghost" title={t("auth.forgot")} onPress={() => router.push({ pathname: "/forgot", params: { identifier: mode === "email" ? f.email.trim() : f.phone.replace(/\s/g, "") } })} />
+            </Row>
+          ) : null}
           {mode === "email"
             ? <Field label={t("auth.email")} value={f.email} onChangeText={set("email")} error={errs.email} keyboardType="email-address" autoCapitalize="none" autoComplete="email" textContentType="emailAddress" />
             : <Field label={t("auth.phone")} value={f.phone} onChangeText={set("phone")} error={errs.phone} keyboardType="phone-pad" autoComplete="tel" textContentType="telephoneNumber" placeholder="+213…" />}

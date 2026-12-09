@@ -1,35 +1,98 @@
-/** عميل API: يضيف رمز الوصول، ويجدده تلقائياً مرة واحدة عند 401، ويوحّد الأخطاء */
+/** عميل API: يضيف رمز الوصول ويجدده قبل انتهائه ومرة عند 401، ولا يُخرج المستخدم إلا برفض حقيقي من الخادم */
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string, public details?: unknown) { super(message); }
 }
 const BASE = (import.meta.env.VITE_API_URL as string | undefined) ?? "";
-const K_ACCESS = "whsto.access", K_REFRESH = "whsto.refresh";
+const K_ACCESS = "whsto.access", K_REFRESH = "whsto.refresh", K_EXP = "whsto.accessExp";
+
+/** مدة صلاحية رمز الوصول (exp - iat) تُضاف إلى ساعة الجهاز، فلا يؤثر اختلاف الساعة بين الجهاز والخادم */
+function accessLifetimeMs(jwt: string) {
+  try {
+    const b = (jwt.split(".")[1] ?? "").replace(/-/g, "+").replace(/_/g, "/");
+    const p = JSON.parse(atob(b + "=".repeat((4 - (b.length % 4)) % 4)));
+    if (typeof p.exp === "number" && typeof p.iat === "number" && p.exp > p.iat) return (p.exp - p.iat) * 1000;
+  } catch { /* رمز غير قابل للقراءة: نعتمد على رد 401 */ }
+  return 0;
+}
 
 export const tokens = {
   get access() { return localStorage.getItem(K_ACCESS); },
   get refresh() { return localStorage.getItem(K_REFRESH); },
-  set(a: string, r?: string) { localStorage.setItem(K_ACCESS, a); if (r) localStorage.setItem(K_REFRESH, r); },
-  clear() { localStorage.removeItem(K_ACCESS); localStorage.removeItem(K_REFRESH); },
+  /** وقت انتهاء رمز الوصول بساعة الجهاز (0 = غير معروف) */
+  get accessExp() { return Number(localStorage.getItem(K_EXP)) || 0; },
+  set(a: string, r?: string) {
+    localStorage.setItem(K_ACCESS, a);
+    const life = accessLifetimeMs(a);
+    localStorage.setItem(K_EXP, String(life ? Date.now() + life : 0));
+    if (r) localStorage.setItem(K_REFRESH, r);
+  },
+  clear() { localStorage.removeItem(K_ACCESS); localStorage.removeItem(K_REFRESH); localStorage.removeItem(K_EXP); },
 };
 
-let refreshing: Promise<boolean> | null = null;
-async function refresh(): Promise<boolean> {
-  const rt = tokens.refresh;
-  if (!rt) return false;
-  refreshing ??= (async () => {
+/**
+ * نتيجة تجديد الجلسة:
+ *  ok: رمز جديد. invalid: الخادم رفض الجلسة (400/401/403) فتُمسح.
+ *  transient: شبكة مقطوعة أو الخادم يستيقظ أو 429/5xx، فتبقى الجلسة ونعيد المحاولة لاحقاً.
+ */
+export type RefreshResult = "ok" | "invalid" | "transient";
+let refreshing: Promise<RefreshResult> | null = null;
+/** sent: رمز الوصول الذي رُفض. إن تغيّر في التخزين فقد جدّده تبويب آخر أو طلب آخر، فلا نجدده ثانية */
+function refresh(sent: string | null): Promise<RefreshResult> {
+  refreshing ??= (async (): Promise<RefreshResult> => {
+    const run = async (): Promise<RefreshResult> => {
+      const rt = tokens.refresh;
+      if (!rt) return "invalid";
+      if (tokens.access && tokens.access !== sent && Date.now() < tokens.accessExp - 30_000) return "ok";
+      try {
+        const r = await fetch(`${BASE}/v1/auth/refresh`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ refreshToken: rt }) });
+        if (r.status === 400 || r.status === 401 || r.status === 403) {
+          // تبويب آخر دوّر الرمز في اللحظة نفسها؟ عندها الرمز الجديد في التخزين صالح
+          if (tokens.refresh !== rt) return "ok";
+          tokens.clear(); return "invalid";
+        }
+        if (!r.ok) return "transient";
+        const j = await r.json();
+        tokens.set(j.accessToken, j.refreshToken);
+        return "ok";
+      } catch { return "transient"; }
+    };
     try {
-      const r = await fetch(`${BASE}/v1/auth/refresh`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ refreshToken: rt }) });
-      if (!r.ok) { tokens.clear(); return false; }
-      const j = await r.json();
-      tokens.set(j.accessToken, j.refreshToken);
-      return true;
-    } catch { return false; } finally { setTimeout(() => (refreshing = null), 0); }
+      // قفل بين التبويبات كي لا يدوّر تبويبان الرمز نفسه في آن واحد
+      const locks = (navigator as Navigator & { locks?: { request: (name: string, cb: () => Promise<RefreshResult>) => Promise<RefreshResult> } }).locks;
+      return locks ? await locks.request("whsto-refresh", run) : await run();
+    } finally { setTimeout(() => (refreshing = null), 0); }
   })();
   return refreshing;
+}
+const signalLogout = () => window.dispatchEvent(new Event("whsto:logout"));
+
+/** عودة الاتصال بعد انقطاع: الصفحات التي تعثّر تحميلها تعيده تلقائياً */
+const reconnectListeners = new Set<() => void>();
+let offline = false;
+export function onReconnected(fn: () => void) { reconnectListeners.add(fn); return () => { reconnectListeners.delete(fn); }; }
+function markOnline() { if (!offline) return; offline = false; setTimeout(() => reconnectListeners.forEach((f) => f()), 0); }
+/** خطأ عابر (شبكة، ضغط، خادم غير متاح) لا علاقة له بالبيانات نفسها */
+export const isTransientError = (e: unknown) => e instanceof ApiError && (e.status === 0 || e.status === 408 || e.status === 429 || e.status >= 500);
+
+/** يجدد رمز الوصول قبل انتهائه بنصف دقيقة (أو فوراً مع force) */
+export async function ensureAccess(force = false): Promise<RefreshResult> {
+  if (!tokens.refresh) return tokens.access ? "ok" : "invalid";
+  const exp = tokens.accessExp;
+  if (!force && tokens.access && (!exp || Date.now() < exp - 30_000)) return "ok";
+  const r = await refresh(force ? tokens.access : null);
+  if (r === "invalid") signalLogout();
+  return r;
 }
 
 type Opts = { method?: string; body?: unknown; form?: FormData; query?: Record<string, string | number | boolean | undefined | null>; signal?: AbortSignal };
 export async function api<T = any>(path: string, o: Opts = {}, retried = false): Promise<T> {
+  // بعد غياب يكون رمز الوصول منتهياً: نجدده أولاً بطلب واحد بدل 401 ثم تجديد ثم إعادة
+  if (!retried && tokens.refresh && !path.startsWith("/auth/refresh")) {
+    const pre = await ensureAccess();
+    if (pre === "transient") { offline = true; throw new ApiError(0, "network_error", "network"); }
+    if (pre === "invalid") throw new ApiError(401, "unauthorized", "unauthorized");
+  }
+  const sent = tokens.access;
   const qs = o.query ? "?" + new URLSearchParams(Object.entries(o.query).filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => [k, String(v)])).toString() : "";
   const headers: Record<string, string> = {};
   if (tokens.access) headers.authorization = `Bearer ${tokens.access}`;
@@ -39,12 +102,18 @@ export async function api<T = any>(path: string, o: Opts = {}, retried = false):
     res = await fetch(`${BASE}/v1${path}${qs}`, { method: o.method ?? (o.body !== undefined || o.form ? "POST" : "GET"), headers, body: o.form ?? (o.body !== undefined ? JSON.stringify(o.body) : undefined), signal: o.signal });
   } catch (e) {
     if ((e as Error).name === "AbortError") throw e;
+    offline = true;
     throw new ApiError(0, "network_error", "network");
   }
   if (res.status === 401 && !retried && tokens.refresh && !path.startsWith("/auth/refresh")) {
-    if (await refresh()) return api<T>(path, o, true);
-    window.dispatchEvent(new Event("whsto:logout"));
+    const r = await refresh(sent);
+    if (r === "ok") return api<T>(path, o, true);
+    // انقطاع مؤقت أثناء التجديد ليس تسجيل خروج
+    if (r === "transient") { offline = true; throw new ApiError(0, "network_error", "network"); }
+    signalLogout();
   }
+  if (res.status >= 502 && res.status <= 504) offline = true;
+  else if (res.status < 500) markOnline();
   const text = await res.text();
   const data = text ? (() => { try { return JSON.parse(text); } catch { return null; } })() : null;
   if (!res.ok) {

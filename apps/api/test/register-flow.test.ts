@@ -3,6 +3,7 @@ import { describe, it, expect } from "vitest";
 import { sql } from "drizzle-orm";
 import { api, lastCode, makeUser, uniq } from "./helpers.js";
 import { db } from "../src/db/index.js";
+import { devSmsOutbox } from "../src/lib/sms.js";
 
 const body = (o: Record<string, unknown> = {}) => ({ password: "Passw0rd!x", displayName: "Reg", birthDate: "1994-04-04", acceptTerms: true, ...o });
 
@@ -96,5 +97,21 @@ describe("التسجيل الآمن", () => {
     const ghost = await api("POST", "/auth/password/forgot", { body: { identifier: `ghost${uniq()}@whsto.test` } });
     expect(ghost.status).toBe(200);
     expect(ghost.body).toEqual({ ok: true, resendAfterSec: 60 });
+  });
+  it("من سجّل بالهاتف يؤكد هاتفه دون تحديد القناة، وإعادة الإرسال تذهب للهاتف", async () => {
+    const phone = `+2135${String(Math.floor(Math.random() * 1e8)).padStart(8, "0")}`;
+    const r = await api("POST", "/auth/register", { body: body({ phone, username: `p${uniq()}` }) });
+    expect(r.status).toBe(200);
+    expect(r.body.verification).toMatchObject({ channel: "sms", sent: true });
+    const st = await api("GET", "/auth/verification", { token: r.body.accessToken });
+    expect(st.body).toMatchObject({ verified: false, channel: "phone", activeCode: true });
+    const code = devSmsOutbox.get(phone)?.match(/\b(\d{6})\b/)?.[1];
+    expect(code).toBeTruthy();
+    expect((await api("POST", "/auth/verify-contact", { token: r.body.accessToken, body: { code: "000000" } })).body.error.code).toBe("otp_invalid");
+    const v = await api("POST", "/auth/verify-contact", { token: r.body.accessToken, body: { code } });
+    expect(v.status).toBe(200);
+    const me = await api("GET", "/auth/me", { token: r.body.accessToken });
+    expect(me.body.user.phoneVerified).toBe(true);
+    expect((await api("POST", "/auth/resend-verification", { token: r.body.accessToken, body: {} })).body.error.code).toBe("nothing_to_verify");
   });
 });
