@@ -605,7 +605,7 @@ function CreateCompetition({ onClose, onDone }: { onClose: () => void; onDone: (
 function AiAdmin({ can }: { can: (p: Perm) => boolean }) {
   const { t, locale } = useI18n();
   const toast = useToast();
-  const st = useAsync(() => api<{ features: string[]; items: Array<{ feature: string; provider: string; model: string; enabled: boolean; dailyUserLimit: number; maxOutputTokens: number; systemPrompt: string | null }>; keyConfigured: { anthropic: boolean } }>("/admin/ai/settings"), []);
+  const st = useAsync(() => api<{ features: string[]; items: Array<{ feature: string; provider: string; model: string; enabled: boolean; dailyUserLimit: number; maxOutputTokens: number; systemPrompt: string | null }>; provider: string | null; health: { ok?: boolean; model?: string; error?: string }; keyConfigured: { gemini: boolean; anthropic: boolean } }>("/admin/ai/settings"), []);
   const usage = useAsync(() => api<{ byFeature: Array<{ feature: string; requests: number; costMicros: string; inputTokens?: string; outputTokens?: string }> }>("/admin/ai/usage", { query: { days: "30" } }), []);
   const save = async (feature: string, body: object) => { try { await api(`/admin/ai/settings/${feature}`, { method: "PUT", body }); toast(t("common.saved")); st.reload(); } catch (x) { toast(errorText(x, t)); } };
   return (
@@ -613,10 +613,13 @@ function AiAdmin({ can }: { can: (p: Perm) => boolean }) {
       <Head title={t("admin.ai")} />
       <Async s={st}>{(d) => (
         <div className="stack">
-          <div className={`alert ${d.keyConfigured.anthropic ? "alert-success" : "alert-error"}`}>{d.keyConfigured.anthropic ? t("admin.aiKeyOk") : t("admin.aiKeyMissing")}</div>
+          <div className={`alert ${d.provider && d.health.ok !== false ? "alert-success" : "alert-error"}`}>
+            {d.provider ? t("admin.aiKeyOk") : t("admin.aiKeyMissing")}
+            {d.provider && <span dir="ltr"> — {d.provider === "gemini" ? "Google Gemini" : "Claude"}{d.health.model ? ` · ${d.health.model}` : ""}{d.health.error ? ` · ${d.health.error}` : ""}</span>}
+          </div>
           <div className="table-wrap"><table className="table"><thead><tr><th>{t("admin.feature")}</th><th>{t("admin.model")}</th><th>{t("admin.dailyLimit")}</th><th>{t("common.status")}</th></tr></thead>
-            <tbody>{d.features.map((f) => { const s = d.items.find((x) => x.feature === f); const cur = { provider: "anthropic", model: s?.model ?? "claude-opus-5-5", enabled: s?.enabled ?? true, dailyUserLimit: s?.dailyUserLimit ?? 50, maxOutputTokens: s?.maxOutputTokens ?? 1024, systemPrompt: s?.systemPrompt ?? null };
-              return <tr key={f}><td className="small">{f}</td><td className="small" dir="ltr">{cur.model}</td>
+            <tbody>{d.features.map((f) => { const s = d.items.find((x) => x.feature === f); const prov = s?.provider ?? d.provider ?? "gemini"; const cur = { provider: prov, model: s?.model ?? (prov === "gemini" ? "auto" : "claude-opus-5-5"), enabled: s?.enabled ?? true, dailyUserLimit: s?.dailyUserLimit ?? 50, maxOutputTokens: s?.maxOutputTokens ?? 1024, systemPrompt: s?.systemPrompt ?? null };
+              return <tr key={f}><td className="small">{f}</td><td className="small" dir="ltr">{cur.provider === "gemini" && cur.model === "auto" ? `auto (${d.health.model ?? "Gemini"})` : cur.model}</td>
                 <td>{can("ai.manage") ? <input className="input" style={{ width: 90, height: 36 }} type="number" min={0} defaultValue={cur.dailyUserLimit} onBlur={(e) => Number(e.target.value) !== cur.dailyUserLimit && save(f, { ...cur, dailyUserLimit: Number(e.target.value) })} /> : cur.dailyUserLimit}</td>
                 <td>{can("ai.manage") ? <input type="checkbox" className="switch" checked={cur.enabled} onChange={(e) => save(f, { ...cur, enabled: e.target.checked })} aria-label={f} /> : String(cur.enabled)}</td></tr>; })}</tbody></table></div>
         </div>

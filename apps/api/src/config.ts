@@ -57,6 +57,10 @@ const schema = z.object({
   APNS_PRIVATE_KEY: z.string().optional(),
   APNS_PRODUCTION: z.enum(["true", "false"]).default("false"),
   // الذكاء الاصطناعي
+  // الذكاء الاصطناعي: Gemini هو الأساسي، وClaude اختياري. GEMINI_MODEL اختياري (وإلا يُختار أحدث Flash متاح للمفتاح)
+  GEMINI_API_KEY: z.string().optional(),
+  GEMINI_MODEL: z.string().optional(),
+  AI_PROVIDER: z.enum(["gemini", "anthropic"]).optional(),
   ANTHROPIC_API_KEY: z.string().optional(),
   OPENAI_API_KEY: z.string().optional(),
   // الاتصالات اللحظية (LiveKit)

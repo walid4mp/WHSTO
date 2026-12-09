@@ -12,7 +12,7 @@ import { config } from "../config.js";
 import { notify } from "../lib/notify.js";
 import { getStripe } from "../lib/payments.js";
 import { invalidateModerationCache } from "../lib/moderation.js";
-import { AI_FEATURES } from "../lib/ai.js";
+import { AI_FEATURES, aiHealth, defaultProvider } from "../lib/ai.js";
 import { mediaView } from "./media.js";
 import { endLive } from "./live.js";
 import { endCall } from "./calls.js";
@@ -408,11 +408,11 @@ export default async function adminRoutes(app: FastifyInstance) {
   // ── الذكاء الاصطناعي: إعدادات وتكاليف ──
   app.get("/admin/ai/settings", { preHandler: requirePermission("ai.view") }, async () => {
     const rows = await db.select().from(schema.aiSettings);
-    return { features: AI_FEATURES, items: rows, keyConfigured: { anthropic: !!process.env.ANTHROPIC_API_KEY, openai: !!process.env.OPENAI_API_KEY } };
+    return { features: AI_FEATURES, items: rows, provider: defaultProvider(), health: await aiHealth(), keyConfigured: { gemini: !!config.GEMINI_API_KEY, anthropic: !!config.ANTHROPIC_API_KEY, openai: !!process.env.OPENAI_API_KEY } };
   });
   app.put("/admin/ai/settings/:feature", { preHandler: requirePermission("ai.manage") }, async (req) => {
     const { feature } = parse(z.object({ feature: z.enum(AI_FEATURES) }), req.params);
-    const b = parse(z.object({ provider: z.enum(["anthropic"]), model: z.string().min(3).max(64), enabled: z.boolean(), dailyUserLimit: z.number().int().min(0).max(10000), maxOutputTokens: z.number().int().min(64).max(64000), systemPrompt: z.string().max(8000).nullable() }), req.body);
+    const b = parse(z.object({ provider: z.enum(["gemini", "anthropic"]), model: z.string().min(3).max(64), enabled: z.boolean(), dailyUserLimit: z.number().int().min(0).max(10000), maxOutputTokens: z.number().int().min(64).max(64000), systemPrompt: z.string().max(8000).nullable() }), req.body);
     const [before] = await db.select().from(schema.aiSettings).where(eq(schema.aiSettings.feature, feature));
     const [s] = await db.insert(schema.aiSettings).values({ feature, ...b }).onConflictDoUpdate({ target: schema.aiSettings.feature, set: { ...b, updatedAt: new Date() } }).returning();
     await adminAudit(req, "ai.settings", "ai_feature", undefined, { feature, ...b }, before ?? null);
