@@ -4,7 +4,7 @@ import { and, desc, eq, inArray, isNull, lt, or, sql, ne } from "drizzle-orm";
 import { db, schema } from "../db/index.js";
 import { requireAuth, requireVerified, optionalAuth, me } from "../lib/auth.js";
 import { parse, idParam } from "../lib/validate.js";
-import { badRequest, forbidden, notFound } from "../lib/errors.js";
+import { badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
 import { canViewPostSql, isBlockedEither, addXp, userCard } from "../lib/social.js";
 import { attachTags, hydratePosts, type PostRow } from "../lib/posts.js";
 import { notify } from "../lib/notify.js";
@@ -12,6 +12,7 @@ import { decodeCursor, encodeCursor, pageQuery } from "../lib/pagination.js";
 import { hasPermission } from "../lib/rbac.js";
 import { injectSponsored } from "../lib/ads.js";
 import { moderateText } from "../lib/moderation.js";
+import { purgeLater } from "../lib/media-cleanup.js";
 
 const P = schema.posts, C = schema.comments, R = schema.reactions;
 const REACTIONS = ["like", "love", "haha", "wow", "sad", "angry", "fire", "clap"] as const;
@@ -35,6 +36,8 @@ const createSchema = z.object({
   coverMediaId: z.string().uuid().optional(),
   location: z.string().max(120).optional(),
   isSensitive: z.boolean().default(false),
+  /** مفتاح المسودة من العميل: يمنع تكرار المنشور عند النقر مرتين أو إعادة المحاولة بعد انقطاع */
+  clientKey: z.string().trim().min(8).max(64).regex(/^[A-Za-z0-9_-]+$/).optional(),
 });
 
 async function loadVisiblePost(id: string, viewerId: string | null) {
@@ -68,6 +71,31 @@ export default async function postRoutes(app: FastifyInstance) {
   app.post("/posts", { preHandler: requireVerified, config: { rateLimit: { max: 60, timeWindow: "1 hour" } } }, async (req) => {
     const b = parse(createSchema, req.body);
     const uid = me(req).id;
+    // إعادة إرسال المسودة نفسها: نعيد المنشور المحفوظ ولا ننشئ نسخة ثانية
+    const existing = async () => {
+      if (b.clientKey) {
+        const [dup] = await db.select().from(P).where(and(eq(P.authorId, uid), eq(P.clientKey, b.clientKey)));
+        if (dup) return dup;
+      }
+      if (!b.mediaIds.length) return null;
+      // الوسائط نفسها مرفقة بمنشور سابق لك (تطبيق أُغلق بعد النشر ثم أُعيد الإرسال)
+      const used = await db.select({ postId: schema.postMedia.postId }).from(schema.postMedia).innerJoin(P, eq(P.id, schema.postMedia.postId))
+        .where(and(inArray(schema.postMedia.mediaId, b.mediaIds), eq(P.authorId, uid), isNull(P.deletedAt)));
+      if (!used.length) return null;
+      const ids = [...new Set(used.map((u) => u.postId))];
+      const [first] = await db.select().from(P).where(eq(P.id, ids[0]));
+      const all = await db.select({ mediaId: schema.postMedia.mediaId }).from(schema.postMedia).where(eq(schema.postMedia.postId, ids[0]));
+      if (ids.length === 1 && all.length === b.mediaIds.length && b.mediaIds.every((m) => all.some((a) => a.mediaId === m))) return first;
+      throw badRequest("media_already_used");
+    };
+    const dupOut = async (dup: PostRow) => {
+      if (dup.deletedAt) throw conflict("duplicate");
+      req.log.info({ postId: dup.id }, "post_create_duplicate_returned");
+      const [h] = await hydratePosts([dup], uid);
+      return { post: h, duplicate: true };
+    };
+    const prior = await existing();
+    if (prior) return dupOut(prior);
     const mediaRows = b.mediaIds.length ? await db.select().from(schema.media).where(and(inArray(schema.media.id, b.mediaIds), eq(schema.media.ownerId, uid))) : [];
     if (mediaRows.length !== b.mediaIds.length) throw badRequest("invalid_media");
     if (mediaRows.some((m) => m.status !== "ready")) throw badRequest("media_not_ready");
@@ -76,7 +104,7 @@ export default async function postRoutes(app: FastifyInstance) {
     if (b.type === "text" && (kinds.length || !b.body.trim())) throw badRequest("text_post_requires_body_only");
     if (b.type === "photo" && (!kinds.length || kinds.some((k) => k !== "image"))) throw badRequest("photo_post_requires_images");
     if ((b.type === "video" || b.type === "reel") && (kinds.length !== 1 || kinds[0] !== "video")) throw badRequest("video_post_requires_one_video");
-    if (b.type === "reel" && (mediaRows[0].durationMs ?? 0) > 180_000) throw badRequest("reel_too_long");
+    if (b.type === "reel" && (mediaRows[0].durationMs ?? 0) > 180_500) throw badRequest("reel_too_long", undefined, { maxSec: 180 });
     if (b.type === "poll" && (!b.poll || kinds.length)) throw badRequest("poll_required");
     if (b.status === "scheduled") {
       if (!b.scheduledAt || new Date(b.scheduledAt) <= new Date()) throw badRequest("invalid_schedule");
@@ -90,9 +118,10 @@ export default async function postRoutes(app: FastifyInstance) {
     const mod = await moderateText(b.body + " " + (b.poll?.question ?? ""), uid);
     if (mod.blocked) throw badRequest("content_policy_violation", mod.reason ?? undefined);
     const now = new Date();
-    const post = await db.transaction(async (tx) => {
+    let post: PostRow;
+    try { post = await db.transaction(async (tx) => {
       const [p] = await tx.insert(P).values({
-        authorId: uid, type: b.type, body: b.body, visibility: b.visibility, status: b.status,
+        authorId: uid, clientKey: b.clientKey, type: b.type, body: b.body, visibility: b.visibility, status: b.status,
         scheduledAt: b.scheduledAt ? new Date(b.scheduledAt) : null, publishedAt: b.status === "published" ? now : null,
         quoteOfId: b.quoteOfId, communityId: b.communityId, allowComments: b.allowComments, allowDownload: b.allowDownload,
         allowDuet: b.allowDuet, audioTitle: b.audioTitle, captionsVtt: b.captionsVtt, location: b.location,
@@ -104,7 +133,12 @@ export default async function postRoutes(app: FastifyInstance) {
         await tx.insert(schema.pollOptions).values(b.poll.options.map((text, i) => ({ postId: p.id, text, position: i })));
       }
       return p;
-    });
+    }); } catch (e) {
+      // طلبان متزامنان بالمفتاح نفسه: الثاني يصطدم بالفهرس الفريد فنعيد ما حفظه الأول
+      const code = (e as { cause?: { code?: string }; code?: string }).cause?.code ?? (e as { code?: string }).code;
+      if (code === "23505" && b.clientKey) { const prior2 = await existing(); if (prior2) return dupOut(prior2); }
+      throw e;
+    }
     if (post.status === "published") await publishSideEffects(post);
     const [h] = await hydratePosts([post], uid);
     return { post: h };
@@ -142,6 +176,11 @@ export default async function postRoutes(app: FastifyInstance) {
     await db.update(P).set({ deletedAt: new Date(), status: "removed" }).where(eq(P.id, id));
     if (p.status === "published") await db.update(schema.users).set({ postCount: sql`greatest(${schema.users.postCount} - 1, 0)` }).where(eq(schema.users.id, p.authorId));
     if (p.repostOfId) await db.update(P).set({ repostCount: sql`greatest(${P.repostCount} - 1, 0)` }).where(eq(P.id, p.repostOfId));
+    // حذفه صاحبه: نحذف ملفاته من التخزين في الخلفية (ما لم يستخدمها محتوى آخر). حذف المشرف يبقيها للمراجعة.
+    if (p.authorId === me(req).id) {
+      const pm = await db.select({ id: schema.postMedia.mediaId }).from(schema.postMedia).where(eq(schema.postMedia.postId, id));
+      purgeLater([...pm.map((x) => x.id), p.coverMediaId], "post_deleted");
+    }
     return { ok: true };
   });
 

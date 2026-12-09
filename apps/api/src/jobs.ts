@@ -7,6 +7,7 @@ import { settleCampaign } from "./modules/ads.js";
 import { endLive } from "./modules/live.js";
 import { notify } from "./lib/notify.js";
 import { resumePendingMedia } from "./lib/media-processing.js";
+import { cleanStaleUploads, purgeMedia } from "./lib/media-cleanup.js";
 
 /**
  * مهام دورية. تعمل نسخة واحدة فقط عبر كل الخوادم بفضل pg_try_advisory_lock،
@@ -14,7 +15,8 @@ import { resumePendingMedia } from "./lib/media-processing.js";
  */
 const LOCK_ID = 774_211; // معرف ثابت لقفل المهام
 
-export async function runJobsOnce(log?: FastifyBaseLogger) {
+let lastMediaSweep = 0;
+export async function runJobsOnce(log?: FastifyBaseLogger, opts: { force?: boolean } = {}) {
   const client = await pool.connect();
   try {
     const { rows } = await client.query<{ ok: boolean }>("SELECT pg_try_advisory_lock($1) AS ok", [LOCK_ID]);
@@ -32,8 +34,14 @@ export async function runJobsOnce(log?: FastifyBaseLogger) {
       return due.length;
     });
     // 2) حذف الرسائل المؤقتة المنتهية (حذف المحتوى فعلياً)
-    await step("disappearingMessages", async () => (await db.update(schema.messages).set({ body: null, mediaId: null, deletedAt: new Date() })
-      .where(and(lte(schema.messages.expiresAt, new Date()), sql`${schema.messages.deletedAt} IS NULL`)).returning({ id: schema.messages.id })).length);
+    await step("disappearingMessages", async () => {
+      // نلتقط الوسائط قبل فصلها عن الرسائل ثم نحذف ملفاتها من التخزين (محتوى خاص انتهت مدته)
+      const rows = (await db.execute(sql`WITH old AS (SELECT id, media_id FROM messages WHERE expires_at <= now() AND deleted_at IS NULL FOR UPDATE)
+        UPDATE messages SET body = NULL, media_id = NULL, deleted_at = now() FROM old WHERE messages.id = old.id RETURNING old.media_id AS "mediaId"`)).rows as Array<{ mediaId: string | null }>;
+      const ids = rows.map((r) => r.mediaId).filter((x): x is string => !!x);
+      if (ids.length) await purgeMedia(ids, "message_expired");
+      return rows.length;
+    });
     // 3) المسابقات: تشغيل المجدولة وإنهاء المنتهية
     await step("competitions", async () => {
       await db.update(schema.competitions).set({ status: "running" }).where(and(eq(schema.competitions.status, "scheduled"), lte(schema.competitions.startsAt, new Date())));
@@ -80,6 +88,12 @@ export async function runJobsOnce(log?: FastifyBaseLogger) {
       const b = await db.execute(sql`DELETE FROM sessions WHERE expires_at < now() - interval '30 days'`);
       return (a.rowCount ?? 0) + (b.rowCount ?? 0);
     });
+    // 10) ملفات رُفعت لمنشور أو قصة أو رسالة ولم تُنشر خلال 48 ساعة: تُحذف من التخزين (مرة كل ساعة على الأكثر)
+    if (opts.force || Date.now() - lastMediaSweep > 60 * 60_000) {
+      lastMediaSweep = Date.now();
+      await step("abandonedMedia", () => purgeMedia(null, "abandoned_upload"));
+      await step("staleUploads", () => cleanStaleUploads());
+    }
     await client.query("SELECT pg_advisory_unlock($1)", [LOCK_ID]);
     return out;
   } finally {

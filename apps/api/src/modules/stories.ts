@@ -10,6 +10,7 @@ import { notify } from "../lib/notify.js";
 import { mediaView } from "./media.js";
 import { sendDirectMessage } from "./messages.js";
 import { moderateText } from "../lib/moderation.js";
+import { purgeLater } from "../lib/media-cleanup.js";
 
 const S = schema.stories;
 
@@ -52,8 +53,17 @@ export default async function storyRoutes(app: FastifyInstance) {
       background: z.string().max(64).optional(), musicTitle: z.string().max(120).optional(),
       audience: z.enum(["public", "followers", "friends", "close_friends", "private"]).default("followers"),
       customAudience: z.array(z.string().uuid()).max(500).optional(), stickers: z.array(stickerSchema).max(10).default([]), allowReplies: z.boolean().default(true),
+      clientKey: z.string().trim().min(8).max(64).regex(/^[A-Za-z0-9_-]+$/).optional(),
     }), req.body);
     const uid = me(req).id;
+    // إعادة إرسال القصة نفسها (نقرتان أو انقطاع بعد الحفظ): نعيد القصة المحفوظة بدل نسخة ثانية
+    const prior = async () => {
+      if (b.clientKey) { const [d] = await db.select().from(S).where(and(eq(S.authorId, uid), eq(S.clientKey, b.clientKey))); if (d) return d; }
+      if (b.mediaId) { const [d] = await db.select().from(S).where(and(eq(S.authorId, uid), eq(S.mediaId, b.mediaId), isNull(S.deletedAt))); if (d) return d; }
+      return null;
+    };
+    const dup = await prior();
+    if (dup) return { story: dup, duplicate: true };
     if (b.type === "text" && !b.text?.trim()) throw badRequest("text_required");
     if (b.type !== "text") {
       if (!b.mediaId) throw badRequest("media_required");
@@ -62,7 +72,15 @@ export default async function storyRoutes(app: FastifyInstance) {
     }
     if (b.audience === "private" && !b.customAudience?.length) throw badRequest("custom_audience_required");
     if (b.text && (await moderateText(b.text)).blocked) throw badRequest("content_policy_violation");
-    const [s] = await db.insert(S).values({ ...b, authorId: uid, expiresAt: new Date(Date.now() + 24 * 3600_000) }).returning();
+    let s: typeof S.$inferSelect;
+    try {
+      [s] = await db.insert(S).values({ ...b, authorId: uid, expiresAt: new Date(Date.now() + 24 * 3600_000) }).returning();
+    } catch (e) {
+      const code = (e as { cause?: { code?: string }; code?: string }).cause?.code ?? (e as { code?: string }).code;
+      const again = code === "23505" ? await prior() : null;
+      if (again) return { story: again, duplicate: true };
+      throw e;
+    }
     for (const st of b.stickers) if (st.type === "mention") await notify({ userId: st.userId, type: "mention", actorId: uid, entityType: "story", entityId: s.id });
     return { story: s };
   });
@@ -143,8 +161,10 @@ export default async function storyRoutes(app: FastifyInstance) {
 
   app.delete("/stories/:id", { preHandler: requireAuth }, async (req) => {
     const { id } = parse(idParam, req.params);
-    const r = await db.update(S).set({ deletedAt: new Date() }).where(and(eq(S.id, id), eq(S.authorId, me(req).id))).returning();
+    const r = await db.update(S).set({ deletedAt: new Date() }).where(and(eq(S.id, id), eq(S.authorId, me(req).id), isNull(S.deletedAt))).returning();
     if (!r.length) throw notFound();
+    // الملف يُحذف من التخزين في الخلفية (القصص المنتهية لا تُحذف: الأرشيف والقصص المميزة)
+    purgeLater([r[0].mediaId], "story_deleted");
     return { ok: true };
   });
   app.get("/me/stories/archive", { preHandler: requireAuth }, async (req) => {

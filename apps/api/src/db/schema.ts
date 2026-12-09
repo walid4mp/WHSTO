@@ -198,6 +198,8 @@ export const media = pgTable("media", {
   variants: jsonb("variants").$type<Record<string, string>>().notNull().default({}),
   blurhash: varchar("blurhash", { length: 64 }),
   error: text("error"),
+  // غرض الرفع (post|reel|story|message|...): يسمح بحذف الملفات المتروكة بأمان؛ فارغ للوسائط القديمة فلا تُمس
+  purpose: varchar("purpose", { length: 20 }),
   createdAt: createdAt(),
 }, (t) => [index("media_owner_idx").on(t.ownerId, t.createdAt)]);
 
@@ -301,10 +303,13 @@ export const posts = pgTable("posts", {
   watchTimeMs: big("watch_time_ms").notNull().default(0),
   removedReason: text("removed_reason"),
   isFeatured: boolean("is_featured").notNull().default(false),
+  /** مفتاح من العميل لكل مسودة: إعادة الإرسال (نقرتان أو انقطاع بعد الحفظ) تعيد المنشور نفسه بدل نسخة ثانية */
+  clientKey: varchar("client_key", { length: 64 }),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
   deletedAt: ts("deleted_at"),
 }, (t) => [
+  uniqueIndex("posts_client_key_uq").on(t.authorId, t.clientKey).where(sql`${t.clientKey} is not null`),
   index("posts_author_idx").on(t.authorId, t.createdAt),
   index("posts_feed_idx").on(t.status, t.visibility, t.publishedAt),
   index("posts_type_idx").on(t.type, t.publishedAt),
@@ -425,9 +430,13 @@ export const stories = pgTable("stories", {
   allowReplies: boolean("allow_replies").notNull().default(true),
   viewCount: integer("view_count").notNull().default(0),
   expiresAt: ts("expires_at").notNull(),
+  clientKey: varchar("client_key", { length: 64 }),
   createdAt: createdAt(),
   deletedAt: ts("deleted_at"),
-}, (t) => [index("stories_author_idx").on(t.authorId, t.expiresAt)]);
+}, (t) => [
+  index("stories_author_idx").on(t.authorId, t.expiresAt),
+  uniqueIndex("stories_client_key_uq").on(t.authorId, t.clientKey).where(sql`${t.clientKey} is not null`),
+]);
 export const storyViews = pgTable("story_views", {
   storyId: uuid("story_id").notNull().references(() => stories.id, { onDelete: "cascade" }),
   viewerId: uuid("viewer_id").notNull().references(() => users.id, { onDelete: "cascade" }),

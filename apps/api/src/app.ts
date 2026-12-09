@@ -39,6 +39,9 @@ export async function buildApp(opts: { logger?: boolean } = {}): Promise<Fastify
     }
     const e = err as { statusCode?: number; code?: string; message: string };
     if (e.statusCode === 429) return reply.status(429).send({ error: { code: "rate_limited", message: "Too many requests" } });
+    // رموز واضحة للعميل بدل رموز Fastify الداخلية (الملف أكبر من الحد، أو طلب ليس multipart)
+    if (e.statusCode === 413) return reply.status(413).send({ error: { code: "file_too_large", message: "File too large", details: { maxMb: config.MAX_UPLOAD_MB } } });
+    if (e.code === "FST_INVALID_MULTIPART_CONTENT_TYPE") return reply.status(400).send({ error: { code: "no_file", message: e.message } });
     if (e.statusCode && e.statusCode < 500) return reply.status(e.statusCode).send({ error: { code: e.code ?? "bad_request", message: e.message } });
     // انتهاك قيود قاعدة البيانات
     const pgCode = (err as { cause?: { code?: string } }).cause?.code ?? (err as { code?: string }).code;

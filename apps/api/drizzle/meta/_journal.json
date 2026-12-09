@@ -64,6 +64,20 @@
       "when": 1796775645431,
       "tag": "0008_session_refresh_grace",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796815190912,
+      "tag": "0009_upload_idempotency",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796816489179,
+      "tag": "0010_media_purpose",
+      "breakpoints": true
     }
   ]
 }

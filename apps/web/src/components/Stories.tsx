@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../lib/i18n";
-import { api, upload } from "../lib/api";
+import { api } from "../lib/api";
 import { errorText } from "../lib/errors";
 import { Avatar, useToast } from "./ui";
 import { Icon } from "./Icon";
-import { waitReady } from "./Composer";
+import { checkFile, uploadReady } from "../lib/uploads";
 
 type Group = { author: { id: string; username: string; displayName: string; avatarUrl: string | null }; stories: Array<Record<string, any>>; hasUnseen: boolean; isSelf: boolean };
 
@@ -58,15 +58,22 @@ export default function Stories() {
   const file = useRef<HTMLInputElement>(null);
   const load = () => api<{ items: Group[] }>("/stories/feed").then((r) => setGroups(r.items)).catch(() => setGroups([]));
   useEffect(() => { load(); }, []);
+  const [pct, setPct] = useState<number | null>(null);
   const add = async (f?: File) => {
-    if (!f) return;
-    setBusy(true);
+    if (file.current) file.current.value = "";
+    if (!f || busy) return;
+    // فيديو أطول من 60 ثانية أو ملف كبير أو نوع غير مدعوم: يُرفض قبل الرفع برسالة واضحة
+    const bad = await checkFile(f, "story");
+    if (bad) { toast(errorText(bad, t)); return; }
+    setBusy(true); setPct(0);
     try {
-      const u = await upload(f, { purpose: "story" });
-      await waitReady(u.media.id);
-      await api("/stories", { body: { type: u.media.kind === "video" ? "video" : "image", mediaId: u.media.id, audience: "followers" } });
+      const m = await uploadReady(f, { purpose: "story" }, { onProgress: (p) => setPct(p) });
+      setPct(null);
+      // القصة تُنشأ فقط بعد حفظ الملف وتجهيزه؛ المفتاح يمنع قصة مكررة عند إعادة المحاولة
+      await api("/stories", { body: { type: m.kind === "video" ? "video" : "image", mediaId: m.id, audience: "followers", clientKey: crypto.randomUUID() } });
       await load();
-    } catch (e) { toast(errorText(e, t)); } finally { setBusy(false); }
+      toast(t("stories.published"));
+    } catch (e) { toast(errorText(e, t)); } finally { setBusy(false); setPct(null); }
   };
   if (!groups) return <div className="stories">{[0, 1, 2, 3].map((i) => <div key={i} className="skeleton" style={{ width: 64, height: 64, borderRadius: "50%", flex: "none" }} />)}</div>;
   return (
@@ -74,7 +81,7 @@ export default function Stories() {
       <div className="stories" aria-label="stories">
         <input ref={file} type="file" hidden accept="image/*,video/*" onChange={(e) => add(e.target.files?.[0])} />
         <button className="story-item" onClick={() => file.current?.click()} disabled={busy}>
-          <span className="avatar" style={{ width: 64, height: 64, border: "2px dashed var(--border-strong)" }}>{busy ? <span className="spinner" /> : <Icon name="plus" />}</span>{t("stories.add")}
+          <span className="avatar" style={{ width: 64, height: 64, border: "2px dashed var(--border-strong)" }}>{busy ? (pct !== null && pct < 1 ? <span style={{ fontSize: 12, fontWeight: 700 }}>{Math.round(pct * 100)}%</span> : <span className="spinner" />) : <Icon name="plus" />}</span>{busy ? (pct !== null && pct < 1 ? t("upload.uploading", { p: Math.round(pct * 100) }) : t("upload.processing")) : t("stories.add")}
         </button>
         {groups.map((g, i) => (
           <button key={g.author.id} className="story-item" onClick={() => setOpen(i)}>

@@ -2,14 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useI18n } from "../lib/i18n";
 import { useAuth } from "../lib/auth";
-import { api, upload } from "../lib/api";
+import { api } from "../lib/api";
 import { errorText } from "../lib/errors";
 import { timeAgo } from "../lib/format";
 import { getSocket } from "../lib/realtime";
 import { Avatar, Empty, ErrorState, Loading, Modal, Tabs, UserLine, useAsync, useToast } from "../components/ui";
 import { Icon } from "../components/Icon";
 import { useCalls } from "../components/Calls";
-import { waitReady } from "../components/Composer";
+import { checkFile, isCancelled, uploadReady } from "../lib/uploads";
 
 type Conv = { id: string; type: string; title: string | null; avatarUrl: string | null; unread: number; lastMessage: any; members: any[]; lastMessageAt: string | null };
 type Msg = Record<string, any>;
@@ -78,10 +78,26 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
       setTimeout(() => body.current?.scrollTo({ top: 1e9, behavior: "smooth" }), 0);
     } catch (e) { setText(draft); toast(errorText(e, t)); }
   };
+  // ملف قيد الإرسال: نسبة التقدم، الإلغاء، وإعادة المحاولة بالملف نفسه
+  const [upl, setUpl] = useState<{ file: File; p: number; state: "uploading" | "processing" | "error"; error?: unknown } | null>(null);
+  const uplCtl = useRef<AbortController | null>(null);
   const sendFile = async (f?: File) => {
     if (!f) return;
-    try { const u = await upload(f, { purpose: "message", private: "true" }); await waitReady(u.media.id); await send({ kind: u.media.kind === "image" ? "image" : u.media.kind === "video" ? "video" : u.media.kind === "audio" ? "audio" : "file", mediaId: u.media.id }); }
-    catch (e) { toast(errorText(e, t)); }
+    const bad = await checkFile(f, "message");
+    if (bad) { toast(errorText(bad, t)); return; }
+    uplCtl.current?.abort();
+    const c = new AbortController();
+    uplCtl.current = c;
+    setUpl({ file: f, p: 0, state: "uploading" });
+    try {
+      const m = await uploadReady(f, { purpose: "message", private: "true" }, { signal: c.signal, onProgress: (p) => setUpl((u) => (u ? { ...u, p, state: p >= 1 ? "processing" : "uploading" } : u)) });
+      await send({ kind: m.kind === "image" ? "image" : m.kind === "video" ? "video" : m.kind === "audio" ? "audio" : "file", mediaId: m.id });
+      setUpl(null);
+    } catch (e) {
+      if (isCancelled(e)) { setUpl(null); return; }
+      setUpl({ file: f, p: 0, state: "error", error: e });
+      toast(errorText(e, t));
+    }
   };
   const onType = (v: string) => { setText(v); if (Date.now() - lastTyping.current > 2500) { lastTyping.current = Date.now(); getSocket()?.emit("typing", { conversationId: id, typing: true }); } };
   const startCall = (video: boolean) => calls.start(id, video ? "video" : "voice");
@@ -114,9 +130,22 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
       </div>
       <div>
         {replyTo && <div className="row between small muted" style={{ padding: "8px 16px", borderTop: "1px solid var(--border)" }}><span className="ellipsis">↩ {replyTo.body ?? "…"}</span><button className="btn btn-sm" onClick={() => setReplyTo(null)}>×</button></div>}
+        {upl && (
+          <div className="row small" role="status" style={{ padding: "8px 16px", borderTop: "1px solid var(--border)", gap: 10 }}>
+            <Icon name={upl.file.type.startsWith("video/") ? "video" : upl.file.type.startsWith("image/") ? "image" : "file"} size={18} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div className="ellipsis" style={{ color: upl.state === "error" ? "var(--danger)" : undefined }}>
+                {upl.state === "uploading" ? t("upload.uploading", { p: Math.round(upl.p * 100) }) : upl.state === "processing" ? t("upload.processing") : errorText(upl.error, t)}
+              </div>
+              {upl.state !== "error" && <div style={{ height: 3, borderRadius: 2, background: "var(--surface-2)", marginTop: 4 }}><div style={{ height: 3, borderRadius: 2, width: `${upl.state === "processing" ? 100 : Math.max(4, Math.round(upl.p * 100))}%`, background: upl.state === "processing" ? "var(--gold)" : "var(--purple)" }} /></div>}
+            </div>
+            {upl.state === "error" && <button className="btn btn-sm" onClick={() => sendFile(upl.file)}><Icon name="refresh" size={14} /> {t("upload.retry")}</button>}
+            <button className="btn btn-sm" onClick={() => { uplCtl.current?.abort(); setUpl(null); }} aria-label={upl.state === "error" ? t("common.delete") : t("upload.cancel")}>×</button>
+          </div>
+        )}
         <div className="composer">
-          <input ref={file} type="file" hidden onChange={(e) => sendFile(e.target.files?.[0])} />
-          <button className="icon-btn" onClick={() => file.current?.click()} aria-label={t("feed.addMedia")}><Icon name="image" /></button>
+          <input ref={file} type="file" hidden onChange={(e) => { void sendFile(e.target.files?.[0]); e.target.value = ""; }} />
+          <button className="icon-btn" onClick={() => file.current?.click()} disabled={!!upl && upl.state !== "error"} aria-label={t("feed.addMedia")}><Icon name="image" /></button>
           <textarea className="textarea" rows={1} placeholder={t("messages.typeMessage")} value={text} maxLength={4000} onChange={(e) => onType(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && text.trim()) { e.preventDefault(); send(); } }} dir="auto" aria-label={t("messages.typeMessage")} />
           <button className="btn btn-primary" style={{ width: 44, padding: 0 }} disabled={!text.trim()} onClick={() => send()} aria-label={t("common.send")}><Icon name="send" size={18} /></button>
         </div>
