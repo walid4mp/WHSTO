@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { and, eq, isNull, ne, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, ne, sql } from "drizzle-orm";
 import { OAuth2Client } from "google-auth-library";
 import { generateSecret, generateURI, verify as verifyTotp } from "otplib";
 import { db, schema, type DBOrTx } from "../db/index.js";
@@ -17,6 +17,7 @@ import { sendMail } from "../lib/mailer.js";
 
 const U = schema.users;
 const otpLimit = { config: { rateLimit: { max: 10, timeWindow: "15 minutes" } } };
+const REFRESH_GRACE_MS = 2 * 60_000;
 const loginLimit = { config: { rateLimit: { max: 20, timeWindow: "15 minutes" } } };
 
 function ageFrom(birth: string) {
@@ -237,14 +238,22 @@ export default async function authRoutes(app: FastifyInstance) {
   });
 
   // ── تجديد الرمز (تدوير) ──
-  app.post("/auth/refresh", loginLimit, async (req) => {
+  // حد أوسع من تسجيل الدخول: التطبيق يجدد عند كل فتح، وعدة أجهزة قد تشترك في عنوان IP واحد
+  app.post("/auth/refresh", { config: { rateLimit: { max: 120, timeWindow: "15 minutes" } } }, async (req) => {
     const { refreshToken } = parse(z.object({ refreshToken: z.string().min(20) }), req.body);
     const h = sha256(refreshToken);
-    const [s] = await db.select().from(schema.sessions).where(eq(schema.sessions.refreshTokenHash, h)).limit(1);
+    const S = schema.sessions;
+    let [s] = await db.select().from(S).where(eq(S.refreshTokenHash, h)).limit(1);
+    // ضاع رد التجديد السابق (شبكة ضعيفة أو أُغلق التطبيق قبل الحفظ): الرمز السابق مقبول لدقيقتين بعد التدوير
+    let viaPrev = false;
+    if (!s) {
+      [s] = await db.select().from(S).where(and(eq(S.prevRefreshTokenHash, h), gt(S.rotatedAt, new Date(Date.now() - REFRESH_GRACE_MS)))).limit(1);
+      viaPrev = !!s;
+    }
     if (!s || s.revokedAt || s.expiresAt < new Date()) throw unauthorized("invalid_refresh_token");
     const next = randomToken(48);
-    const updated = await db.update(schema.sessions).set({ refreshTokenHash: sha256(next), lastUsedAt: new Date(), ip: req.ip })
-      .where(and(eq(schema.sessions.id, s.id), eq(schema.sessions.refreshTokenHash, h))).returning({ id: schema.sessions.id });
+    const updated = await db.update(S).set({ refreshTokenHash: sha256(next), prevRefreshTokenHash: viaPrev ? s.prevRefreshTokenHash : s.refreshTokenHash, rotatedAt: new Date(), lastUsedAt: new Date(), ip: req.ip })
+      .where(and(eq(S.id, s.id), eq(S.refreshTokenHash, s.refreshTokenHash))).returning({ id: S.id });
     if (!updated.length) throw unauthorized("invalid_refresh_token"); // سباق: استُخدم الرمز مرتين
     return { accessToken: await signAccess(s.userId, s.id), refreshToken: next, expiresIn: config.ACCESS_TOKEN_TTL_SEC };
   });

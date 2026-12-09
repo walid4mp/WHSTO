@@ -124,6 +124,9 @@ export const sessions = pgTable("sessions", {
   id: id(),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   refreshTokenHash: varchar("refresh_token_hash", { length: 128 }).notNull(),
+  // الرمز السابق مقبول لدقيقتين بعد التدوير: إن ضاع رد التجديد على شبكة ضعيفة لا يُطرد المستخدم
+  prevRefreshTokenHash: varchar("prev_refresh_token_hash", { length: 128 }),
+  rotatedAt: ts("rotated_at"),
   deviceName: varchar("device_name", { length: 120 }),
   userAgent: text("user_agent"),
   ip: varchar("ip", { length: 64 }),
@@ -133,6 +136,7 @@ export const sessions = pgTable("sessions", {
   revokedAt: ts("revoked_at"),
 }, (t) => [
   uniqueIndex("sessions_token_uq").on(t.refreshTokenHash),
+  index("sessions_prev_token_idx").on(t.prevRefreshTokenHash),
   index("sessions_user_idx").on(t.userId),
 ]);
 

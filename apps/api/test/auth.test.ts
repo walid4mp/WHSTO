@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { generate } from "otplib";
+import { sql } from "drizzle-orm";
 import { api, lastCode, makeUser, uniq } from "./helpers.js";
+import { db } from "../src/db/index.js";
 
 describe("المصادقة", () => {
   it("التسجيل يرفض القاصرين أقل من 13 عاماً", async () => {
@@ -19,9 +21,18 @@ describe("المصادقة", () => {
     expect(bad.status).toBe(401);
     const ref = await api("POST", "/auth/refresh", { body: { refreshToken: login.body.refreshToken } });
     expect(ref.status).toBe(200);
-    // التدوير: الرمز القديم لم يعد صالحاً
-    const reuse = await api("POST", "/auth/refresh", { body: { refreshToken: login.body.refreshToken } });
-    expect(reuse.status).toBe(401);
+    // ضاع الرد (شبكة ضعيفة): الرمز السابق مقبول خلال دقيقتين ويُصدر رمزاً جديداً، فلا يُطرد المستخدم
+    const lost = await api("POST", "/auth/refresh", { body: { refreshToken: login.body.refreshToken } });
+    expect(lost.status).toBe(200);
+    expect((await api("GET", "/auth/me", { token: lost.body.accessToken })).status).toBe(200);
+    // الرمز الأحدث يعمل، وبعد استخدامه يموت الرمز الأقدم فوراً
+    const next = await api("POST", "/auth/refresh", { body: { refreshToken: lost.body.refreshToken } });
+    expect(next.status).toBe(200);
+    expect((await api("POST", "/auth/refresh", { body: { refreshToken: login.body.refreshToken } })).status).toBe(401);
+    // بعد انتهاء مهلة السماح: الرمز السابق مرفوض
+    await db.execute(sql`UPDATE sessions SET rotated_at = now() - interval '3 minutes' WHERE prev_refresh_token_hash IS NOT NULL`);
+    expect((await api("POST", "/auth/refresh", { body: { refreshToken: lost.body.refreshToken } })).status).toBe(401);
+    expect((await api("POST", "/auth/refresh", { body: { refreshToken: next.body.refreshToken } })).status).toBe(200);
   });
 
   it("رفض اسم مستخدم مكرر وبريد مكرر", async () => {
