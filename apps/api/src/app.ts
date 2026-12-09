@@ -57,7 +57,7 @@ export async function buildApp(opts: { logger?: boolean } = {}): Promise<Fastify
     const { rtcHealth } = await import("./lib/rtc.js");
     const body = {
       rtc: await rtcHealth(),
-      storage: { driver: config.S3_BUCKET && config.S3_ACCESS_KEY_ID ? "s3" : "local_disk" },
+      storage: await (await import("./lib/storage.js")).storageHealth(),
       mail: await (await import("./lib/mailer.js")).mailHealth(),
       ai: await (await import("./lib/ai.js")).aiHealth(),
       push: { android: await (await import("./lib/firebase.js")).fcmHealth() },

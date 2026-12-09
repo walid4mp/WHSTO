@@ -67,7 +67,10 @@ export async function processMedia(id: string) {
       await finish({ file: m.storageKey });
     }
   } catch (e) {
-    await db.update(M).set({ status: "failed", error: (e as Error).message.slice(0, 500) }).where(eq(M.id, id));
+    const message = (e as Error).message ?? String(e);
+    // سطر في السجل حتى يظهر سبب الفشل في سجلات Render (بلا بيانات المستخدم ولا أسرار)
+    console.error(`[media] ${id} (${m.kind}) failed: ${message.slice(0, 300)}`);
+    await db.update(M).set({ status: "failed", error: message.slice(0, 500) }).where(eq(M.id, id));
   }
 }
 

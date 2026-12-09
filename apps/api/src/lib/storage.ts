@@ -4,7 +4,7 @@ import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import type { Readable } from "node:stream";
-import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectsCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
+import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, DeleteObjectsCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
 import { config } from "../config.js";
 import { hmac, safeEqual } from "./crypto.js";
 
@@ -77,14 +77,67 @@ export const s3: S3Client | null = config.S3_BUCKET && config.S3_ACCESS_KEY_ID &
 const MIME: Record<string, string> = { webp: "image/webp", jpg: "image/jpeg", png: "image/png", gif: "image/gif", mp4: "video/mp4", m4a: "audio/mp4", pdf: "application/pdf", webm: "video/webm", ogg: "audio/ogg", mp3: "audio/mpeg", wav: "audio/wav", heic: "image/heic" };
 export const mimeOf = (key: string) => MIME[path.extname(key).slice(1).toLowerCase()] ?? "application/octet-stream";
 
+/** رمز خطأ التخزين للسجلات والتشخيص (اسم الخطأ ورمز HTTP فقط، بلا مفاتيح ولا عناوين) */
+export function storageErrorCode(e: unknown) {
+  const err = e as { name?: string; Code?: string; $metadata?: { httpStatusCode?: number } };
+  const status = err.$metadata?.httpStatusCode;
+  return `${err.name ?? err.Code ?? "Error"}${status ? ` (${status})` : ""}`;
+}
+/** فشل الحفظ في التخزين الدائم: مشكلة في الخادم لا في ملف المستخدم */
+export class StorageWriteError extends Error {
+  constructor(cause: unknown) {
+    super(`storage: ${(cause as Error)?.message ?? "write failed"} [${storageErrorCode(cause)}]`, { cause });
+    this.name = "StorageWriteError";
+  }
+}
+
 /** رفع ملفات جاهزة إلى التخزين الدائم ثم حذف المجلد المحلي */
 export async function persistFiles(keys: string[], localDir: string) {
   if (!s3) return;
   for (const key of new Set(keys)) {
     const body = await fsp.readFile(abs(key));
-    await s3.send(new PutObjectCommand({ Bucket: config.S3_BUCKET, Key: key, Body: body, ContentType: mimeOf(key) }));
+    try {
+      await s3.send(new PutObjectCommand({ Bucket: config.S3_BUCKET, Key: key, Body: body, ContentType: mimeOf(key) }));
+    } catch (e) { throw new StorageWriteError(e); }
   }
   await fsp.rm(abs(localDir), { recursive: true, force: true });
+}
+
+/**
+ * فحص فعلي للتخزين الدائم: كتابة ملف صغير ثم قراءته ثم حذفه.
+ * النتيجة قيم منطقية ورمز الخطأ فقط (بلا مفاتيح ولا اسم الحاوية).
+ * القراءة تُختبر حتى إن فشلت الكتابة: الرد "غير موجود" يثبت أن المفتاح يملك صلاحية القراءة.
+ */
+let storageCheck: { at: number; body: Record<string, unknown> } | null = null;
+export async function storageHealth(maxAgeMs?: number) {
+  if (!s3) return { driver: "local_disk", persistent: false };
+  // النجاح يُخزَّن 10 دقائق والفشل دقيقة واحدة (لا يكتب الفحص في الحاوية أكثر من ذلك)
+  if (storageCheck && Date.now() - storageCheck.at < (maxAgeMs ?? (storageCheck.body.ok ? 10 * 60_000 : 60_000))) return storageCheck.body;
+  const key = `health/probe-${process.pid}-${Date.now()}.txt`;
+  const t0 = Date.now();
+  const steps: { write?: boolean; read?: boolean; delete?: boolean } = {};
+  const errors: Record<string, string> = {};
+  try {
+    await s3.send(new PutObjectCommand({ Bucket: config.S3_BUCKET, Key: key, Body: "ok", ContentType: "text/plain" }));
+    steps.write = true;
+  } catch (e) { steps.write = false; errors.write = storageErrorCode(e); }
+  try {
+    const r = await s3.send(new GetObjectCommand({ Bucket: config.S3_BUCKET, Key: key }));
+    steps.read = (await r.Body?.transformToString()) === "ok";
+  } catch (e) {
+    const status = (e as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+    // لم يُكتب الملف: "غير موجود" يعني أن القراءة مسموحة
+    steps.read = !steps.write && ((e as { name?: string }).name === "NoSuchKey" || status === 404);
+    if (!steps.read) errors.read = storageErrorCode(e);
+  }
+  if (steps.write) {
+    try { await s3.send(new DeleteObjectCommand({ Bucket: config.S3_BUCKET, Key: key })); steps.delete = true; }
+    catch (e) { steps.delete = false; errors.delete = storageErrorCode(e); }
+  }
+  const ok = !!(steps.write && steps.read && steps.delete);
+  const body = { driver: "s3", ok, ...steps, latencyMs: Date.now() - t0, ...(Object.keys(errors).length ? { errors } : {}) };
+  storageCheck = { at: Date.now(), body };
+  return body;
 }
 
 /** فتح ملف للقراءة (محلياً أولاً ثم من التخزين الدائم) مع دعم Range */

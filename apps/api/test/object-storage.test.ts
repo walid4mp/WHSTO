@@ -17,9 +17,9 @@ const S3 = vi.hoisted(() => {
 });
 
 import S3rver from "s3rver";
-import { ListObjectsV2Command } from "@aws-sdk/client-s3";
+import { ListObjectsV2Command, PutObjectCommand, DeleteObjectsCommand } from "@aws-sdk/client-s3";
 import { api, fixture, getApp, makeUser, pngBuffer, readyMedia } from "./helpers.js";
-import { abs, s3 } from "../src/lib/storage.js";
+import { abs, s3, storageHealth } from "../src/lib/storage.js";
 import { db, schema } from "../src/db/index.js";
 import { eq } from "drizzle-orm";
 
@@ -64,5 +64,51 @@ describe("التخزين الدائم (S3)", () => {
     const full = await app.inject({ method: "GET", url: `/v1/media/${m.id}/poster` });
     expect(full.statusCode).toBe(200);
     expect(full.headers["content-type"]).toBe("image/jpeg");
+  });
+
+  it("فحص التخزين: يكتب ملفاً صغيراً ويقرؤه ويحذفه دون أن يترك أثراً", async () => {
+    const h = await storageHealth(0);
+    expect(h).toMatchObject({ driver: "s3", ok: true, write: true, read: true, delete: true });
+    expect(h).not.toHaveProperty("errors");
+    expect(await keysUnder("health/")).toEqual([]);
+  });
+
+  describe("مفتاح لا يملك صلاحية الكتابة (Access Denied)", () => {
+    const denied = () => Object.assign(new Error("Access Denied"), { name: "AccessDenied", $metadata: { httpStatusCode: 403 } });
+    const realSend = s3!.send.bind(s3!) as (c: unknown) => Promise<unknown>;
+    const deny = (types: unknown[]) => vi.spyOn(s3!, "send").mockImplementation(((c: unknown) =>
+      types.some((T) => c instanceof (T as new (...a: never[]) => unknown)) ? Promise.reject(denied()) : realSend(c)) as never);
+
+    it("الرفع يفشل بسبب واضح (storage_unavailable) لا بـ«ملف غير صالح»، والفحص يحدد الخطوة", async () => {
+      const spy = deny([PutObjectCommand]);
+      try {
+        const a = await makeUser();
+        const m = await readyMedia(a.token, await pngBuffer(64, 64), "d.png");
+        expect(m.status).toBe("failed");
+        expect(m.failReason).toBe("storage_unavailable");
+        const [row] = await db.select().from(schema.media).where(eq(schema.media.id, m.id));
+        expect(row.error).toMatch(/^storage: Access Denied \[AccessDenied \(403\)\]$/);
+        // القراءة مسموحة: الملف غير موجود (لم يُكتب) فالرد 404 لا 403
+        const h = await storageHealth(0);
+        expect(h).toMatchObject({ driver: "s3", ok: false, write: false, read: true });
+        expect(h).toHaveProperty("errors.write", "AccessDenied (403)");
+        expect(JSON.stringify(h)).not.toMatch(/S3RVER|whsto-test|127\.0\.0\.1/);
+      } finally { spy.mockRestore(); }
+    });
+
+    it("حذف الوسيط ينجح للمستخدم حتى إن تعذّر حذف الملف من الحاوية", async () => {
+      const a = await makeUser();
+      const m = await readyMedia(a.token, await pngBuffer(64, 64), "k.png");
+      expect(m.status).toBe("ready");
+      const spy = deny([DeleteObjectsCommand]);
+      try {
+        expect((await api("DELETE", `/media/${m.id}`, { token: a.token })).status).toBe(200);
+        expect((await api("GET", `/media/${m.id}`, { token: a.token })).status).toBe(404);
+        const app = await getApp();
+        expect((await app.inject({ method: "GET", url: `/v1/media/${m.id}/sm` })).statusCode).toBe(404);
+      } finally { spy.mockRestore(); }
+      // فحص جديد بعد زوال المنع يعود سليماً
+      expect(await storageHealth(0)).toMatchObject({ ok: true });
+    });
   });
 });

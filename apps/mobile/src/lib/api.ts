@@ -142,7 +142,7 @@ export async function api<T = any>(path: string, o: Opts = {}, retried = false):
   return data as T;
 }
 
-export type MediaRef = { id: string; status: string; kind: string; urls: Record<string, string>; width?: number | null; height?: number | null };
+export type MediaRef = { id: string; status: string; kind: string; urls: Record<string, string>; width?: number | null; height?: number | null; failReason?: string };
 /** رفع ملف محلي (uri) — يعمل مع React Native FormData */
 export async function uploadUri(file: { uri: string; name: string; type: string }, query: Record<string, string> = {}) {
   const f = new FormData();
@@ -160,8 +160,9 @@ export async function waitReady(id: string, timeoutMs = 180_000) {
   for (;;) {
     const { media } = await api<{ media: MediaRef }>(`/media/${id}`);
     if (media.status === "ready") return media;
-    if (media.status === "failed") throw new ApiError(422, "invalid_media", "media_failed");
-    if (Date.now() - t0 > timeoutMs) throw new ApiError(408, "error", "media_timeout");
+    // failReason: storage_unavailable (مشكلة حفظ في الخادم) أو media_failed (ملف تعذرت معالجته)
+    if (media.status === "failed") throw new ApiError(422, media.failReason ?? "media_failed", "media_failed");
+    if (Date.now() - t0 > timeoutMs) throw new ApiError(408, "media_not_ready", "media_timeout");
     await new Promise((r) => setTimeout(r, 1500));
   }
 }

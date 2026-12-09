@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { useI18n } from "../lib/i18n";
 import { useAuth } from "../lib/auth";
-import { api, upload } from "../lib/api";
+import { api, ApiError, upload } from "../lib/api";
 import { errorText } from "../lib/errors";
 import { Icon } from "./Icon";
 import { Avatar } from "./ui";
@@ -12,10 +12,11 @@ type Up = { id: string; kind: string; status: string; preview: string };
 export async function waitReady(id: string, timeoutMs = 180_000) {
   const t0 = Date.now();
   for (;;) {
-    const { media } = await api<{ media: { status: string } }>(`/media/${id}`);
+    const { media } = await api<{ media: { status: string; failReason?: string } }>(`/media/${id}`);
     if (media.status === "ready") return true;
-    if (media.status === "failed") throw new Error("media_failed");
-    if (Date.now() - t0 > timeoutMs) throw new Error("media_timeout");
+    // failReason: storage_unavailable (مشكلة حفظ في الخادم) أو media_failed (ملف تعذرت معالجته)
+    if (media.status === "failed") throw new ApiError(422, media.failReason ?? "media_failed", "media_failed");
+    if (Date.now() - t0 > timeoutMs) throw new ApiError(408, "media_not_ready", "media_timeout");
     await new Promise((r) => setTimeout(r, 1500));
   }
 }

@@ -42,7 +42,9 @@ export function mediaView(m: typeof M.$inferSelect) {
   const url = (v: string) => (m.isPrivate ? signedMediaUrl(m.id, v) : publicMediaUrl(m.id, v));
   const urls: Record<string, string> = {};
   for (const k of Object.keys(m.variants ?? {})) urls[k] = url(k);
-  return { id: m.id, kind: m.kind, status: m.status, mime: m.mime, width: m.width, height: m.height, durationMs: m.durationMs, urls };
+  // سبب الفشل للعميل: تعذّر الحفظ في الخادم (ليس ذنب الملف) أو ملف لم تمكن معالجته
+  const failReason = m.status === "failed" ? (m.error?.startsWith("storage:") ? "storage_unavailable" : "media_failed") : undefined;
+  return { id: m.id, kind: m.kind, status: m.status, mime: m.mime, width: m.width, height: m.height, durationMs: m.durationMs, urls, ...(failReason ? { failReason } : {}) };
 }
 
 export default async function mediaRoutes(app: FastifyInstance) {
@@ -132,8 +134,13 @@ export default async function mediaRoutes(app: FastifyInstance) {
     if (!m) throw notFound();
     if (m.ownerId !== me(req).id && !hasPermission(me(req).adminRole, "content.moderate")) throw forbidden();
     await db.delete(M).where(eq(M.id, id));
+    // السجل حُذف فلم يعد الملف متاحاً لأحد (الحاوية خاصة والملفات تُقدَّم عبر الخادم فقط)؛
+    // فشل حذف الملف نفسه من التخزين يُسجَّل ولا يُفشل طلب المستخدم
     const { removeMediaFiles } = await import("../lib/media-processing.js");
-    await removeMediaFiles(m.storageKey);
+    await removeMediaFiles(m.storageKey).catch(async (e) => {
+      const { storageErrorCode } = await import("../lib/storage.js");
+      req.log.error(`[media] ${id} file removal failed: ${storageErrorCode(e)}`);
+    });
     return { ok: true };
   });
 }
