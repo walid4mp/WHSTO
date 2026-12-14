@@ -309,7 +309,12 @@ async function absenceFor(s: typeof GS.$inferSelect): Promise<{ sec: number | nu
     const st = (r?.settings ?? {}) as { reconnectSec?: number; absence?: "forfeit" | "ai" | "wait"; aiLevel?: AiLevel };
     return { sec: st.reconnectSec ?? 120, policy: st.absence ?? "forfeit", aiLevel: isAiLevel(st.aiLevel) ? st.aiLevel : "medium" };
   }
-  if (s.kind === "match") return { sec: 90, policy: "forfeit", aiLevel: "medium" };
+  if (s.kind === "match") {
+    // مهلة العودة في المطابقة السريعة من إعدادات اللعبة في لوحة الإدارة (الافتراضي 90 ثانية)
+    const [g] = await db.select({ settings: schema.games.settings }).from(schema.games).where(eq(schema.games.id, s.gameId));
+    const sec = (g?.settings as { reconnectSec?: number } | null)?.reconnectSec;
+    return { sec: sec ?? 90, policy: "forfeit", aiLevel: "medium" };
+  }
   // مباريات الأصدقاء والغرف الصوتية ومباريات الذكاء الاصطناعي تنتظر العودة دون خسارة تلقائية
   return { sec: null, policy: "wait", aiLevel: "medium" };
 }

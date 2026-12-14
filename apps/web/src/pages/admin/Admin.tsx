@@ -8,30 +8,10 @@ import { fmtDate, fmtMoney, fmtNum } from "../../lib/format";
 import { Async, Empty, ErrorState, Field, Loading, Modal, Tabs, UserLine, useAsync, useToast } from "../../components/ui";
 import { Icon } from "../../components/Icon";
 import { Brand } from "../../components/Layout";
+import { Head, useReason, type Loc, type Perm, type UC } from "./shared";
+import GamesAdmin from "./GamesAdmin";
 
-type Perm = string;
-type UC = { id: string; username: string; displayName: string; avatarUrl: string | null; verifiedType: string | null };
 const ROLES = ["super_admin", "admin", "moderator", "support", "finance_manager", "ads_manager", "verification_manager", "content_manager"];
-
-/** نافذة تطلب سبباً إلزامياً قبل أي إجراء إداري (يُسجَّل في سجل التدقيق) */
-function useReason() {
-  const [st, setSt] = useState<{ title: string; resolve: (v: string | null) => void; extra?: ReactNode } | null>(null);
-  const ask = (title: string) => new Promise<string | null>((resolve) => setSt({ title, resolve }));
-  const el = st ? <ReasonModal title={st.title} onDone={(v) => { st.resolve(v); setSt(null); }} /> : null;
-  return { ask, el };
-}
-function ReasonModal({ title, onDone }: { title: string; onDone: (v: string | null) => void }) {
-  const { t } = useI18n();
-  const [v, setV] = useState("");
-  return (
-    <Modal title={title} onClose={() => onDone(null)}>
-      <form className="stack" onSubmit={(e) => { e.preventDefault(); if (v.trim().length >= 3) onDone(v.trim()); }}>
-        <Field label={t("common.reason")} hint={t("admin.reasonHint")}><textarea className="textarea" autoFocus maxLength={1000} value={v} onChange={(e) => setV(e.target.value)} /></Field>
-        <button className="btn btn-primary btn-block" disabled={v.trim().length < 3}>{t("common.confirm")}</button>
-      </form>
-    </Modal>
-  );
-}
 
 const SECTIONS: Array<{ path: string; key: string; icon: string; perm: Perm }> = [
   { path: "", key: "dashboard", icon: "chart", perm: "dashboard.view" },
@@ -39,7 +19,7 @@ const SECTIONS: Array<{ path: string; key: string; icon: string; perm: Perm }> =
   { path: "reports", key: "reports", icon: "alert", perm: "reports.handle" },
   { path: "live", key: "live", icon: "live", perm: "live.monitor" },
   { path: "rtc", key: "rtc", icon: "mic", perm: "live.monitor" },
-  { path: "games", key: "games", icon: "game", perm: "live.monitor" },
+  { path: "games", key: "games", icon: "game", perm: "games.monitor" },
   { path: "gifts", key: "gifts", icon: "gift", perm: "gifts.manage" },
   { path: "finance", key: "finance", icon: "wallet", perm: "finance.view" },
   { path: "payouts", key: "payouts", icon: "diamond", perm: "payouts.manage" },
@@ -77,7 +57,7 @@ export default function Admin() {
           <Route path="reports" element={guard("reports.handle", <Reports />)} />
           <Route path="live" element={guard("live.monitor", <LiveAdmin can={can} />)} />
           <Route path="rtc" element={guard("live.monitor", <RtcAdmin can={can} />)} />
-          <Route path="games" element={guard("live.monitor", <GamesAdmin />)} />
+          <Route path="games" element={guard("games.monitor", <GamesAdmin can={can} />)} />
           <Route path="gifts" element={guard("gifts.manage", <GiftsAdmin />)} />
           <Route path="finance" element={guard("finance.view", <Finance can={can} />)} />
           <Route path="payouts" element={guard("payouts.manage", <Payouts />)} />
@@ -93,8 +73,6 @@ export default function Admin() {
     </div>
   );
 }
-
-function Head({ title, children }: { title: string; children?: ReactNode }) { return <div className="page-head"><h1 className="h2">{title}</h1>{children}</div>; }
 
 function Dashboard() {
   const { t, locale } = useI18n();
@@ -238,7 +216,6 @@ function LiveAdmin({ can }: { can: (p: Perm) => boolean }) {
   );
 }
 
-type Loc = { ar: string; en: string; fr: string };
 const duration = (sec: number) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
 
 /** الغرف الصوتية والمكالمات: مراقبة وإغلاق بسبب مُسجَّل (البيانات الوصفية فقط، لا محتوى) */
@@ -290,32 +267,6 @@ function RtcAdmin({ can }: { can: (p: Perm) => boolean }) {
         )}</Async>
       </div>}
       {el}
-    </>
-  );
-}
-
-/** جلسات الألعاب الأخيرة: اللعبة، اللاعبون، الحالة، الفائز */
-function GamesAdmin() {
-  const { t, locale } = useI18n();
-  const L = useLocalized();
-  const [status, setStatus] = useState<"" | "waiting" | "playing" | "finished" | "abandoned">("");
-  const s = useAsync(() => api<{ items: Array<{ id: string; status: string; createdAt: string; winnerId: string | null; voiceRoomId: string | null; game: { slug: string; name: Loc }; host: UC; players: Array<{ id: string; displayName: string }> }> }>("/admin/games/sessions", { query: { status: status || undefined } }), [status]);
-  return (
-    <>
-      <Head title={t("admin.games")}><button className="btn btn-ghost btn-sm" onClick={s.reload}><Icon name="refresh" size={16} /> {t("common.retry")}</button></Head>
-      <Tabs value={status} onChange={setStatus} items={[["", t("admin.all")], ["waiting", t("admin.gs.waiting")], ["playing", t("admin.gs.playing")], ["finished", t("admin.gs.finished")], ["abandoned", t("admin.gs.abandoned")]]} />
-      <Async s={s}>{(d) => d.items.length === 0 ? <Empty icon="game" title={t("common.empty")} /> : (
-        <div className="table-wrap"><table className="table"><thead><tr><th>{t("admin.games")}</th><th>{t("admin.players")}</th><th>{t("common.status")}</th><th>{t("admin.winner")}</th><th>{t("common.date")}</th></tr></thead>
-          <tbody>{d.items.map((g) => (
-            <tr key={g.id}>
-              <td><b>{L(g.game.name)}</b>{g.voiceRoomId && <div className="xs muted"><Icon name="mic" size={12} /> {t("nav.rooms")}</div>}</td>
-              <td className="small">{g.players.map((p) => p.displayName).join("، ") || g.host.displayName}</td>
-              <td><span className="badge">{t(`admin.gs.${g.status}`)}</span></td>
-              <td className="small">{g.players.find((p) => p.id === g.winnerId)?.displayName ?? "—"}</td>
-              <td className="xs muted">{fmtDate(g.createdAt, locale)}</td>
-            </tr>
-          ))}</tbody></table></div>
-      )}</Async>
     </>
   );
 }

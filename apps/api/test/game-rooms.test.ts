@@ -482,6 +482,24 @@ describe("نظام الألعاب الموحد", () => {
     expect(s.players.map((p: any) => p.id).sort()).toEqual([a.id, b.id].sort());
   });
 
+  it("16ج: مهلة العودة في المطابقة السريعة تأتي من إعداد اللعبة في لوحة الإدارة", async () => {
+    const a = await makeUser(), b = await makeUser(), admin = await makeUser();
+    await db.update(schema.users).set({ adminRole: "moderator" }).where(eq(schema.users.id, admin.id));
+    expect((await api("PATCH", "/admin/games/domino", { token: admin.token, body: { settings: { reconnectSec: 30 } } })).status).toBe(200);
+    const sa = await connect(a); await connect(b);
+    await api("POST", "/matchmaking", { token: a.token, body: { game: "domino" } });
+    const sid = (await api("POST", "/matchmaking", { token: b.token, body: { game: "domino" } })).body.sessionId;
+    expect(sid).toBeTruthy();
+    sa.close();
+    const y = await until(() => api("GET", `/game-sessions/${sid}`, { token: b.token }), (r) => !!r.body.players.find((p: any) => p.id === a.id).absentDeadline, 8000);
+    const p = y.body.players.find((x: any) => x.id === a.id);
+    const grace = (new Date(p.absentDeadline).getTime() - new Date(p.disconnectedAt).getTime()) / 1000;
+    expect(grace).toBeGreaterThan(28);
+    expect(grace).toBeLessThan(32);
+    await api("PATCH", "/admin/games/domino", { token: admin.token, body: { settings: { reconnectSec: 90 } } });
+    await api("POST", `/game-sessions/${sid}/resign`, { token: b.token, body: {} });
+  });
+
   it("19 + الإدارة: صلاحيات، مكافحة الغش، حظر من الألعاب، تعطيل لعبة، وإغلاق غرفة مخالفة", async () => {
     const owner = await makeUser(), x = await makeUser(), admin = await makeUser();
     await db.update(schema.users).set({ adminRole: "moderator" }).where(eq(schema.users.id, admin.id));
@@ -510,6 +528,21 @@ describe("نظام الألعاب الموحد", () => {
     expect((await api("POST", "/games/connect4/ai", { token: x.token, body: { level: "easy" } })).status).toBe(404);
     await api("PATCH", "/admin/games/connect4", { token: admin.token, body: { active: true, settings: { aiLevels: ["easy", "medium", "hard", "expert"] } } });
     expect((await api("GET", "/admin/games/events?type=room_closed", { token: admin.token })).body.items.some((e: any) => e.roomId === r.id)).toBe(true);
+    // الإحصائيات تعدّ المباريات نفسها لا مشاركات اللاعبين
+    const fin = await db.select({ id: schema.gameSessions.id }).from(schema.gameSessions).innerJoin(schema.games, eq(schema.games.id, schema.gameSessions.gameId)).where(and(eq(schema.games.slug, "tictactoe"), eq(schema.gameSessions.status, "finished")));
+    const ttt = (await api("GET", "/admin/games/stats", { token: admin.token })).body.items.find((i: any) => i.slug === "tictactoe");
+    expect(fin.length).toBeGreaterThan(0);
+    expect(ttt.matches).toBe(fin.length);
+    // قائمة المباريات: تصفية حسب النوع، ومقاعد الذكاء الاصطناعي ظاهرة
+    const ai = (await api("GET", "/admin/games/sessions?kind=ai", { token: admin.token })).body.items;
+    expect(ai.length).toBeGreaterThan(0);
+    expect(ai.every((s: any) => s.kind === "ai" && Object.keys(s.aiSeats).length > 0)).toBe(true);
+    // مدير المحتوى (صلاحية الألعاب) يرى المباريات، والدعم لا يراها
+    const cm = await makeUser(), sup = await makeUser();
+    await db.update(schema.users).set({ adminRole: "content_manager" }).where(eq(schema.users.id, cm.id));
+    await db.update(schema.users).set({ adminRole: "support" }).where(eq(schema.users.id, sup.id));
+    expect((await api("GET", "/admin/games/sessions", { token: cm.token })).status).toBe(200);
+    expect((await api("GET", "/admin/games/sessions", { token: sup.token })).status).toBe(403);
   });
 
   it("20: قائمة الألعاب تعرض قدرات كل لعبة وإعدادات الإدارة", async () => {

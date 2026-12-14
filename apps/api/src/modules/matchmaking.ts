@@ -251,8 +251,14 @@ export default async function matchmakingRoutes(app: FastifyInstance) {
     return { game: x };
   });
   app.get("/admin/games/stats", { preHandler: requirePermission("games.monitor") }, async () => {
-    const rows = (await db.execute(sql`SELECT g.slug, coalesce(sum(st.matches), 0)::int AS matches, coalesce(sum(st.ai_matches), 0)::int AS "aiMatches", count(st.user_id)::int AS players,
-      coalesce(sum(st.play_seconds), 0)::bigint AS "playSeconds", coalesce(max(st.rating), 0)::int AS "topRating" FROM games g LEFT JOIN game_stats st ON st.game_id = g.id GROUP BY g.slug ORDER BY g.slug`)).rows;
+    // المباريات تُعدّ من الجلسات نفسها (جمع إحصائيات اللاعبين يكرر المباراة بعدد المشاركين فيها)
+    const rows = (await db.execute(sql`SELECT g.slug,
+      (SELECT count(*) FROM game_sessions s WHERE s.game_id = g.id AND s.status = 'finished')::int AS matches,
+      (SELECT count(*) FROM game_sessions s WHERE s.game_id = g.id AND s.status = 'finished' AND (s.kind = 'ai' OR s.ai_seats <> '{}'::jsonb))::int AS "aiMatches",
+      (SELECT count(*) FROM game_stats st WHERE st.game_id = g.id AND (st.matches > 0 OR st.ai_matches > 0))::int AS players,
+      (SELECT coalesce(sum(st.play_seconds), 0) FROM game_stats st WHERE st.game_id = g.id)::bigint AS "playSeconds",
+      (SELECT coalesce(max(st.rating), 0) FROM game_stats st WHERE st.game_id = g.id AND st.matches > 0)::int AS "topRating"
+      FROM games g ORDER BY g.slug`)).rows;
     return { items: rows };
   });
   void G;
