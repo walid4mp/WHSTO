@@ -17,16 +17,20 @@ export function Avatar({ src, name, size = 40, online }: { src?: string | null; 
 export function Verified({ type }: { type?: string | null }) {
   return type ? <span style={{ color: "var(--blue)", display: "inline-flex" }} title={type}><Icon name="verified" size={16} /></span> : null;
 }
-export function UserLine({ u, sub, size = 40 }: { u: { username: string; displayName: string; avatarUrl?: string | null; verifiedType?: string | null; online?: boolean }; sub?: ReactNode; size?: number }) {
-  return (
-    <Link to={`/u/${u.username}`} className="row-2 grow" style={{ minWidth: 0 }}>
+/** سطر مستخدم. link=false داخل الأزرار: الرابط داخل زر غير صالح، والضغط عليه ينقل إلى الملف بدل تنفيذ الزر */
+export function UserLine({ u, sub, size = 40, link = true }: { u: { username: string; displayName: string; avatarUrl?: string | null; verifiedType?: string | null; online?: boolean }; sub?: ReactNode; size?: number; link?: boolean }) {
+  const body = (
+    <>
       <Avatar src={u.avatarUrl} name={u.displayName} size={size} online={u.online} />
       <span className="grow">
         <span className="row bold ellipsis">{u.displayName}<Verified type={u.verifiedType} /></span>
         <span className="muted small ellipsis" style={{ display: "block" }}>{sub ?? `@${u.username}`}</span>
       </span>
-    </Link>
+    </>
   );
+  return link
+    ? <Link to={`/u/${u.username}`} className="row-2 grow" style={{ minWidth: 0 }}>{body}</Link>
+    : <span className="row-2 grow" style={{ minWidth: 0 }}>{body}</span>;
 }
 export const Spinner = () => <span className="spinner" role="status" aria-label="loading" />;
 export function Loading({ lines = 3 }: { lines?: number }) {

@@ -418,7 +418,7 @@ function Verifications({ can }: { can: (p: Perm) => boolean }) {
       <Head title={t("admin.verification")} />
       <Tabs value={status} onChange={setStatus} items={[["pending", t("settings.verStatus.pending")], ["needs_info", t("settings.verStatus.needs_info")], ["approved", t("settings.verStatus.approved")], ["rejected", t("settings.verStatus.rejected")]]} />
       <Async s={s}>{(d) => d.items.length === 0 ? <Empty icon="verified" title={t("common.empty")} /> : (
-        <div className="stack-1">{d.items.map(({ v, user }) => <button key={v.id} className="card row between" style={{ cursor: "pointer", color: "inherit", textAlign: "start" }} onClick={() => setOpen(v.id)}><UserLine u={user} size={32} sub={`${t(`settings.verCat.${v.category}`)} · ${v.legalName} · ${v.country}`} /><span className="xs faint">{fmtDate(v.createdAt, locale)}</span></button>)}</div>
+        <div className="stack-1">{d.items.map(({ v, user }) => <button key={v.id} className="card row between" style={{ cursor: "pointer", color: "inherit", textAlign: "start" }} onClick={() => setOpen(v.id)}><UserLine u={user} size={32} link={false} sub={`${t(`settings.verCat.${v.category}`)} · ${v.legalName} · ${v.country}`} /><span className="xs faint">{fmtDate(v.createdAt, locale)}</span></button>)}</div>
       )}</Async>
       {open && <VerificationDetail id={open} can={can} onClose={() => { setOpen(null); s.reload(); }} />}
     </>

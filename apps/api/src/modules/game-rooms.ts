@@ -19,7 +19,7 @@ import { hasEngine, metaFor } from "../lib/game-engines.js";
 import { activeSessionIds, forfeitSeat, loadMatch, markReturned, pauseMatch, playerOffline, resumeMatch, substituteSeat } from "../lib/match.js";
 import {
   MOD_PERMS, can, canViewRoom, closeRoom, dequeue, enqueue, evictFromRoom, isMember, listRoomsFor, loadRoom, maybeAutoStart, memberOf, moveInQueue, newCode,
-  normalizeSettings, presenceJoin, presenceLeave, pushRoom, requireOwner, requirePerm, respondPartner, settingsOf, snapshot, startRoomMatch, zRoomSettings,
+  type AdminLocks, normalizeSettings, presenceJoin, presenceLeave, pushRoom, requireOwner, requirePerm, respondPartner, settingsOf, snapshot, startRoomMatch, zRoomSettings,
   type Room,
 } from "../lib/game-rooms.js";
 import { assertNotGameBanned } from "./games.js";
@@ -284,6 +284,10 @@ export default async function gameRoomRoutes(app: FastifyInstance) {
     const want = { ...(b.settings ?? {}) };
     // المالك وحده يحدد المدير البديل وسياسته
     if (r.ownerId !== uid) { delete want.successorId; delete want.successorPolicy; }
+    // ما قفلته إدارة المنصة لا يغيّره المالك ولا المشرفون
+    const locks = cur.adminLocks ?? {};
+    const blocked = (Object.keys(locks) as Array<keyof AdminLocks>).filter((k) => k in want && want[k] !== locks[k]);
+    if (blocked.length) throw new AppError(403, "admin_locked", "Locked by platform admins", { keys: blocked });
     if (want.successorId && !isMember(await memberOf(r.id, want.successorId))) throw badRequest("successor_not_member");
     if ((want.mode && want.mode !== cur.mode) || (want.seats && want.seats !== cur.seats)) { if (await sessionInRoom(r.id)) throw conflict("match_in_progress"); }
     const settings = normalizeSettings(g.slug, want, cur);
@@ -543,10 +547,12 @@ export default async function gameRoomRoutes(app: FastifyInstance) {
     if (!isMember(m) && !(r.isPublic && settingsOf(r).spectators === "everyone")) throw forbidden("members_only");
     if (m?.chatMutedUntil && m.chatMutedUntil > new Date()) throw forbidden("chat_muted");
     const st = settingsOf(r);
-    const mod = r.ownerId === uid || m?.role === "moderator";
+    // إذا قفلت الإدارة سياسة الدردشة فلا استثناء للمالك والمشرفين
+    const locked = !!st.adminLocks?.chat;
+    const mod = !locked && (r.ownerId === uid || m?.role === "moderator");
     const [gm] = await db.select({ settings: schema.games.settings }).from(schema.games).where(eq(schema.games.id, r.gameId));
     if ((gm?.settings as { chat?: boolean } | undefined)?.chat === false) throw forbidden("chat_off");
-    if (st.chat === "off" && !mod) throw forbidden("chat_off");
+    if (st.chat === "off" && !mod) throw forbidden(locked ? "chat_locked" : "chat_off");
     if (st.chat === "players_during_match" && !mod && (await sessionInRoom(r.id)) && !(await isPlayerNow(r.id, uid))) throw forbidden("chat_players_only");
   }
   app.post("/game-rooms/:id/messages", { preHandler: requireVerified, config: { rateLimit: { max: 20, timeWindow: "10 seconds" } } }, async (req) => {

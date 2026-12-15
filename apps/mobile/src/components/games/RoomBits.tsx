@@ -109,14 +109,15 @@ export function Choice<T extends string>({ label, value, options, onChange, disa
     </View>
   );
 }
-export function Toggle({ label, value, onChange }: { label: string; value: boolean; onChange: (v: boolean) => void }) {
+export function Toggle({ label, value, onChange, disabled }: { label: string; value: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
   return (
-    <Row style={{ justifyContent: "space-between", minHeight: 44 }}>
+    <Row style={{ justifyContent: "space-between", minHeight: 44, opacity: disabled ? 0.5 : 1 }}>
       <Txt variant="small" style={{ flex: 1 }}>{label}</Txt>
-      <Switch value={value} onValueChange={onChange} accessibilityLabel={label} trackColor={{ true: C.purple, false: C.surface3 }} thumbColor="#fff" />
+      <Switch value={value} disabled={disabled} onValueChange={onChange} accessibilityLabel={label} trackColor={{ true: C.purple, false: C.surface3 }} thumbColor="#fff" />
     </Row>
   );
 }
+const LOCK_LABELS = { chat: "gr.chatSetting", voice: "gr.voiceSetting", spectators: "gr.spectatorsSetting", gifts: "gr.giftsSetting" } as const;
 /** رقم ضمن حدود بزري زيادة ونقصان (أسهل من لوحة المفاتيح على الهاتف) */
 export function Stepper({ label, value, min, max, step = 1, onChange, disabled }: { label: string; value: number; min: number; max: number; step?: number; onChange: (v: number) => void; disabled?: boolean }) {
   const btn = (txt: string, next: number, off: boolean, a11y: string) => (
@@ -139,14 +140,19 @@ export function Stepper({ label, value, min, max, step = 1, onChange, disabled }
 
 /** حقول إعدادات الغرفة (للإنشاء والتعديل). lockShape: لا يتغير النمط وعدد اللاعبين أثناء مباراة */
 export function RoomSettingsFields({ game, value, onChange, lockShape, owner, members }: { game: GameInfo; value: RoomSettings; onChange: (v: RoomSettings) => void; lockShape?: boolean; owner?: boolean; members?: UserCard[] }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [adv, setAdv] = useState(false);
   const set = <K extends keyof RoomSettings>(k: K, v: RoomSettings[K]) => onChange({ ...value, [k]: v });
   const modes = game.meta?.modes ?? ["1v1"];
   const range = game.meta?.seats[value.mode] ?? [2, 2];
   const levels = game.features?.aiLevels ?? AI_LEVELS;
+  // ما قفلته إدارة المنصة يظهر معطّلاً مع ملاحظة (والخادم يرفض تغييره على أي حال)
+  const locks = value.adminLocks ?? {};
+  const locked = (Object.keys(LOCK_LABELS) as Array<keyof typeof LOCK_LABELS>).filter((k) => locks[k] !== undefined);
+  const lk = (k: keyof typeof LOCK_LABELS, l: string) => (locks[k] !== undefined ? `${l} · ${t("gr.lockedByAdmin")}` : l);
   return (
     <View style={{ gap: S(1.5) }}>
+      {locked.length > 0 && <Notice kind="info" text={t("gr.adminLockedNote", { list: locked.map((k) => t(LOCK_LABELS[k])).join(locale === "ar" ? "، " : ", ") })} />}
       {modes.length > 1 && <Choice label={t("gr.mode")} value={value.mode} disabled={lockShape} options={modes.map((m) => [m, t(`gr.modes.${m}`)])}
         onChange={(m) => { const r = game.meta?.seats[m] ?? [2, 2]; onChange({ ...value, mode: m, seats: Math.min(r[1], Math.max(r[0], value.seats)) }); }} />}
       {range[0] !== range[1] && <Stepper label={t("gr.seats")} value={value.seats} min={range[0]} max={range[1]} disabled={lockShape} onChange={(v) => set("seats", v)} />}
@@ -158,12 +164,12 @@ export function RoomSettingsFields({ game, value, onChange, lockShape, owner, me
       {adv && (
         <View style={{ gap: S(1.5) }}>
           <Choice label={t("gr.queueJoin")} value={value.queueJoin} options={(["both", "single", "pair"] as const).map((k) => [k, t(`gr.queueJoins.${k}`)])} onChange={(v) => onChange({ ...value, queueJoin: v, allowPartners: v !== "single" })} />
-          <Choice label={t("gr.spectatorsSetting")} value={value.spectators} options={(["everyone", "members", "off"] as const).map((k) => [k, t(`gr.spectatorPolicies.${k}`)])} onChange={(v) => set("spectators", v)} />
+          <Choice label={lk("spectators", t("gr.spectatorsSetting"))} disabled={locks.spectators !== undefined} value={value.spectators} options={(["everyone", "members", "off"] as const).map((k) => [k, t(`gr.spectatorPolicies.${k}`)])} onChange={(v) => set("spectators", v)} />
           <Stepper label={t("gr.maxSpectators")} value={value.maxSpectators} min={0} max={500} step={10} onChange={(v) => set("maxSpectators", v)} />
-          <Choice label={t("gr.chatSetting")} value={value.chat} options={(["everyone", "players_during_match", "off"] as const).map((k) => [k, t(`gr.chatPolicies.${k}`)])} onChange={(v) => set("chat", v)} />
-          <Choice label={t("gr.voiceSetting")} value={value.voice} options={(["approval", "open", "friends", "off"] as const).map((k) => [k, t(`gr.voicePolicies.${k}`)])} onChange={(v) => set("voice", v)} />
+          <Choice label={lk("chat", t("gr.chatSetting"))} disabled={locks.chat !== undefined} value={value.chat} options={(["everyone", "players_during_match", "off"] as const).map((k) => [k, t(`gr.chatPolicies.${k}`)])} onChange={(v) => set("chat", v)} />
+          <Choice label={lk("voice", t("gr.voiceSetting"))} disabled={locks.voice !== undefined} value={value.voice} options={(["approval", "open", "friends", "off"] as const).map((k) => [k, t(`gr.voicePolicies.${k}`)])} onChange={(v) => set("voice", v)} />
           <Toggle label={t("gr.spectatorsCanSpeak")} value={value.spectatorsCanSpeak} onChange={(v) => set("spectatorsCanSpeak", v)} />
-          <Toggle label={t("gr.giftsSetting")} value={value.gifts} onChange={(v) => set("gifts", v)} />
+          <Toggle label={lk("gifts", t("gr.giftsSetting"))} disabled={locks.gifts !== undefined} value={value.gifts} onChange={(v) => set("gifts", v)} />
           <Toggle label={t("gr.effectsSetting")} value={value.effects} onChange={(v) => set("effects", v)} />
           {game.features?.ai && <>
             <Toggle label={t("gr.aiFill")} value={value.aiFill} onChange={(v) => set("aiFill", v)} />

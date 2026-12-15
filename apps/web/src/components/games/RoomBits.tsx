@@ -89,20 +89,26 @@ const DEFAULTS: Omit<RoomSettings, "mode" | "seats"> = {
 function Choice<T extends string>({ label, value, options, onChange, disabled }: { label: string; value: T; options: Array<[T, string]>; onChange: (v: T) => void; disabled?: boolean }) {
   return <Field label={label}><select className="input" value={value} disabled={disabled} onChange={(e) => onChange(e.target.value as T)}>{options.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>;
 }
-function Toggle({ label, value, onChange }: { label: string; value: boolean; onChange: (v: boolean) => void }) {
-  return <label className="row between small" style={{ cursor: "pointer" }}><span>{label}</span><input type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} /></label>;
+function Toggle({ label, value, onChange, disabled }: { label: string; value: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
+  return <label className="row between small" style={{ cursor: disabled ? "not-allowed" : "pointer" }}><span>{label}</span><input type="checkbox" checked={value} disabled={disabled} onChange={(e) => onChange(e.target.checked)} /></label>;
 }
+const LOCK_LABELS = { chat: "gr.chatSetting", voice: "gr.voiceSetting", spectators: "gr.spectatorsSetting", gifts: "gr.giftsSetting" } as const;
 
 /** حقول إعدادات الغرفة (للإنشاء والتعديل). lockShape: لا يتغير النمط وعدد اللاعبين أثناء مباراة */
 export function RoomSettingsFields({ game, value, onChange, lockShape, owner, members }: { game: GameInfo; value: RoomSettings; onChange: (v: RoomSettings) => void; lockShape?: boolean; owner?: boolean; members?: Card[] }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [adv, setAdv] = useState(false);
   const set = <K extends keyof RoomSettings>(k: K, v: RoomSettings[K]) => onChange({ ...value, [k]: v });
   const modes = game.meta?.modes ?? ["1v1"];
   const range = game.meta?.seats[value.mode] ?? [2, 2];
   const levels = game.features?.aiLevels ?? AI_LEVELS;
+  // ما قفلته إدارة المنصة يظهر معطّلاً مع ملاحظة (والخادم يرفض تغييره على أي حال)
+  const locks = value.adminLocks ?? {};
+  const locked = (Object.keys(LOCK_LABELS) as Array<keyof typeof LOCK_LABELS>).filter((k) => locks[k] !== undefined);
+  const lk = (k: keyof typeof LOCK_LABELS, l: string) => (locks[k] !== undefined ? `${l} · ${t("gr.lockedByAdmin")}` : l);
   return (
     <div className="stack">
+      {locked.length > 0 && <div className="alert alert-info small" role="note"><Icon name="lock" size={14} /> {t("gr.adminLockedNote", { list: locked.map((k) => t(LOCK_LABELS[k])).join(locale === "ar" ? "، " : ", ") })}</div>}
       {modes.length > 1 && <Choice label={t("gr.mode")} value={value.mode} disabled={lockShape} options={modes.map((m) => [m, t(`gr.modes.${m}`)])} onChange={(m) => { const r = game.meta?.seats[m] ?? [2, 2]; onChange({ ...value, mode: m, seats: Math.min(r[1], Math.max(r[0], value.seats)) }); }} />}
       {range[0] !== range[1] && <Field label={t("gr.seats")}><input className="input" type="number" min={range[0]} max={range[1]} value={value.seats} disabled={lockShape} onChange={(e) => set("seats", Math.min(range[1], Math.max(range[0], Number(e.target.value) || range[0])))} /></Field>}
       {lockShape && <p className="xs muted">{t("gr.lockedDuringMatch")}</p>}
@@ -113,12 +119,12 @@ export function RoomSettingsFields({ game, value, onChange, lockShape, owner, me
       {adv && (
         <div className="stack">
           <Choice label={t("gr.queueJoin")} value={value.queueJoin} options={(["both", "single", "pair"] as const).map((k) => [k, t(`gr.queueJoins.${k}`)])} onChange={(v) => onChange({ ...value, queueJoin: v, allowPartners: v !== "single" })} />
-          <Choice label={t("gr.spectatorsSetting")} value={value.spectators} options={(["everyone", "members", "off"] as const).map((k) => [k, t(`gr.spectatorPolicies.${k}`)])} onChange={(v) => set("spectators", v)} />
+          <Choice label={lk("spectators", t("gr.spectatorsSetting"))} disabled={locks.spectators !== undefined} value={value.spectators} options={(["everyone", "members", "off"] as const).map((k) => [k, t(`gr.spectatorPolicies.${k}`)])} onChange={(v) => set("spectators", v)} />
           <Field label={t("gr.maxSpectators")}><input className="input" type="number" min={0} max={500} value={value.maxSpectators} onChange={(e) => set("maxSpectators", Math.min(500, Math.max(0, Number(e.target.value) || 0)))} /></Field>
-          <Choice label={t("gr.chatSetting")} value={value.chat} options={(["everyone", "players_during_match", "off"] as const).map((k) => [k, t(`gr.chatPolicies.${k}`)])} onChange={(v) => set("chat", v)} />
-          <Choice label={t("gr.voiceSetting")} value={value.voice} options={(["approval", "open", "friends", "off"] as const).map((k) => [k, t(`gr.voicePolicies.${k}`)])} onChange={(v) => set("voice", v)} />
+          <Choice label={lk("chat", t("gr.chatSetting"))} disabled={locks.chat !== undefined} value={value.chat} options={(["everyone", "players_during_match", "off"] as const).map((k) => [k, t(`gr.chatPolicies.${k}`)])} onChange={(v) => set("chat", v)} />
+          <Choice label={lk("voice", t("gr.voiceSetting"))} disabled={locks.voice !== undefined} value={value.voice} options={(["approval", "open", "friends", "off"] as const).map((k) => [k, t(`gr.voicePolicies.${k}`)])} onChange={(v) => set("voice", v)} />
           <Toggle label={t("gr.spectatorsCanSpeak")} value={value.spectatorsCanSpeak} onChange={(v) => set("spectatorsCanSpeak", v)} />
-          <Toggle label={t("gr.giftsSetting")} value={value.gifts} onChange={(v) => set("gifts", v)} />
+          <Toggle label={lk("gifts", t("gr.giftsSetting"))} disabled={locks.gifts !== undefined} value={value.gifts} onChange={(v) => set("gifts", v)} />
           <Toggle label={t("gr.effectsSetting")} value={value.effects} onChange={(v) => set("effects", v)} />
           {game.features?.ai && <>
             <Toggle label={t("gr.aiFill")} value={value.aiFill} onChange={(v) => set("aiFill", v)} />

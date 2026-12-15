@@ -545,6 +545,36 @@ describe("نظام الألعاب الموحد", () => {
     expect((await api("GET", "/admin/games/sessions", { token: sup.token })).status).toBe(403);
   });
 
+  it("19ب: قيود الإدارة على الغرفة تسري على المالك ولا يرفعها إلا الإدارة", async () => {
+    const owner = await makeUser(), admin = await makeUser(), sup = await makeUser();
+    await db.update(schema.users).set({ adminRole: "moderator" }).where(eq(schema.users.id, admin.id));
+    await db.update(schema.users).set({ adminRole: "support" }).where(eq(schema.users.id, sup.id));
+    const { room: r } = await makeRoom(owner, "tictactoe", {}, true);
+    const say = (body: string) => api("POST", `/game-rooms/${r.id}/messages`, { token: owner.token, body: { kind: "text", body } });
+    expect((await say("قبل القيد")).status).toBe(200);
+    // الدعم لا يملك صلاحية التحكم، والطلب الفارغ مرفوض
+    expect((await api("POST", `/admin/games/rooms/${r.id}/controls`, { token: sup.token, body: { chat: "off" } })).status).toBe(403);
+    expect((await api("POST", `/admin/games/rooms/${r.id}/controls`, { token: admin.token, body: {} })).status).toBe(400);
+    expect((await api("POST", `/admin/games/rooms/${r.id}/controls`, { token: admin.token, body: { chat: "off", gifts: false } })).status).toBe(200);
+    // المالك نفسه لا يكتب، ولا يغيّر القيمة المقفلة، ويغيّر غيرها مع بقاء القيد
+    expect((await say("أثناء القيد")).body.error.code).toBe("chat_locked");
+    const undo = await api("PATCH", `/game-rooms/${r.id}`, { token: owner.token, body: { settings: { chat: "everyone" } } });
+    expect(undo.status).toBe(403);
+    expect(undo.body.error.code).toBe("admin_locked");
+    expect(undo.body.error.details.keys).toEqual(["chat"]);
+    expect((await api("PATCH", `/game-rooms/${r.id}`, { token: owner.token, body: { settings: { maxSpectators: 40, adminLocks: {} } } })).status).toBe(200);
+    const st = (await room(owner, r.id)).body.room.settings;
+    expect(st).toMatchObject({ chat: "off", gifts: false, maxSpectators: 40, adminLocks: { chat: "off", gifts: false } });
+    expect((await api("GET", `/admin/games/events?type=admin_locked`, { token: admin.token })).body.items.some((e: any) => e.roomId === r.id)).toBe(true);
+    // رفع القيود يعيد الإعداد للمالك
+    expect((await api("POST", `/admin/games/rooms/${r.id}/controls`, { token: admin.token, body: { unlock: true } })).status).toBe(200);
+    expect((await room(owner, r.id)).body.room.settings.adminLocks).toBeUndefined();
+    expect((await api("PATCH", `/game-rooms/${r.id}`, { token: owner.token, body: { settings: { chat: "everyone" } } })).status).toBe(200);
+    expect((await say("بعد رفع القيد")).status).toBe(200);
+    const acts = await db.select({ action: schema.auditLogs.action }).from(schema.auditLogs).where(eq(schema.auditLogs.targetId, r.id));
+    expect(acts.map((a) => a.action).sort()).toEqual(["game_room.controls", "game_room.unlock"]);
+  });
+
   it("20: قائمة الألعاب تعرض قدرات كل لعبة وإعدادات الإدارة", async () => {
     const items = (await api("GET", "/games")).body.items as any[];
     const by = (slug: string) => items.find((g) => g.slug === slug);

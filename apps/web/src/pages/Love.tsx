@@ -72,7 +72,7 @@ function AskModal({ onClose, onDone }: { onClose: () => void; onDone: () => void
         <p className="small muted">{t("love.requestHint")}</p>
         <Field label={t("games.opponent")}><input className="input" value={q} onChange={(e) => setQ(e.target.value)} autoFocus /></Field>
         {err && <div className="alert alert-error">{err}</div>}
-        {items.map((u) => <button key={u.id} className="card row between" style={{ cursor: "pointer", color: "inherit", textAlign: "start" }} onClick={() => send(u)}><UserLine u={u} size={32} /><Icon name="heart" size={18} /></button>)}
+        {items.map((u) => <button key={u.id} className="card row between" style={{ cursor: "pointer", color: "inherit", textAlign: "start" }} onClick={() => send(u)}><UserLine u={u} size={32} link={false} /><Icon name="heart" size={18} /></button>)}
       </div>
     </Modal>
   );

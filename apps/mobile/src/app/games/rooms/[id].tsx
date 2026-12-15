@@ -602,7 +602,7 @@ function ChatPanel({ ctx, onFocusInput }: { ctx: Ctx; onFocusInput: () => void }
           </>}
         </ScrollView>
       </Card>
-      {muted ? <Notice kind="info" text={t("gr.chatMuted")} /> : st.chat === "off" && !ctx.can("mute") ? <Notice kind="info" text={t("errors.chat_off")} /> : <>
+      {muted ? <Notice kind="info" text={t("gr.chatMuted")} /> : st.chat === "off" && st.adminLocks?.chat ? <Notice kind="info" text={t("errors.chat_locked")} /> : st.chat === "off" && !ctx.can("mute") ? <Notice kind="info" text={t("errors.chat_off")} /> : <>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: S(0.75) }} keyboardShouldPersistTaps="handled">
           {QUICK.map((k) => <Chip key={k} label={t(`gr.quick.${k}`)} onPress={busy ? undefined : () => post("quick", k)} />)}
         </ScrollView>

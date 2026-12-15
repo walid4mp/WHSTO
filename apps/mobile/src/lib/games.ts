@@ -91,7 +91,10 @@ export type RoomSettings = {
   chat: "everyone" | "players_during_match" | "off"; voice: "off" | "approval" | "open" | "friends"; spectatorsCanSpeak: boolean;
   gifts: boolean; effects: boolean; aiFill: boolean; aiLevel: AiLevel; aiMax: number; reconnectSec: number; absence: "forfeit" | "ai" | "wait";
   successorId: string | null; successorPolicy: "moderator" | "oldest_member" | "none";
+  /** قيود فرضتها إدارة المنصة: تسري على الجميع ولا يغيّرها المالك */
+  adminLocks?: AdminLocks;
 };
+export type AdminLocks = Partial<Pick<RoomSettings, "chat" | "voice" | "spectators" | "gifts">>;
 export const ROTATIONS: Rotation[] = ["winner_stays", "loser_spectates", "rotate_all", "seniority", "manual"];
 export const MOD_PERMS = ["requests", "spectators", "queue", "mute", "kick", "mic", "manage"] as const;
 export type ModPerm = (typeof MOD_PERMS)[number];

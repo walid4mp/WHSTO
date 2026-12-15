@@ -524,7 +524,7 @@ function ChatPanel({ ctx }: { ctx: Ctx }) {
           ))}
         </>}
       </div>
-      {muted ? <div className="alert alert-info">{t("gr.chatMuted")}</div> : st.chat === "off" && !ctx.can("mute") ? <div className="alert alert-info">{t("errors.chat_off")}</div> : <>
+      {muted ? <div className="alert alert-info">{t("gr.chatMuted")}</div> : st.chat === "off" && st.adminLocks?.chat ? <div className="alert alert-info">{t("errors.chat_locked")}</div> : st.chat === "off" && !ctx.can("mute") ? <div className="alert alert-info">{t("errors.chat_off")}</div> : <>
         <div className="row" style={{ gap: 4, overflowX: "auto", paddingBottom: 2 }}>
           {QUICK.map((k) => <button key={k} className="chip" style={{ flex: "none" }} disabled={busy} onClick={() => post("quick", k)}>{t(`gr.quick.${k}`)}</button>)}
         </div>

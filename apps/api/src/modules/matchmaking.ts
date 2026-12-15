@@ -15,7 +15,7 @@ import { adminAudit as audit } from "../lib/audit.js";
 import { hasEngine, seatRange, defaultMode, type GameMode } from "../lib/game-engines.js";
 import { AI_LEVELS } from "../lib/game-ai.js";
 import { createMatch, loadMatch, broadcastMatch, forfeitSeat, schedule, type SeatSpec } from "../lib/match.js";
-import { closeRoom, presenceRooms, presentUsers, pushRoom, snapshot } from "../lib/game-rooms.js";
+import { LOCKABLE, closeRoom, presenceRooms, presentUsers, pushRoom, settingsOf, snapshot, type AdminLocks, type RoomSettings } from "../lib/game-rooms.js";
 import { assertNotGameBanned } from "./games.js";
 
 const MM = schema.matchmakingTickets, G = schema.games, GS = schema.gameSessions;
@@ -191,13 +191,26 @@ export default async function matchmakingRoutes(app: FastifyInstance) {
   /** تحكم الإدارة بالصوت والدردشة والمشاهدة في غرفة بعينها */
   app.post("/admin/games/rooms/:id/controls", { preHandler: requirePermission("games.manage") }, async (req) => {
     const { id } = parse(idParam, req.params);
-    const b = parse(z.object({ chat: z.enum(["everyone", "players_during_match", "off"]).optional(), voice: z.enum(["off", "approval", "open", "friends"]).optional(), spectators: z.enum(["everyone", "members", "off"]).optional(), gifts: z.boolean().optional() }), req.body);
+    // كل قيمة ترسلها الإدارة تُقفل على الغرفة: تسري على الجميع ولا يغيّرها المالك. unlock يرفع كل القيود مع إبقاء القيم الحالية
+    const b = parse(z.object({
+      chat: z.enum(["everyone", "players_during_match", "off"]).optional(), voice: z.enum(["off", "approval", "open", "friends"]).optional(),
+      spectators: z.enum(["everyone", "members", "off"]).optional(), gifts: z.boolean().optional(), unlock: z.literal(true).optional(),
+    }).refine((x) => Object.keys(x).length > 0, "empty"), req.body);
     const [r] = await db.select().from(schema.gameRooms).where(eq(schema.gameRooms.id, id));
     if (!r || r.status === "closed") throw notFound();
-    await db.update(schema.gameRooms).set({ settings: { ...(r.settings as Record<string, unknown>), ...b } }).where(eq(schema.gameRooms.id, id));
-    await audit(req, "game_room.controls", "game_room", id, b);
+    const cur = settingsOf(r);
+    const set: AdminLocks = {};
+    for (const k of LOCKABLE) if (b[k] !== undefined) (set as Record<string, unknown>)[k] = b[k];
+    let next: RoomSettings;
+    if (b.unlock) { const { adminLocks: _drop, ...rest } = cur; next = { ...rest, ...set }; }
+    else next = { ...cur, ...set, adminLocks: { ...(cur.adminLocks ?? {}), ...set } };
+    await db.update(schema.gameRooms).set({ settings: next as unknown as Record<string, unknown> }).where(eq(schema.gameRooms.id, id));
+    await audit(req, b.unlock ? "game_room.unlock" : "game_room.controls", "game_room", id, b);
+    const { logEvent, roomWatchPolicy } = await import("../lib/match.js");
+    roomWatchPolicy.set(id, next.spectators);
+    await logEvent({ roomId: id, actorId: me(req).id, type: b.unlock ? "admin_unlocked" : "admin_locked", data: { ...set } });
     await pushRoom(id);
-    return { ok: true };
+    return { ok: true, settings: next };
   });
   app.post("/admin/games/sessions/:id/end", { preHandler: requirePermission("games.manage") }, async (req) => {
     const { id } = parse(idParam, req.params);

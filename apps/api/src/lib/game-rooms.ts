@@ -46,7 +46,11 @@ export const zRoomSettings = z.object({
   successorId: z.string().uuid().nullable(),
   successorPolicy: z.enum(["moderator", "oldest_member", "none"]),
 });
-export type RoomSettings = z.infer<typeof zRoomSettings>;
+type BaseRoomSettings = z.infer<typeof zRoomSettings>;
+/** إعدادات تستطيع إدارة المنصة قفلها على غرفة: القيمة المقفلة تسري على الجميع (المالك والمشرفون أيضاً) ولا يغيّرها المالك حتى ترفعها الإدارة */
+export const LOCKABLE = ["chat", "voice", "spectators", "gifts"] as const;
+export type AdminLocks = Partial<Pick<BaseRoomSettings, (typeof LOCKABLE)[number]>>;
+export type RoomSettings = BaseRoomSettings & { adminLocks?: AdminLocks };
 const DEFAULTS: Omit<RoomSettings, "mode" | "seats"> = {
   rotation: "winner_stays", allowPartners: true, queueJoin: "both", autoStart: true, joinPolicy: "request", spectators: "everyone", maxSpectators: 100,
   chat: "everyone", voice: "approval", spectatorsCanSpeak: false, gifts: true, effects: true, aiFill: false, aiLevel: "medium", aiMax: 1,
@@ -60,9 +64,12 @@ export function normalizeSettings(slug: string, input: Partial<RoomSettings>, pr
   const mode: GameMode = merged.mode && meta.modes.includes(merged.mode) ? merged.mode : meta.modes[0];
   const range = seatRange(slug, mode)!;
   const seats = Math.max(range[0], Math.min(range[1], merged.seats ?? range[1]));
-  const out = zRoomSettings.parse({ ...merged, mode, seats });
+  const out: RoomSettings = zRoomSettings.parse({ ...merged, mode, seats });
   if (mode !== "2v2") out.allowPartners = false;
   if (!meta.ai) out.aiFill = false;
+  // قيود الإدارة لا تأتي من مدخلات المالك (يحذفها التحقق)، وتبقى قيمها نافذة مهما تغيّر غيرها
+  const locks = prev?.adminLocks;
+  if (locks && Object.keys(locks).length) Object.assign(out, locks, { adminLocks: locks });
   return out;
 }
 export const settingsOf = (r: Room): RoomSettings => r.settings as unknown as RoomSettings;
