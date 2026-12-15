@@ -14,6 +14,8 @@ import { fmtNum, timeAgo } from "@whsto/i18n";
 import { C, FONT, R, S, glow } from "../lib/theme";
 import { ActionSheet, Avatar, Button, Chip, Row, Txt, Verified, useToast, type SheetAction } from "./ui";
 import { Icon } from "./Icon";
+import { Appear, Burst, DoubleTapLike, Pop, Pressy } from "./motion";
+import { haptic } from "../lib/motion";
 
 export type Post = Record<string, any>;
 type MediaItem = { id: string; kind: string; status: string; urls: Record<string, string>; width?: number | null; height?: number | null; alt?: string | null };
@@ -38,7 +40,7 @@ export function VideoBlock({ m, height, autoPlay = false, loop = false, contentF
   return <VideoView player={player} style={{ width: "100%", height, backgroundColor: "#000" }} contentFit={contentFit} nativeControls={!autoPlay} />;
 }
 
-function Media({ media }: { media: MediaItem[] }) {
+function Media({ media, onDoubleTap }: { media: MediaItem[]; onDoubleTap?: () => void }) {
   const styles = useStyles();
   const { t } = useI18n();
   const { width } = useWindowDimensions();
@@ -50,7 +52,9 @@ function Media({ media }: { media: MediaItem[] }) {
         if (m.status !== "ready") return <View key={m.id} style={[styles.mediaBox, { height: 160 }]}><Txt variant="muted">{t("feed.processing")}</Txt></View>;
         const ratio = m.width && m.height ? Math.min(Math.max(m.height / m.width, 0.5), 1.25) : 1;
         if (m.kind === "video") return <View key={m.id} style={styles.mediaBox}><VideoBlock m={m} height={w * ratio} /></View>;
-        return <Image key={m.id} source={{ uri: abs(m.urls.md ?? m.urls.lg ?? Object.values(m.urls)[0]) }} style={[styles.mediaBox, { height: w * ratio }]} contentFit="cover" accessibilityLabel={m.alt ?? ""} transition={150} />;
+        const img = <Image key={m.id} source={{ uri: abs(m.urls.md ?? m.urls.lg ?? Object.values(m.urls)[0]) }} style={[styles.mediaBox, { height: w * ratio }]} contentFit="cover" accessibilityLabel={m.alt ?? ""} transition={150} />;
+        // النقر المزدوج على الصورة يُعجب بالمنشور (ولا يلغي إعجاباً موجوداً)
+        return onDoubleTap ? <DoubleTapLike key={m.id} onDoubleTap={onDoubleTap}>{img}</DoubleTapLike> : img;
       })}
     </View>
   );
@@ -89,14 +93,26 @@ function Poll({ post, onChange }: { post: Post; onChange: (p: Post) => void }) {
   );
 }
 
-function Action({ icon, count, on, onPress, onLongPress, label, fill, emoji }: { icon: string; count?: number; on?: boolean; onPress?: () => void; onLongPress?: () => void; label: string; fill?: boolean; emoji?: string }) {
+function Action({ icon, count, on, onPress, onLongPress, label, fill, emoji, burst }: { icon: string; count?: number; on?: boolean; onPress?: () => void; onLongPress?: () => void; label: string; fill?: boolean; emoji?: string; burst?: number }) {
   const styles = useStyles();
   const { locale } = useI18n();
-  return (
-    <Pressable onPress={onPress} onLongPress={onLongPress} delayLongPress={300} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: !!on }} hitSlop={6} style={styles.act}>
-      {emoji ? <Text style={{ fontSize: 19 }}>{emoji}</Text> : <Icon name={icon} size={20} color={on ? C.violet : C.muted} fill={fill} />}
+  const body = (
+    <>
+      <View>
+        <Pop active={!!on}>
+          {emoji ? <Text style={{ fontSize: 19 }}>{emoji}</Text> : <Icon name={icon} size={20} color={on ? C.violet : C.muted} fill={fill} />}
+        </Pop>
+        {burst !== undefined && <Burst trigger={burst} color={C.pink} />}
+      </View>
       {count !== undefined && <Text style={{ color: on ? C.violet : C.muted, fontSize: 13, fontFamily: FONT.medium }}>{fmtNum(count, locale)}</Text>}
-    </Pressable>
+    </>
+  );
+  // عدّاد للعرض فقط (المشاهدات) لا يتصرف كزر
+  if (!onPress && !onLongPress) return <View accessible accessibilityLabel={`${label} ${count ?? ""}`} style={styles.act}>{body}</View>;
+  return (
+    <Pressy onPress={onPress} onLongPress={onLongPress} delayLongPress={300} accessibilityRole="button" accessibilityLabel={label} aria-selected={!!on} hitSlop={6} style={styles.act} scaleTo={0.86}>
+      {body}
+    </Pressy>
   );
 }
 
@@ -157,7 +173,9 @@ function PostCardInner({ post: initial, onRemoved }: { post: Post; onRemoved?: (
     const delta = (type ? 1 : 0) - (liked ? 1 : 0);
     return optimistic({ viewer: { ...post.viewer, reaction: type }, counts: { ...post.counts, likes: post.counts.likes + delta } }, () => api(`/posts/${realId}/react`, type ? { body: { type } } : { method: "DELETE" }));
   };
-  const like = () => react(liked ? null : "like");
+  const [burst, setBurst] = useState(0);
+  const like = () => { if (!liked) { setBurst((b) => b + 1); haptic.light(); } return react(liked ? null : "like"); };
+  const likeFromMedia = () => { if (!liked) { setBurst((b) => b + 1); react("like"); } };
   const save = () => optimistic({ viewer: { ...post.viewer, bookmarked: !post.viewer?.bookmarked } }, () => api(`/posts/${realId}/bookmark`, { method: post.viewer?.bookmarked ? "DELETE" : "POST" }));
   const repost = () => optimistic({ viewer: { ...post.viewer, reposted: !post.viewer?.reposted }, counts: { ...post.counts, reposts: post.counts.reposts + (post.viewer?.reposted ? -1 : 1) } }, () => api(`/posts/${realId}/repost`, { method: post.viewer?.reposted ? "DELETE" : "POST" }));
   const share = async () => {
@@ -198,10 +216,10 @@ function PostCardInner({ post: initial, onRemoved }: { post: Post; onRemoved?: (
       {post.headline && <Txt variant="bold">{post.headline}</Txt>}
       {post.body ? <RichText text={post.body} /> : null}
       {post.poll && <Poll post={post} onChange={setPost} />}
-      <Media media={post.media} />
+      <Media media={post.media} onDoubleTap={post.counts && user ? likeFromMedia : undefined} />
       {post.counts && (
         <Row style={{ justifyContent: "space-between" }}>
-          <Action icon="heart" emoji={reaction && reaction !== "like" ? currentEmoji : undefined} count={post.counts.likes} on={liked} fill={liked} onPress={like} onLongPress={() => setPicker(true)} label={t("feed.like")} />
+          <Action icon="heart" emoji={reaction && reaction !== "like" ? currentEmoji : undefined} count={post.counts.likes} on={liked} fill={liked} onPress={like} onLongPress={() => { haptic.select(); setPicker(true); }} label={t("feed.like")} burst={burst} />
           <Action icon="comment" count={post.counts.comments} onPress={() => router.push(`/post/${realId}`)} label={t("feed.comment")} />
           <Action icon="repost" count={post.counts.reposts} on={post.viewer?.reposted} onPress={repost} label={t("feed.repost")} />
           <Action icon="eye" count={post.counts.views} label={t("feed.views")} />
@@ -210,14 +228,18 @@ function PostCardInner({ post: initial, onRemoved }: { post: Post; onRemoved?: (
         </Row>
       )}
       {picker && (
-        <View style={{ position: "absolute", bottom: 56, start: S(1), flexDirection: "row", gap: 4, backgroundColor: C.surface2, borderRadius: R.pill, paddingHorizontal: S(1), paddingVertical: 6, borderWidth: 1, borderColor: C.border, ...glow(C.purple, 16, 0.35) }}>
-          {REACTIONS.map((r) => (
-            <Pressable key={r.type} onPress={() => react(r.type)} accessibilityRole="button" accessibilityLabel={r.type} hitSlop={4} style={{ padding: 2, transform: [{ scale: reaction === r.type ? 1.25 : 1 }] }}>
-              <Text style={{ fontSize: 26 }}>{r.emoji}</Text>
-            </Pressable>
-          ))}
-          <Pressable onPress={() => setPicker(false)} accessibilityRole="button" accessibilityLabel={t("common.close")} style={{ justifyContent: "center", paddingHorizontal: 4 }}><Icon name="x" size={16} color={C.muted} /></Pressable>
-        </View>
+        <Appear kind="zoom" style={{ position: "absolute", bottom: 56, start: S(1) }}>
+          <View style={{ flexDirection: "row", gap: 4, backgroundColor: C.surface2, borderRadius: R.pill, paddingHorizontal: S(1), paddingVertical: 6, borderWidth: 1, borderColor: C.border, ...glow(C.purple, 16, 0.35) }}>
+            {REACTIONS.map((r, i) => (
+              <Appear key={r.type} index={i} kind="zoom">
+                <Pressy onPress={() => { if (r.type !== reaction) setBurst((b) => b + 1); haptic.select(); react(r.type); }} accessibilityRole="button" accessibilityLabel={r.type} hitSlop={4} scaleTo={0.8}>
+                  <View style={{ padding: 2, transform: [{ scale: reaction === r.type ? 1.25 : 1 }] }}><Text style={{ fontSize: 26 }}>{r.emoji}</Text></View>
+                </Pressy>
+              </Appear>
+            ))}
+            <Pressable onPress={() => setPicker(false)} accessibilityRole="button" accessibilityLabel={t("common.close")} style={{ justifyContent: "center", paddingHorizontal: 4 }}><Icon name="x" size={16} color={C.muted} /></Pressable>
+          </View>
+        </Appear>
       )}
       <ActionSheet visible={menu === "main"} onClose={() => setMenu(null)} title={t("postMenu.options")} actions={mainActions} />
       <ActionSheet visible={menu === "report"} onClose={() => setMenu(null)} title={t("report.title")} actions={REPORT_REASONS.map((r) => ({ label: t(`report.reasons.${r}`), onPress: () => report(r) }))} />

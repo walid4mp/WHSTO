@@ -8,6 +8,7 @@ import { useI18n } from "../lib/i18n";
 import { C, G, S } from "../lib/theme";
 import { Avatar, Skeleton, Txt } from "./ui";
 import { Icon } from "./Icon";
+import { Appear, Pressy } from "./motion";
 
 export type Story = Record<string, any> & { id: string; type: "image" | "video" | "text"; seen: boolean; createdAt: string };
 export type StoryGroup = { author: { id: string; username: string; displayName: string; avatarUrl: string | null; verifiedType?: string | null }; stories: Story[]; hasUnseen: boolean; isSelf: boolean };
@@ -42,11 +43,14 @@ export function StoriesRow() {
   useFocusEffect(load);
   const mine = groups?.find((g) => g.isSelf);
   const others = groups?.filter((g) => !g.isSelf) ?? [];
-  const bubble = (key: string, label: string, onPress: () => void, avatar: ReactNode) => (
-    <Pressable key={key} onPress={onPress} accessibilityRole="button" accessibilityLabel={label} style={{ alignItems: "center", width: 74, gap: 6 }}>
-      {avatar}
-      <Txt variant="faint" numberOfLines={1} style={{ color: C.text, maxWidth: 72 }}>{label}</Txt>
-    </Pressable>
+  // فقاعات القصص تظهر بتكبير متتابع وحلقة غير المشاهدة تدور دورة واحدة (انظر Avatar)
+  const bubble = (key: string, label: string, onPress: () => void, avatar: ReactNode, index = 0) => (
+    <Appear key={key} index={index} kind="zoom">
+      <Pressy onPress={onPress} accessibilityRole="button" accessibilityLabel={label} scaleTo={0.92} style={{ alignItems: "center", width: 74, gap: 6 }}>
+        {avatar}
+        <Txt variant="faint" numberOfLines={1} style={{ color: C.text, maxWidth: 72 }}>{label}</Txt>
+      </Pressy>
+    </Appear>
   );
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ direction: rtl ? "rtl" : "ltr", flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: S(1.5), paddingVertical: S(1), gap: S(0.5) }}>
@@ -62,7 +66,7 @@ export function StoriesRow() {
       ))}
       {groups === null
         ? [0, 1, 2, 3].map((i) => <View key={i} style={{ alignItems: "center", width: 74, gap: 6 }}><Skeleton width={64} height={64} radius={32} /><Skeleton width={48} height={10} /></View>)
-        : others.map((g) => bubble(g.author.id, g.author.displayName, () => router.push(`/story/${g.author.id}`), <Avatar uri={g.author.avatarUrl} name={g.author.displayName} size={64} ring={g.hasUnseen ? "story" : "seen"} />))}
+        : others.map((g, i) => bubble(g.author.id, g.author.displayName, () => router.push(`/story/${g.author.id}`), <Avatar uri={g.author.avatarUrl} name={g.author.displayName} size={64} ring={g.hasUnseen ? "story" : "seen"} />, i + 1))}
     </ScrollView>
   );
 }

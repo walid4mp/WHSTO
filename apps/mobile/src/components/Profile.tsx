@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from "react";
-import { FlatList, Pressable, Share, View, useWindowDimensions } from "react-native";
+import { Share, View, useWindowDimensions } from "react-native";
+import Animated, { Extrapolation, interpolate, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
-import { router } from "expo-router";
+import { router, useIsFocused } from "expo-router";
 import { api, abs } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useI18n } from "../lib/i18n";
@@ -13,6 +14,8 @@ import { WEB_URL } from "../lib/config";
 import { fmtNum } from "@whsto/i18n";
 import { ActionSheet, Avatar, Button, Empty, ErrorState, IconButton, Loading, Row, Tabs, Txt, Verified, VipBadge, useToast, type SheetAction } from "./ui";
 import { Icon } from "./Icon";
+import { Appear, Aurora, Pressy } from "./motion";
+import { useMotion } from "../lib/motion";
 import type { Post } from "./Post";
 import { C, FONT, G, R, S, glow } from "../lib/theme";
 
@@ -39,6 +42,19 @@ export function ProfileView({ username, header }: { username: string; header?: R
   const p = s.data?.profile;
   const posts = useAsync(() => (p?.id && p.canSeeContent ? api<{ items: Post[] }>(`/users/${p.id}/posts`, { query: { type: tab } }) : Promise.resolve({ items: [] as Post[] })), [p?.id, p?.canSeeContent, tab]);
   const [busy, setBusy] = useState(false);
+  // إن تعذّر تحميل صورة الغلاف نعرض تدرّج الهوية بدل مساحة رمادية فارغة
+  const [failedCover, setFailedCover] = useState<string | null>(null);
+  // عمق الغلاف (Parallax): يتحرك الغلاف بنصف سرعة التمرير ويتكبّر عند السحب للأسفل؛ يتوقف عند تقليل الحركة
+  const { reduced } = useMotion();
+  const focused = useIsFocused();
+  const scrollY = useSharedValue(0);
+  const onScroll = useAnimatedScrollHandler((e) => { scrollY.value = e.contentOffset.y; });
+  const coverStyle = useAnimatedStyle(() => (reduced ? {} : {
+    transform: [
+      { translateY: interpolate(scrollY.value, [-120, 0, COVER_H], [-60, 0, COVER_H * 0.45], Extrapolation.CLAMP) },
+      { scale: interpolate(scrollY.value, [-120, 0], [1.3, 1], Extrapolation.CLAMP) },
+    ],
+  }));
   const act = async (fn: () => Promise<unknown>, done?: string) => { setBusy(true); try { await fn(); await s.reload(); if (done) toast(done); } catch (e) { toast(errorText(e, t)); } finally { setBusy(false); } };
   const message = () => act(async () => { const r = await api<{ conversation: { id: string } }>("/conversations", { body: { type: "direct", userIds: [p!.id] } }); router.push(`/chat/${r.conversation.id}`); });
   const share = () => Share.share({ message: `${WEB_URL}/u/${p!.username}` }).catch(() => {});
@@ -59,10 +75,12 @@ export function ProfileView({ username, header }: { username: string; header?: R
   const head = (
     <View>
       {/* الغلاف: صورة المستخدم أو تدرّج الهوية */}
-      <View style={{ height: COVER_H, backgroundColor: C.surface2 }}>
-        {p.coverUrl
-          ? <Image source={{ uri: abs(p.coverUrl) }} style={{ width: "100%", height: "100%" }} contentFit="cover" accessibilityLabel={t("profile.cover")} />
-          : <LinearGradient colors={G.brand} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ flex: 1 }} />}
+      <View style={{ height: COVER_H, backgroundColor: C.surface2, overflow: "hidden" }}>
+        <Animated.View testID="profile-cover" style={[{ flex: 1 }, coverStyle]}>
+          {p.coverUrl && failedCover !== p.coverUrl
+            ? <Image source={{ uri: abs(p.coverUrl) }} style={{ width: "100%", height: "100%" }} contentFit="cover" accessibilityLabel={t("profile.cover")} onError={() => setFailedCover(p.coverUrl ?? null)} />
+            : <LinearGradient colors={G.brand} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ flex: 1 }}><Aurora running={focused} colors={["#FFFFFF", C.violet, C.gold]} intensity={0.7} /></LinearGradient>}
+        </Animated.View>
         <LinearGradient colors={["transparent", C.bg]} style={{ position: "absolute", start: 0, end: 0, bottom: 0, height: 70 }} />
         <Row style={{ position: "absolute", top: S(1), start: S(1), end: S(1), justifyContent: "space-between", direction: rtl ? "rtl" : "ltr" }}>
           <View>{header}</View>
@@ -71,12 +89,14 @@ export function ProfileView({ username, header }: { username: string; header?: R
       </View>
       <View style={{ paddingHorizontal: S(2), gap: S(1.5), marginTop: -48 }}>
         <Row style={{ alignItems: "flex-end", justifyContent: "space-between" }}>
-          <View style={{ borderRadius: 60, padding: 3, backgroundColor: C.bg, ...glow(p.isVip ? C.gold : C.purple, 18, 0.5) }}>
-            <Avatar uri={p.avatarUrl} name={p.displayName} size={96} ring={p.isVip ? "vip" : undefined} online={p.online === true} />
-          </View>
+          <Appear kind="zoom">
+            <View style={{ borderRadius: 60, padding: 3, backgroundColor: C.bg, ...glow(p.isVip ? C.gold : C.purple, 18, 0.5) }}>
+              <Avatar uri={p.avatarUrl} name={p.displayName} size={96} ring={p.isVip ? "vip" : undefined} online={p.online === true} />
+            </View>
+          </Appear>
           {self && <Button small kind="secondary" icon="edit" title={t("profile.editProfile")} onPress={() => router.push("/edit-profile")} />}
         </Row>
-        <View style={{ gap: 4 }}>
+        <Appear index={1} style={{ gap: 4 }}>
           <Row gap={0.75} style={{ flexWrap: "wrap" }}>
             <Txt variant="h2" style={{ fontSize: 22 }}>{p.displayName}</Txt>
             <Verified type={p.verifiedType} size={18} />
@@ -85,7 +105,8 @@ export function ProfileView({ username, header }: { username: string; header?: R
           <Txt variant="muted"><Txt variant="muted">{"⁨@"}{p.username}{"⁩"}</Txt> · {t("profile.level")} {p.level}</Txt>
           {!!p.bio && <Txt>{p.bio}</Txt>}
           {!!p.website && <Txt style={{ color: C.blue }}>{String(p.website).replace(/^https?:\/\//, "")}</Txt>}
-        </View>
+        </Appear>
+        <Appear index={2}>
         <Row style={{ backgroundColor: C.surface, borderRadius: R.lg, paddingVertical: S(1.5), borderWidth: 1, borderColor: C.border }} gap={0}>
           <Stat n={p.postCount} label={t("profile.posts")} />
           <View style={{ width: 1, alignSelf: "stretch", backgroundColor: C.border }} />
@@ -93,6 +114,7 @@ export function ProfileView({ username, header }: { username: string; header?: R
           <View style={{ width: 1, alignSelf: "stretch", backgroundColor: C.border }} />
           <Stat n={p.followingCount} label={t("profile.following")} />
         </Row>
+        </Appear>
         {self ? (
           <Row>
             <Button small kind="secondary" icon="share" title={t("profile.share")} onPress={share} style={{ flex: 1 }} />
@@ -122,7 +144,9 @@ export function ProfileView({ username, header }: { username: string; header?: R
   );
   if (!p.canSeeContent) return <View style={{ flex: 1 }}>{head}<Empty icon="lock" title={t("profile.privateAccount")} sub={t("profile.privateSub")} /></View>;
   return (
-    <FlatList
+    <Animated.FlatList
+      onScroll={onScroll}
+      scrollEventThrottle={16}
       data={posts.data?.items ?? []}
       keyExtractor={(x) => x.id}
       numColumns={3}
@@ -132,16 +156,18 @@ export function ProfileView({ username, header }: { username: string; header?: R
       onRefresh={() => { s.reload(); posts.reload(); }}
       refreshing={false}
       ListEmptyComponent={posts.loading ? <Loading /> : posts.error ? <ErrorState error={posts.error} onRetry={posts.reload} /> : <Empty icon="image" title={t("profile.noPosts")} />}
-      renderItem={({ item }) => {
+      renderItem={({ item, index }) => {
         const m = item.media?.[0];
         const thumb = m?.urls?.poster ?? m?.urls?.sm ?? m?.urls?.md;
         return (
-          <Pressable onPress={() => router.push(`/post/${item.postId ?? item.id}`)} accessibilityRole="button" accessibilityLabel={item.body?.slice(0, 60) || t("profile.posts")}
+          <Appear index={index} kind="zoom">
+          <Pressy onPress={() => router.push(`/post/${item.postId ?? item.id}`)} accessibilityRole="button" accessibilityLabel={item.body?.slice(0, 60) || t("profile.posts")} scaleTo={0.95}
             style={{ width: cell, height: cell, backgroundColor: C.surface, borderRadius: R.sm, overflow: "hidden", justifyContent: "center", padding: thumb ? 0 : S(1), borderWidth: thumb ? 0 : 1, borderColor: C.border }}>
             {thumb ? <Image source={{ uri: abs(thumb) }} style={{ width: "100%", height: "100%" }} contentFit="cover" /> : <Txt variant="small" numberOfLines={5}>{item.body || item.poll?.question || ""}</Txt>}
             {m?.kind === "video" && <View style={{ position: "absolute", top: 6, end: 6 }}><Icon name="reels" size={16} color="#fff" /></View>}
             {(item.media?.length ?? 0) > 1 && <View style={{ position: "absolute", top: 6, start: 6 }}><Icon name="layers" size={16} color="#fff" /></View>}
-          </Pressable>
+          </Pressy>
+          </Appear>
         );
       }}
     />

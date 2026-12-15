@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Animated, Easing, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type ScrollViewInstance } from "react-native";
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type ScrollViewInstance } from "react-native";
 import { Image } from "expo-image";
 import { router, useLocalSearchParams, usePreventRemove } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -16,6 +16,7 @@ import { useAsync } from "../../lib/useAsync";
 import { useRtc, type RtcPeer } from "../../lib/useRtc";
 import { C, FONT, G, R, S } from "../../lib/theme";
 import { ActionSheet, Avatar, Button, Empty, ErrorState, Field, Gradient, Loading, Row, Sheet, Txt, useToast, type SheetAction } from "../../components/ui";
+import { FloatUp, useFx } from "../../components/motion";
 import { Icon } from "../../components/Icon";
 import { GiftPicker, giftIcon } from "../../components/Gifts";
 import { RoundBtn } from "../../components/Calls";
@@ -39,6 +40,7 @@ export default function LiveScreen() {
   const { t, locale, rtl } = useI18n();
   const { user } = useAuth();
   const toast = useToast();
+  const fx = useFx();
   const ins = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const s = useAsync(() => api<{ live: LiveT }>(`/live/${id}`), [id]);
@@ -119,6 +121,8 @@ export default function LiveScreen() {
     const onA = (p: { liveId: string; text: string | null }) => { if (p.liveId === id) setAnnouncement(p.text); };
     const onG = (p: GiftEvt) => {
       setGiftFeed((x) => [...x.slice(-3), { id: p.id, icon: p.gift.iconUrl, text: `${p.sender.displayName} · ${L(p.gift.name)} ×${p.quantity}` }]);
+      // تأثير الهدية الكبير وسط الشاشة لكل الحاضرين (يصل الحدث للمرسل أيضاً فلا يُعرض مرتين)
+      fx.gift({ icon: giftIcon(p.gift.iconUrl), title: `${p.sender.displayName} · ${L(p.gift.name)} ×${p.quantity}` });
       setTimeout(() => setGiftFeed((x) => x.filter((g) => g.id !== p.id)), 6000);
     };
     // تغيّر الأدوار: دعوة ضيف، إنهاء ظهوره (الخادم يقطع اتصاله كناشر فيعود مشاهداً)، تعيين مشرف، حظر
@@ -364,15 +368,7 @@ function GuestTile({ peer, person, mirror, onPress }: { peer: RtcPeer; person?: 
 }
 
 function FloatingHeart({ x, onDone }: { x: number; onDone: () => void }) {
-  const [v] = useState(() => new Animated.Value(0));
-  useEffect(() => {
-    Animated.timing(v, { toValue: 1, duration: 2200, easing: Easing.out(Easing.quad), useNativeDriver: true }).start(onDone);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  return (
-    <Animated.Text style={{ position: "absolute", bottom: 0, end: x, fontSize: 30, opacity: v.interpolate({ inputRange: [0, 0.7, 1], outputRange: [1, 1, 0] }), transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [0, -240] }) }, { scale: v.interpolate({ inputRange: [0, 0.15, 1], outputRange: [0.5, 1.2, 1] }) }] }}>
-      ❤️
-    </Animated.Text>
-  );
+  return <FloatUp distance={240} duration={2200} style={{ bottom: 0, end: x }} onDone={onDone}><Text style={{ fontSize: 30 }}>❤️</Text></FloatUp>;
 }
 
 /** قائمة المشاهدين للمضيف والمشرفين؛ النقر على مشاهد يفتح الإجراءات المسموحة له */

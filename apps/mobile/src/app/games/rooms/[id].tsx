@@ -4,7 +4,7 @@
  * عبر قناة الغرفة، ويُعاد الاشتراك وقراءة الحالة بعد عودة الاتصال (ومنها العودة من الخلفية).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Animated, Easing, Pressable, ScrollView, Text, View, type ScrollViewInstance } from "react-native";
+import { Pressable, ScrollView, Text, View, type ScrollViewInstance } from "react-native";
 import { Image } from "expo-image";
 import * as Clipboard from "expo-clipboard";
 import { router, useLocalSearchParams } from "expo-router";
@@ -21,6 +21,7 @@ import { useRtc } from "../../../lib/useRtc";
 import { MOD_PERMS, loadGames, useLocalized, useNow, type Card as UserCard, type MatchView, type ModPerm, type RoomFor, type RoomMember, type RoomMessage, type RoomSettings, type RoomSnapshot } from "../../../lib/games";
 import { C, F, FONT, R, S } from "../../../lib/theme";
 import { ActionSheet, Avatar, Button, Card, Chip, Empty, ErrorState, Field, Header, IconButton, Loading, Notice, Row, Screen, Sheet, Txt, useToast, type SheetAction } from "../../../components/ui";
+import { FloatUp } from "../../../components/motion";
 import { Icon } from "../../../components/Icon";
 import { GiftPicker, giftIcon, type Gift } from "../../../components/Gifts";
 import { ActionBar, MatchBoard, useMatch } from "../../../components/games/MatchBoard";
@@ -295,15 +296,11 @@ function SubstituteSheet({ ctx, seat, v, onClose }: { ctx: Ctx; seat: number; v:
 
 type Floating = { key: number; emoji?: string; icon?: string; x: number; label?: string };
 function Floater({ item }: { item: Floating }) {
-  const [v] = useState(() => new Animated.Value(0));
-  useEffect(() => { Animated.timing(v, { toValue: 1, duration: 2400, easing: Easing.out(Easing.quad), useNativeDriver: true }).start(); }, [v]);
   return (
-    <Animated.View pointerEvents="none" testID="float-item"
-      style={{ position: "absolute", bottom: 44, left: `${item.x}%`, alignItems: "center", opacity: v.interpolate({ inputRange: [0, 0.75, 1], outputRange: [1, 1, 0] }),
-        transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [0, -190] }) }, { scale: v.interpolate({ inputRange: [0, 0.15, 1], outputRange: [0.6, 1.2, 1] }) }] }}>
+    <FloatUp testID="float-item" distance={190} duration={2400} sway={6} style={{ bottom: 44, left: `${item.x}%` }}>
       {item.emoji ? <Text style={{ fontSize: 34 }}>{item.emoji}</Text> : <Image source={{ uri: giftIcon(item.icon) }} style={{ width: 48, height: 48 }} contentFit="contain" />}
       {item.label ? <Text style={{ color: C.text, fontFamily: FONT.semibold, fontSize: F.xs }}>{item.label}</Text> : null}
-    </Animated.View>
+    </FloatUp>
   );
 }
 

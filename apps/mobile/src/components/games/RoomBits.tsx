@@ -148,7 +148,7 @@ export function RoomSettingsFields({ game, value, onChange, lockShape, owner, me
   const levels = game.features?.aiLevels ?? AI_LEVELS;
   // ما قفلته إدارة المنصة يظهر معطّلاً مع ملاحظة (والخادم يرفض تغييره على أي حال)
   const locks = value.adminLocks ?? {};
-  const locked = (Object.keys(LOCK_LABELS) as Array<keyof typeof LOCK_LABELS>).filter((k) => locks[k] !== undefined);
+  const locked = (Object.keys(LOCK_LABELS) as (keyof typeof LOCK_LABELS)[]).filter((k) => locks[k] !== undefined);
   const lk = (k: keyof typeof LOCK_LABELS, l: string) => (locks[k] !== undefined ? `${l} · ${t("gr.lockedByAdmin")}` : l);
   return (
     <View style={{ gap: S(1.5) }}>

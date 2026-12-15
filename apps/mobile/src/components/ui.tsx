@@ -1,5 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Animated, Easing, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions, type PressableProps, type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewProps, type ViewStyle } from "react-native";
+import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react";
+import { ActivityIndicator, Animated, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type PressableProps, type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewProps, type ViewStyle } from "react-native";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -8,6 +8,8 @@ import { useI18n } from "../lib/i18n";
 import { errorText } from "../lib/errors";
 import { abs } from "../lib/api";
 import { Icon } from "./Icon";
+import { Appear, Pressy, Shimmer, Spin, Spinner } from "./motion";
+import { useMotion } from "../lib/motion";
 
 /* ───────────── النصوص ───────────── */
 type TxtVariant = "body" | "muted" | "faint" | "title" | "h1" | "h2" | "small" | "bold" | "label";
@@ -35,7 +37,7 @@ export function Gradient({ colors = G.primary, style, children, horizontal = tru
 
 /* ───────────── الأزرار ───────────── */
 type BtnKind = "primary" | "secondary" | "ghost" | "danger" | "gold" | "blue" | "plain";
-export function Button({ title, kind = "primary", loading, icon, style, small, disabled, full, ...p }: Omit<PressableProps, "style"> & { title: string; kind?: BtnKind; loading?: boolean; icon?: string; style?: StyleProp<ViewStyle>; small?: boolean; full?: boolean }) {
+export function Button({ title, kind = "primary", loading, icon, style, small, disabled, full, ...p }: Omit<PressableProps, "style" | "children"> & { title: string; kind?: BtnKind; loading?: boolean; icon?: string; style?: StyleProp<ViewStyle>; small?: boolean; full?: boolean }) {
   const off = disabled || loading;
   const h = small ? 38 : 52;
   const grad = kind === "primary" ? G.primary : kind === "gold" ? G.gold : kind === "blue" ? G.brand : null;
@@ -48,25 +50,26 @@ export function Button({ title, kind = "primary", loading, icon, style, small, d
   );
   const shape: ViewStyle = { height: h, borderRadius: R.pill, paddingHorizontal: small ? S(2) : S(3), alignItems: "center", justifyContent: "center", alignSelf: full ? "stretch" : undefined };
   return (
-    <Pressable accessibilityRole="button" accessibilityState={{ disabled: !!off, busy: !!loading }} disabled={off} {...p}
-      style={({ pressed }) => [{ borderRadius: R.pill, opacity: off ? 0.5 : 1, transform: [{ scale: pressed ? 0.97 : 1 }] }, grad && !off ? glow(kind === "gold" ? C.gold : C.glow, small ? 10 : 16, 0.4) : null, style]}>
+    <Pressy accessibilityRole="button" accessibilityState={{ disabled: !!off, busy: !!loading }} disabled={off} scaleTo={0.97} {...p}
+      style={[{ borderRadius: R.pill, opacity: off ? 0.5 : 1 }, grad && !off ? glow(kind === "gold" ? C.gold : C.glow, small ? 10 : 16, 0.4) : null, style]}>
       {grad
         ? <Gradient colors={grad} style={shape}>{content}</Gradient>
         : <View style={[shape, kind === "secondary" && { backgroundColor: C.surface2, borderWidth: 1, borderColor: C.border }, kind === "danger" && { backgroundColor: C.dangerSoft, borderWidth: 1, borderColor: hexA(C.danger, 0.4) }, kind === "ghost" && { backgroundColor: C.purpleSoft }]}>{content}</View>}
-    </Pressable>
+    </Pressy>
   );
 }
 
 export function IconButton({ name, onPress, label, color, size = 22, fill, badge, filled, disabled }: { name: string; onPress?: () => void; label: string; color?: string; size?: number; fill?: boolean; badge?: number; filled?: boolean; disabled?: boolean }) {
   const { rtl } = useI18n();
   return (
-    <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }} hitSlop={6}
-      style={({ pressed }) => [{ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", opacity: disabled ? 0.4 : 1 }, filled && { backgroundColor: C.surface2, borderWidth: 1, borderColor: C.border }, pressed && { backgroundColor: C.surface3 }]}>
+    <Pressy onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }} hitSlop={6} scaleTo={0.86}
+      pressedBg={[filled ? C.surface2 : hexA(C.surface3, 0), C.surface3]}
+      style={[{ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", opacity: disabled ? 0.4 : 1 }, filled && { backgroundColor: C.surface2, borderWidth: 1, borderColor: C.border }]}>
       <Icon name={name} size={size} color={color ?? C.text} fill={fill} flip={rtl && (name === "arrow" || name === "send")} />
       {!!badge && <View style={{ position: "absolute", top: 4, end: 2, minWidth: 18, height: 18, borderRadius: 9, backgroundColor: C.pink, alignItems: "center", justifyContent: "center", paddingHorizontal: 4, borderWidth: 2, borderColor: C.bg }}>
         <Text style={{ color: "#fff", fontSize: 10, fontFamily: FONT.bold }}>{badge > 99 ? "99+" : badge}</Text>
       </View>}
-    </Pressable>
+    </Pressy>
   );
 }
 
@@ -103,6 +106,18 @@ export function Avatar({ uri, name, size = 40, ring, online }: { uri?: string | 
   if (!ring) return <View>{inner}{dot}</View>;
   const pad = size > 48 ? 3 : 2;
   const colors = ring === "live" ? G.live : ring === "vip" ? G.gold : ring === "seen" ? ([C.surface3, C.surface3] as const) : G.ring;
+  // حلقة القصة غير المشاهدة تدور دورة واحدة عند ظهورها، وحلقة البث المباشر تدور بضع دورات ثم تهدأ (حفاظاً على البطارية)
+  if (ring === "story" || ring === "live") return (
+    <View>
+      <View style={{ padding: pad, borderRadius: 999 }}>
+        <Spin style={StyleSheet.absoluteFill} duration={ring === "live" ? 2400 : 1100} iterations={ring === "live" ? 3 : 1} easing={ring === "live" ? "linear" : "ease-out"}>
+          <Gradient colors={colors} style={{ flex: 1, borderRadius: 999 }} />
+        </Spin>
+        <View style={{ padding: pad, borderRadius: 999, backgroundColor: C.bg }}>{inner}</View>
+      </View>
+      {dot}
+    </View>
+  );
   return (
     <View>
       <Gradient colors={colors} style={{ padding: pad, borderRadius: 999 }}>
@@ -139,28 +154,34 @@ export function Chip({ label, active, onPress, icon }: { label: string; active?:
     </Row>
   );
   return (
-    <Pressable onPress={onPress} accessibilityRole="tab" accessibilityState={{ selected: !!active }} aria-selected={!!active} style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}>
-      {active ? <Gradient colors={G.primary} style={{ borderRadius: R.pill }}>{body}</Gradient> : <View style={{ borderRadius: R.pill, backgroundColor: C.surface2, borderWidth: 1, borderColor: C.border }}>{body}</View>}
-    </Pressable>
+    <Pressy onPress={onPress} accessibilityRole="tab" accessibilityState={{ selected: !!active }} aria-selected={!!active} scaleTo={0.94} haptics={onPress && !active ? "select" : undefined}>
+      {active ? <Appear kind="fade"><Gradient colors={G.primary} style={{ borderRadius: R.pill }}>{body}</Gradient></Appear> : <View style={{ borderRadius: R.pill, backgroundColor: C.surface2, borderWidth: 1, borderColor: C.border }}>{body}</View>}
+    </Pressy>
   );
 }
 
 /* ───────────── حالات موحّدة: تحميل / هيكل / فارغ / خطأ ───────────── */
 export function Loading({ label }: { label?: string }) {
   const { t } = useI18n();
-  return <View style={stateBox} accessibilityLiveRegion="polite"><ActivityIndicator color={C.violet} size="large" /><Txt variant="muted" style={{ textAlign: "center" }}>{label ?? t("common.loading")}</Txt></View>;
+  return <View style={stateBox} accessibilityLiveRegion="polite" accessibilityRole="progressbar"><Spinner size={40} /><Txt variant="muted" style={{ textAlign: "center" }}>{label ?? t("common.loading")}</Txt></View>;
 }
-/** هيكل تحميل نابض (بدل شاشة فارغة أثناء الجلب) */
+/** هيكل تحميل لامع (بدل شاشة فارغة أثناء الجلب) */
 export function Skeleton({ width = "100%", height = 16, radius = R.sm, style }: { width?: number | `${number}%`; height?: number; radius?: number; style?: StyleProp<ViewStyle> }) {
-  const [v] = useState(() => new Animated.Value(0.4));
-  useEffect(() => {
-    const a = Animated.loop(Animated.sequence([
-      Animated.timing(v, { toValue: 1, duration: 700, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
-      Animated.timing(v, { toValue: 0.4, duration: 700, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
-    ]));
-    a.start(); return () => a.stop();
-  }, [v]);
-  return <Animated.View style={[{ width, height, borderRadius: radius, backgroundColor: C.surface3, opacity: v }, style]} />;
+  return <Shimmer width={width} height={height} radius={radius} style={style} />;
+}
+/** هيكل قائمة (المحادثات، الإشعارات، المتابعون): صورة دائرية وسطران */
+export function ListSkeleton({ rows = 6, avatar = 48 }: { rows?: number; avatar?: number }) {
+  const { t } = useI18n();
+  return (
+    <View style={{ padding: S(2), gap: S(2) }} accessibilityRole="progressbar" accessibilityLabel={t("common.loading")}>
+      {Array.from({ length: rows }, (_, i) => (
+        <Row key={i} gap={1.5}>
+          <Skeleton width={avatar} height={avatar} radius={avatar / 2} />
+          <View style={{ flex: 1, gap: 8 }}><Skeleton width={i % 2 ? "40%" : "55%"} height={14} /><Skeleton width={i % 2 ? "75%" : "85%"} height={12} /></View>
+        </Row>
+      ))}
+    </View>
+  );
 }
 export function PostSkeleton() {
   return (
@@ -173,9 +194,11 @@ export function PostSkeleton() {
 export function Empty({ icon = "inbox", title, sub, action }: { icon?: string; title: string; sub?: string; action?: ReactNode }) {
   return (
     <View style={stateBox}>
-      <Gradient colors={[hexA(C.purple, 0.35), hexA(C.blue, 0.2)]} style={{ width: 84, height: 84, borderRadius: 42, alignItems: "center", justifyContent: "center" }}>
-        <Icon name={icon} size={34} color={C.violet} />
-      </Gradient>
+      <Appear kind="zoom">
+        <Gradient colors={[hexA(C.purple, 0.35), hexA(C.blue, 0.2)]} style={{ width: 84, height: 84, borderRadius: 42, alignItems: "center", justifyContent: "center" }}>
+          <Icon name={icon} size={34} color={C.violet} />
+        </Gradient>
+      </Appear>
       <Txt variant="title" style={{ textAlign: "center" }}>{title}</Txt>
       {sub && <Txt variant="muted" style={{ textAlign: "center", maxWidth: 320 }}>{sub}</Txt>}
       {action}
@@ -272,8 +295,9 @@ export function Sheet({ onClose, title, children, scroll = true }: { onClose: ()
   const ins = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const { t, rtl } = useI18n();
+  const { reduced } = useMotion();
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+    <Modal visible transparent animationType={reduced ? "fade" : "slide"} onRequestClose={onClose} statusBarTranslucent>
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={{ flex: 1 }}>
         <Pressable style={{ flex: 1, backgroundColor: C.overlay }} onPress={onClose} accessibilityLabel={t("common.close")} />
         <View style={{ direction: rtl ? "rtl" : "ltr", maxHeight: height * 0.88, backgroundColor: C.surface, borderTopLeftRadius: R.xl, borderTopRightRadius: R.xl, paddingTop: S(1), paddingBottom: ins.bottom + S(2), borderWidth: 1, borderColor: C.border }}>

@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
-import { FlatList, Pressable, RefreshControl, View } from "react-native";
+import { FlatList, RefreshControl, View } from "react-native";
 import { router, type Href } from "expo-router";
 import { api } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { getSocket } from "../lib/realtime";
 import { useAsync } from "../lib/useAsync";
 import { timeAgo } from "@whsto/i18n";
-import { Avatar, Button, Empty, ErrorState, Header, Loading, Screen, Tabs, Txt } from "../components/ui";
+import { Avatar, Button, Empty, ErrorState, Header, ListSkeleton, Screen, Tabs, Txt } from "../components/ui";
+import { Appear, Pressy } from "../components/motion";
 import { Icon } from "../components/Icon";
 import { C, S } from "../lib/theme";
 import { notificationHref } from "../lib/links";
@@ -30,17 +31,18 @@ export default function Notifications() {
     <Screen>
       <Header title={t("notifications.title")} onBack={() => router.back()} right={<Button small kind="plain" title={t("notifications.markAll")} onPress={markAll} />} />
       <Tabs value={tab} onChange={setTab} items={[{ key: "all", label: t("notifications.all") }, { key: "unread", label: t("notifications.unread") }]} />
-      {s.loading && !s.data ? <Loading /> : s.error && !s.data ? <ErrorState error={s.error} onRetry={s.reload} /> : (
+      {s.loading && !s.data ? <ListSkeleton avatar={44} /> : s.error && !s.data ? <ErrorState error={s.error} onRetry={s.reload} /> : (
         <FlatList
           data={s.data?.items ?? []}
           keyExtractor={(n) => n.id}
           contentContainerStyle={{ padding: S(2), gap: S(1), flexGrow: 1 }}
           refreshControl={<RefreshControl refreshing={s.loading} onRefresh={s.reload} tintColor={C.purple} />}
           ListEmptyComponent={<Empty icon="bell" title={t("notifications.empty")} />}
-          renderItem={({ item: n }) => {
+          renderItem={({ item: n, index }) => {
             const to = target(n);
             return (
-              <Pressable disabled={!to} onPress={() => to && router.push(to)} accessibilityRole={to ? "link" : "text"}
+              <Appear index={index}>
+              <Pressy disabled={!to} onPress={() => to && router.push(to)} accessibilityRole={to ? "link" : "text"} scaleTo={0.98}
                 style={{ flexDirection: "row", alignItems: "center", gap: S(1.5), padding: S(1.5), borderRadius: 12, backgroundColor: n.readAt ? C.surface : C.purple + "1A" }}>
                 {n.actor ? <Avatar uri={n.actor.avatarUrl} name={n.actor.displayName} size={44} /> : <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: C.surface2, alignItems: "center", justifyContent: "center" }}><Icon name="bell" color={C.muted} /></View>}
                 <View style={{ flex: 1 }}>
@@ -48,7 +50,8 @@ export default function Notifications() {
                   <Txt variant="faint">{timeAgo(n.createdAt, t)}</Txt>
                 </View>
                 {!n.readAt && <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: C.purple }} />}
-              </Pressable>
+              </Pressy>
+              </Appear>
             );
           }}
         />

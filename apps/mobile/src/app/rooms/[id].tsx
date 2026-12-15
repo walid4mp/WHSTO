@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Animated, Easing, Pressable, ScrollView, View, useWindowDimensions } from "react-native";
+import { Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import { Image } from "expo-image";
 import { router, useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -13,6 +13,7 @@ import { useAsync } from "../../lib/useAsync";
 import { useRtc } from "../../lib/useRtc";
 import { C, R, S, glow, hexA } from "../../lib/theme";
 import { ActionSheet, Avatar, Button, Card, Chip, Empty, ErrorState, Field, Header, IconButton, Loading, Notice, Row, Screen, Sheet, Txt, useToast, type SheetAction } from "../../components/ui";
+import { FloatUp, useFx } from "../../components/motion";
 import { Icon } from "../../components/Icon";
 import { GiftPicker, giftIcon } from "../../components/Gifts";
 import { REACTIONS, ROOM_GAMES, RoomForm, type Card as UserCard, type Member, type RoomDetail, type RoomMe, type Snap } from "../../components/rooms";
@@ -29,6 +30,7 @@ export default function RoomScreen() {
   const { t, locale } = useI18n();
   const { user } = useAuth();
   const toast = useToast();
+  const fx = useFx();
   const ins = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   // الغرفة الصوتية تبقى متصلة حين ينتقل التطبيق إلى الخلفية
@@ -87,7 +89,10 @@ export default function RoomScreen() {
   const mine = members.find((m) => m.id === myId);
   const canModerate = !!me?.isAdmin || mine?.role === "host" || mine?.role === "moderator";
   const isHost = snap?.room.hostId === myId || !!me?.isAdmin;
-  const nameOf = (uid: string) => members.find((m) => m.id === uid)?.displayName ?? "";
+  // معالجات الأحداث اللحظية تُسجَّل مرة واحدة؛ نقرأ الأعضاء من مرجع محدَّث حتى لا تظهر أسماء فارغة لمن انضم بعد تسجيلها
+  const membersRef = useRef(members);
+  useEffect(() => { membersRef.current = members; }, [members]);
+  const nameOf = (uid: string) => membersRef.current.find((m) => m.id === uid)?.displayName ?? "";
 
   useEffect(() => {
     const so = getSocket();
@@ -114,7 +119,9 @@ export default function RoomScreen() {
       setFloats((f) => [...f.slice(-14), { k, emoji: p.emoji, x: 8 + Math.random() * 78 }]);
     };
     const onGift = (p: GiftEvt & { roomId?: string }) => {
-      setGiftFeed((x) => [...x.slice(-3), { id: p.id, icon: p.gift.iconUrl, text: `${p.sender.displayName} → ${nameOf(p.receiverId)} · ${L(p.gift.name)} ×${p.quantity}` }]);
+      const to = nameOf(p.receiverId);
+      setGiftFeed((x) => [...x.slice(-3), { id: p.id, icon: p.gift.iconUrl, text: to ? `${p.sender.displayName} → ${to} · ${L(p.gift.name)} ×${p.quantity}` : `${p.sender.displayName} · ${L(p.gift.name)} ×${p.quantity}` }]);
+      fx.gift({ icon: giftIcon(p.gift.iconUrl), title: to ? `${p.sender.displayName} → ${to} ×${p.quantity}` : `${p.sender.displayName} · ${L(p.gift.name)} ×${p.quantity}` });
       setTimeout(() => setGiftFeed((x) => x.filter((g) => g.id !== p.id)), 6000);
     };
     // بعد انقطاع الاتصال: إعادة الاشتراك وتأكيد الحضور
@@ -304,15 +311,7 @@ export default function RoomScreen() {
 
 /** إيموجي يطفو للأعلى ثم يختفي (تفاعلات الغرفة لحظياً لكل الحاضرين) */
 function FloatingEmoji({ emoji, x, onDone }: { emoji: string; x: number; onDone: () => void }) {
-  const [v] = useState(() => new Animated.Value(0));
-  useEffect(() => {
-    Animated.timing(v, { toValue: 1, duration: 2400, easing: Easing.out(Easing.quad), useNativeDriver: true }).start(onDone);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  return (
-    <Animated.Text style={{ position: "absolute", bottom: 8, left: `${x}%`, fontSize: 28, opacity: v.interpolate({ inputRange: [0, 0.7, 1], outputRange: [1, 1, 0] }), transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [0, -170] }) }, { scale: v.interpolate({ inputRange: [0, 0.15, 1], outputRange: [0.6, 1.15, 1] }) }] }}>
-      {emoji}
-    </Animated.Text>
-  );
+  return <FloatUp distance={170} duration={2400} style={{ bottom: 8, left: `${x}%` }} onDone={onDone}><Text style={{ fontSize: 28 }}>{emoji}</Text></FloatUp>;
 }
 
 /** إجراءات عضو حسب الرتبة: الخادم يفرض نفس القواعد (لا إجراء على رتبة مساوية أو أعلى) */

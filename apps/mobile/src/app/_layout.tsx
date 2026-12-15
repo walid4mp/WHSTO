@@ -3,8 +3,9 @@ import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import * as SplashScreen from "expo-splash-screen";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { AuthProvider, useAuth } from "../lib/auth";
-import { I18nProvider } from "../lib/i18n";
+import { I18nProvider, useI18n } from "../lib/i18n";
 import { ToastProvider } from "../components/ui";
 import { Connecting } from "../components/Connecting";
 import { ConnectionBanner } from "../components/ConnectionBanner";
@@ -12,6 +13,8 @@ import { CallProvider } from "../components/Calls";
 import { usePushRegistration } from "../lib/push";
 import { C } from "../lib/theme";
 import { AppearanceProvider, useAppearance } from "../lib/appearance";
+import { MotionProvider, useMotion } from "../lib/motion";
+import { FxProvider } from "../components/motion";
 import { useFonts, IBMPlexSansArabic_400Regular, IBMPlexSansArabic_500Medium, IBMPlexSansArabic_600SemiBold, IBMPlexSansArabic_700Bold } from "@expo-google-fonts/ibm-plex-sans-arabic";
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -23,6 +26,11 @@ function ThemedStatusBar() {
 
 function RootNav() {
   const { user, ready, verified, connecting, connectError, retry } = useAuth();
+  const { rtl } = useI18n();
+  const { reduced } = useMotion();
+  // انتقال سينمائي بين الصفحات: الصفحة الجديدة تدخل من جهة القراءة وتنزاح السابقة قليلاً (أسلوب iOS)،
+  // وعند تقليل الحركة يصبح الانتقال تلاشياً بسيطاً
+  const pageAnim = reduced ? "fade" : rtl ? "ios_from_left" : "ios_from_right";
   const [slow, setSlow] = useState(false);
   useEffect(() => { const t = setTimeout(() => setSlow(true), 1500); return () => clearTimeout(t); }, []);
   const showConnecting = !ready && (slow || connectError);
@@ -32,7 +40,7 @@ function RootNav() {
   return (
     <>
     <CallProvider key={user?.id ?? "-"} enabled={!!user && verified}>
-    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.bg }, animation: "slide_from_right" }}>
+    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.bg }, animation: pageAnim }}>
       <Stack.Protected guard={!user}>
         <Stack.Screen name="(auth)" />
       </Stack.Protected>
@@ -59,7 +67,7 @@ function RootNav() {
         <Stack.Screen name="games/rooms/[id]" />
         <Stack.Screen name="rooms/index" />
         <Stack.Screen name="rooms/[id]" />
-        <Stack.Screen name="call/[id]" options={{ animation: "slide_from_bottom", contentStyle: { backgroundColor: "#000" } }} />
+        <Stack.Screen name="call/[id]" options={{ animation: reduced ? "fade" : "slide_from_bottom", contentStyle: { backgroundColor: "#000" } }} />
         <Stack.Screen name="live/index" />
         <Stack.Screen name="live/[id]" options={{ animation: "fade", contentStyle: { backgroundColor: "#000" } }} />
         <Stack.Screen name="hub" />
@@ -85,17 +93,23 @@ export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts({ IBMPlexSansArabic_400Regular, IBMPlexSansArabic_500Medium, IBMPlexSansArabic_600SemiBold, IBMPlexSansArabic_700Bold });
   if (!fontsLoaded && !fontError) return null;
   return (
-    <SafeAreaProvider>
-      <AppearanceProvider>
-        <I18nProvider>
-          <AuthProvider>
-            <ToastProvider>
-              <ThemedStatusBar />
-              <RootNav />
-            </ToastProvider>
-          </AuthProvider>
-        </I18nProvider>
-      </AppearanceProvider>
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        <MotionProvider>
+          <AppearanceProvider>
+            <I18nProvider>
+              <AuthProvider>
+                <ToastProvider>
+                  <FxProvider>
+                    <ThemedStatusBar />
+                    <RootNav />
+                  </FxProvider>
+                </ToastProvider>
+              </AuthProvider>
+            </I18nProvider>
+          </AppearanceProvider>
+        </MotionProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }
