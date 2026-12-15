@@ -1,6 +1,6 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db, schema } from "../db/index.js";
-import { userCard } from "./social.js";
+import { canViewPostSql, userCard } from "./social.js";
 import { mediaView } from "../modules/media.js";
 
 const P = schema.posts;
@@ -16,7 +16,8 @@ export function extractTags(text: string) {
 export async function hydratePosts(rows: PostRow[], viewerId: string | null, extra: Record<string, { reason?: string; sponsored?: unknown }> = {}) {
   if (!rows.length) return [];
   const originals = rows.filter((r) => r.repostOfId || r.quoteOfId).map((r) => (r.repostOfId ?? r.quoteOfId)!);
-  const origRows = originals.length ? await db.select().from(P).where(and(inArray(P.id, originals), eq(P.status, "published"))) : [];
+  // الأصل يُعرض داخل إعادة النشر فقط لمن يحق له رؤيته الآن (حظر، حساب خاص، تغيّر الجمهور بعد إعادة النشر)
+  const origRows = originals.length ? await db.select().from(P).where(and(inArray(P.id, originals), eq(P.status, "published"), isNull(P.deletedAt), canViewPostSql(viewerId))) : [];
   const all = [...rows, ...origRows];
   const ids = all.map((r) => r.id);
   const authorIds = [...new Set(all.map((r) => r.authorId))];
@@ -46,6 +47,7 @@ export async function hydratePosts(rows: PostRow[], viewerId: string | null, ext
       viewer: { reaction: myReacts.find((x) => x.targetId === r.id)?.type ?? null, bookmarked: myMarks.some((x) => x.postId === r.id), reposted: myReposts.some((x) => x.id === r.id) },
       allowComments: r.allowComments, allowDownload: r.allowDownload, audioTitle: r.audioTitle, captionsVtt: r.captionsVtt,
       location: r.location, isSensitive: r.isSensitive, communityId: r.communityId,
+      pinned: !!r.pinnedAt, featured: r.isFeatured,
       publishedAt: r.publishedAt, scheduledAt: r.scheduledAt, createdAt: r.createdAt, updatedAt: r.updatedAt,
     };
   };
@@ -66,4 +68,24 @@ export async function attachTags(postId: string, authorId: string, text: string,
   const ids = mentioned.map((m) => m.id).filter((id) => id !== authorId);
   if (ids.length) await tx.insert(schema.postMentions).values(ids.map((userId) => ({ postId, userId }))).onConflictDoNothing();
   return ids;
+}
+
+/**
+ * معاينة مختصرة لمنشور مُشارَك داخل محادثة، تُبنى لكل مشاهد على حدة:
+ * من لا يحق له رؤية المنشور الآن (حذف، حظر، حساب خاص، جمهور محدود) يرى «غير متاح» فقط.
+ */
+export async function postPreviews(ids: string[], viewerId: string) {
+  const out = new Map<string, Record<string, unknown>>();
+  const uniq = [...new Set(ids)];
+  if (!uniq.length) return out;
+  const rows = await db.select().from(P).where(and(inArray(P.id, uniq), eq(P.status, "published"), isNull(P.deletedAt), canViewPostSql(viewerId)));
+  for (const h of await hydratePosts(rows, viewerId)) {
+    const media = (h.media as Array<Record<string, unknown>>) ?? [];
+    out.set(h.id as string, {
+      id: h.id, type: h.type, body: String(h.body ?? "").slice(0, 300), author: h.author,
+      media: media.slice(0, 1), mediaCount: media.length, counts: { views: h.counts.views, likes: h.counts.likes },
+      unavailable: false,
+    });
+  }
+  return out;
 }

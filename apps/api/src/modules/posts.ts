@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { and, desc, eq, inArray, isNull, lt, or, sql, ne } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, lt, or, sql, ne } from "drizzle-orm";
 import { db, schema } from "../db/index.js";
 import { requireAuth, requireVerified, optionalAuth, me } from "../lib/auth.js";
 import { parse, idParam } from "../lib/validate.js";
@@ -13,8 +13,12 @@ import { hasPermission } from "../lib/rbac.js";
 import { injectSponsored } from "../lib/ads.js";
 import { moderateText } from "../lib/moderation.js";
 import { purgeLater } from "../lib/media-cleanup.js";
+import { sendDirectMessage, sendMessage } from "./messages.js";
+import { mediaView } from "./media.js";
+import type { AppError } from "../lib/errors.js";
 
 const P = schema.posts, C = schema.comments, R = schema.reactions;
+const MAX_PINNED = 3;
 const REACTIONS = ["like", "love", "haha", "wow", "sad", "angry", "fire", "clap"] as const;
 
 const createSchema = z.object({
@@ -271,13 +275,20 @@ export default async function postRoutes(app: FastifyInstance) {
 
   app.get("/users/:id/posts", { preHandler: optionalAuth }, async (req) => {
     const { id } = parse(idParam, req.params);
-    const q = parse(pageQuery.extend({ type: z.enum(["all", "media", "reel", "text"]).default("all") }), req.query);
+    const q = parse(pageQuery.extend({ type: z.enum(["all", "media", "reel", "text", "reposts"]).default("all") }), req.query);
     const uid = req.user?.id ?? null;
-    const typeFilter = q.type === "media" ? inArray(P.type, ["photo", "video"]) : q.type === "reel" ? eq(P.type, "reel") : q.type === "text" ? inArray(P.type, ["text", "poll"]) : undefined;
-    const rows = await db.select().from(P).where(and(eq(P.authorId, id), eq(P.status, "published"), isNull(P.deletedAt), isNull(P.communityId), typeFilter, canViewPostSql(uid), cursorWhere(q)))
+    // إعادة النشر المجردة (بلا نص) لها تبويب خاص، ولا تظهر في تبويب النصوص
+    const pureRepost = and(isNotNull(P.repostOfId), eq(P.body, ""));
+    const typeFilter = q.type === "media" ? inArray(P.type, ["photo", "video"]) : q.type === "reel" ? eq(P.type, "reel")
+      : q.type === "text" ? and(inArray(P.type, ["text", "poll"]), sql`NOT ${pureRepost}`) : q.type === "reposts" ? pureRepost
+      : isNull(P.pinnedAt); // «الكل»: المثبتة تُعرض مرة واحدة في الأعلى
+    const base = and(eq(P.authorId, id), eq(P.status, "published"), isNull(P.deletedAt), isNull(P.communityId), canViewPostSql(uid));
+    const rows = await db.select().from(P).where(and(base, typeFilter, cursorWhere(q)))
       .orderBy(desc(P.publishedAt), desc(P.id)).limit(q.limit + 1);
     const { rows: items, nextCursor } = pageOut(rows, q.limit);
-    return { items: await hydratePosts(items, uid), nextCursor };
+    const pinnedRows = q.type === "all" && !q.cursor
+      ? await db.select().from(P).where(and(base, isNotNull(P.pinnedAt))).orderBy(desc(P.pinnedAt)).limit(MAX_PINNED) : [];
+    return { items: await hydratePosts(items, uid), nextCursor, ...(q.type === "all" && !q.cursor ? { pinned: await hydratePosts(pinnedRows, uid) } : {}) };
   });
 
   app.get("/hashtags/:tag/posts", { preHandler: optionalAuth }, async (req) => {
@@ -453,6 +464,92 @@ export default async function postRoutes(app: FastifyInstance) {
   app.post("/posts/:id/not-interested", { preHandler: requireAuth }, async (req) => {
     const { id } = parse(idParam, req.params);
     await db.insert(schema.notInterested).values({ userId: me(req).id, postId: id }).onConflictDoNothing();
+    return { ok: true };
+  });
+
+  /**
+   * إرسال منشور أو Reel إلى أصدقاء أو مجموعات كمعاينة داخل المحادثة، مع تعليق اختياري.
+   * قواعد المراسلة المعتادة تُطبَّق لكل مستلم (الحظر، من يُسمح له بمراسلتي، طلبات المراسلة)،
+   * ونتيجة كل مستلم تُعاد على حدة. عدد المشاركات يزيد مرة واحدة لكل عملية إرسال ناجحة.
+   */
+  app.post("/posts/:id/send", { preHandler: requireVerified, config: { rateLimit: { max: 60, timeWindow: "1 hour" } } }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const b = parse(z.object({
+      userIds: z.array(z.string().uuid()).max(20).default([]),
+      conversationIds: z.array(z.string().uuid()).max(20).default([]),
+      body: z.string().trim().max(1000).optional(),
+      /** مفتاح من العميل: إعادة المحاولة لا تكرر الرسائل */
+      clientKey: z.string().regex(/^[A-Za-z0-9_-]{8,24}$/).optional(),
+    }), req.body ?? {});
+    const uid = me(req).id;
+    const users = [...new Set(b.userIds)].filter((u) => u !== uid), convs = [...new Set(b.conversationIds)];
+    if (!users.length && !convs.length) throw badRequest("no_recipients");
+    const p = await loadVisiblePost(id, uid);
+    if (p.status !== "published") throw badRequest("post_not_published");
+    const postId = p.repostOfId && !p.body ? (await loadVisiblePost(p.repostOfId, uid)).id : p.id;
+    const body = b.body || undefined;
+    const results: Array<{ userId?: string; conversationId?: string; ok: boolean; error?: string }> = [];
+    let fresh = 0;
+    const one = async (target: string, send: (clientId?: string) => Promise<{ conversationId: string }>, key: "userId" | "conversationId") => {
+      const clientId = b.clientKey ? `${b.clientKey}:${target}` : undefined;
+      try {
+        // إعادة محاولة بالمفتاح نفسه تعيد الرسالة السابقة ولا تُحتسب مشاركة جديدة
+        const [prior] = clientId ? await db.select({ id: schema.messages.id }).from(schema.messages).where(and(eq(schema.messages.senderId, uid), eq(schema.messages.clientId, clientId))) : [];
+        const m = await send(clientId);
+        if (!prior) fresh++;
+        results.push({ [key]: target, conversationId: m.conversationId, ok: true });
+      } catch (e) {
+        results.push({ [key]: target, ok: false, error: (e as AppError).code ?? "send_failed" });
+      }
+    };
+    for (const u of users) await one(u, (clientId) => sendDirectMessage(uid, u, { kind: "post_share", body, meta: { postId }, clientId }), "userId");
+    for (const c of convs) await one(c, (clientId) => sendMessage(c, uid, { kind: "post_share", body, meta: { postId }, clientId }), "conversationId");
+    const sent = results.filter((r) => r.ok).length;
+    if (fresh) await db.update(P).set({ shareCount: sql`${P.shareCount} + 1` }).where(eq(P.id, postId));
+    return { sent, results };
+  });
+
+  /**
+   * تنزيل وسائط المنشور إلى الجهاز: يُسمح فقط إذا سمح صاحب المحتوى (أو كان هو صاحبه)،
+   * ولمن يحق له رؤية المنشور. التنزيل لا يُحتسب مشاهدة.
+   */
+  app.post("/posts/:id/download", { preHandler: requireAuth, config: { rateLimit: { max: 60, timeWindow: "1 hour" } } }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const uid = me(req).id;
+    const p0 = await loadVisiblePost(id, uid);
+    const p = p0.repostOfId && !p0.body ? await loadVisiblePost(p0.repostOfId, uid) : p0;
+    if (p.authorId !== uid && !p.allowDownload) throw forbidden("download_not_allowed");
+    const rows = await db.select({ position: schema.postMedia.position, m: schema.media }).from(schema.postMedia)
+      .innerJoin(schema.media, eq(schema.media.id, schema.postMedia.mediaId)).where(eq(schema.postMedia.postId, p.id));
+    const ready = rows.filter((r) => r.m.status === "ready" && (r.m.kind === "video" || r.m.kind === "image")).sort((a, b) => a.position - b.position);
+    if (!ready.length) throw badRequest("nothing_to_download");
+    const items = ready.map(({ m }, i) => {
+      const u = mediaView(m).urls;
+      const url = m.kind === "video" ? (u.mp4 ?? u.video ?? u.original) : (u.lg ?? u.original ?? u.md);
+      const ext = m.kind === "video" ? "mp4" : (/png/.test(m.mime ?? "") ? "png" : /webp/.test(m.mime ?? "") ? "webp" : "jpg");
+      return { kind: m.kind, url, mime: m.kind === "video" ? "video/mp4" : m.mime, filename: `whsto-${p.id.slice(0, 8)}${ready.length > 1 ? `-${i + 1}` : ""}.${ext}` };
+    }).filter((x) => !!x.url);
+    if (!items.length) throw badRequest("nothing_to_download");
+    return { items };
+  });
+
+  /** تثبيت منشور أعلى الملف الشخصي (لصاحبه فقط، حتى 3 منشورات) */
+  app.post("/posts/:id/pin", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const uid = me(req).id;
+    const [p] = await db.select().from(P).where(and(eq(P.id, id), isNull(P.deletedAt)));
+    if (!p || p.authorId !== uid) throw notFound("post_not_found");
+    if (p.status !== "published" || p.communityId || (p.repostOfId && !p.body)) throw badRequest("cannot_pin");
+    if (p.pinnedAt) return { ok: true, pinnedAt: p.pinnedAt };
+    const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(P)
+      .where(and(eq(P.authorId, uid), isNotNull(P.pinnedAt), isNull(P.deletedAt), eq(P.status, "published")));
+    if (n >= MAX_PINNED) throw badRequest("pin_limit", undefined, { max: MAX_PINNED });
+    const [u] = await db.update(P).set({ pinnedAt: new Date() }).where(eq(P.id, id)).returning({ pinnedAt: P.pinnedAt });
+    return { ok: true, pinnedAt: u.pinnedAt };
+  });
+  app.delete("/posts/:id/pin", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    await db.update(P).set({ pinnedAt: null }).where(and(eq(P.id, id), eq(P.authorId, me(req).id)));
     return { ok: true };
   });
 
