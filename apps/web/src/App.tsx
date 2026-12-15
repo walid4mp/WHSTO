@@ -45,6 +45,8 @@ function SessionPending() {
   return (
     <main className="page">
       <div className="state" role="alert" aria-live="polite">
+        {/* الشعار «يتنفس» ما دامت إعادة المحاولة جارية، ويهدأ حين تتوقف */}
+        <div className={`brand-loader${connecting ? "" : " idle"}`} aria-hidden="true"><img src="/brand/whsto-icon-192.png" alt="" width={72} height={72} /></div>
         <div className="state-title">{t("mobile.connectFailed")}</div>
         <div className="small">{t("mobile.connectFailedHint")}</div>
         <button className="btn btn-primary" onClick={retry} disabled={connecting}>{connecting ? t("common.loading") : t("common.retry")}</button>

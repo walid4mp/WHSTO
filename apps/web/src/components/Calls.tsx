@@ -1,12 +1,13 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, ApiError } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { errorText } from "../lib/errors";
 import { useI18n } from "../lib/i18n";
 import { getSocket } from "../lib/realtime";
-import { Avatar, useToast } from "./ui";
+import { Avatar, Spinner, useToast } from "./ui";
 import { Icon } from "./Icon";
-import RtcRoom from "./RtcRoom";
+// مكتبة الوسائط (LiveKit) ثقيلة: تُحمَّل عند بدء مكالمة فقط لا مع أول صفحة
+const RtcRoom = lazy(() => import("./RtcRoom"));
 
 type Card = { id: string; username: string; displayName: string; avatarUrl: string | null; verifiedType?: string | null };
 type Party = Card & { state: string; screenSharing: boolean };
@@ -177,8 +178,10 @@ export function CallProvider({ children }: { children: ReactNode }) {
             </div>
             <button className="icon-btn" onClick={() => setExpanded((x) => !x)} aria-label={expanded ? t("calls.minimize") : t("calls.expand")} title={expanded ? t("calls.minimize") : t("calls.expand")}><Icon name={expanded ? "chevron" : "layers"} /></button>
           </div>
-          <RtcRoom url={active.rtc.url} token={active.rtc.token} video={active.media === "video"} people={people} onLeave={leave} leaveLabel={t("calls.hangUp")}
-            onScreenChange={(sharing) => { api(`/calls/${active.id}/screen-share`, { body: { sharing } }).catch(() => {}); }} />
+          <Suspense fallback={<div className="center" style={{ padding: 16 }}><Spinner /></div>}>
+            <RtcRoom url={active.rtc.url} token={active.rtc.token} video={active.media === "video"} people={people} onLeave={leave} leaveLabel={t("calls.hangUp")}
+              onScreenChange={(sharing) => { api(`/calls/${active.id}/screen-share`, { body: { sharing } }).catch(() => {}); }} />
+          </Suspense>
         </section>
       )}
     </CallCtx.Provider>

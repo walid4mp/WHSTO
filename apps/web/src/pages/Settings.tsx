@@ -6,6 +6,7 @@ import { useAuth } from "../lib/auth";
 import { errorText } from "../lib/errors";
 import { LOCALES, useI18n, type Locale } from "../lib/i18n";
 import { getAppearance, setAppearance, type AppearancePref } from "../lib/theme";
+import { setMotionPref, useMotion } from "../lib/motion";
 import { fmtDate } from "../lib/format";
 import { Async, Field, Tabs, useAsync, useToast } from "../components/ui";
 import { waitReady } from "../components/Composer";
@@ -39,6 +40,7 @@ function Account() {
   const setPrivate = async (v: boolean) => { try { await api("/me/profile", { method: "PATCH", body: { isPrivate: v } }); await reload(); toast(t("common.saved")); } catch (x) { toast(errorText(x, t)); } };
   const [appearance, setAppearanceState] = useState<AppearancePref>(getAppearance);
   const pickAppearance = (p: AppearancePref) => { setAppearance(p); setAppearanceState(p); };
+  const motion = useMotion();
   const setLang = async (l: Locale) => { setLocale(l); await api("/me/profile", { method: "PATCH", body: { locale: l } }).catch(() => {}); };
   const exportData = async () => {
     try {
@@ -58,6 +60,14 @@ function Account() {
         <div className="row wrap" role="radiogroup" aria-label={t("appearance.title")}>
           {(["dark", "light", "system"] as const).map((p) => <button key={p} type="button" role="radio" aria-checked={appearance === p} className={`chip${appearance === p ? " active" : ""}`} onClick={() => pickAppearance(p)}>{t(`appearance.${p}`)}</button>)}
         </div>
+      </div>
+      {/* الحركة: نفس خيار التطبيق — حسب إعداد الجهاز أو مخففة (يُحفظ في هذا المتصفح) */}
+      <div className="stack-1">
+        <span className="small muted">{t("appearance.motion")}</span>
+        <div className="row wrap" role="radiogroup" aria-label={t("appearance.motion")}>
+          {([["system", "motionSystem"], ["reduced", "motionReduced"]] as const).map(([p, k]) => <button key={p} type="button" role="radio" aria-checked={motion.pref === p} className={`chip${motion.pref === p ? " active" : ""}`} onClick={() => setMotionPref(p)}>{t(`appearance.${k}`)}</button>)}
+        </div>
+        <span className="xs faint" aria-live="polite">{motion.system ? t("appearance.motionSystemOn") : t("appearance.motionHint")}</span>
       </div>
       <Field label={t("common.language")}><select className="input" value={locale} onChange={(e) => setLang(e.target.value as Locale)}>{LOCALES.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}</select></Field>
       <Toggle label={t("settings.privateAccount")} checked={!!user?.isPrivate} onChange={setPrivate} />

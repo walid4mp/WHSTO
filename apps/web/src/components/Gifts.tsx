@@ -5,6 +5,7 @@ import { useI18n, useLocalized } from "../lib/i18n";
 import { fmtNum } from "../lib/format";
 import { Async, Modal, useAsync, useToast } from "./ui";
 import { Icon } from "./Icon";
+import { stagger } from "./motion";
 
 export type Gift = { id: string; slug: string; name: { ar: string; en: string; fr: string }; category: string; priceCoins: number; iconUrl: string; rarity: string };
 
@@ -40,8 +41,8 @@ export default function GiftPicker({ receiverId, liveId, postId, conversationId,
         <div className="row between small"><span>{t("wallet.coins")}</span><b className="row"><Icon name="coin" size={16} /> {fmtNum(balance, locale)}</b></div>
         <Async s={gifts}>{(d) => (
           <div className="grid-3" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(96px, 1fr))" }}>
-            {d.items.map((g) => (
-              <button key={g.id} className={`card gift-tile ${sel?.id === g.id ? "selected" : ""}`} onClick={() => setSel(g)} aria-pressed={sel?.id === g.id}>
+            {d.items.map((g, i) => (
+              <button key={g.id} className={`card gift-tile appear-zoom ${sel?.id === g.id ? "selected" : ""}`} style={stagger(i)} onClick={() => setSel(g)} aria-pressed={sel?.id === g.id}>
                 <img src={g.iconUrl} alt="" width={48} height={48} />
                 <span className="small ellipsis">{L(g.name)}</span>
                 <span className="xs row" style={{ justifyContent: "center" }}><Icon name="coin" size={12} /> {fmtNum(g.priceCoins, locale)}</span>

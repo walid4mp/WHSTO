@@ -9,6 +9,7 @@ import { getSocket } from "../lib/realtime";
 import { Avatar, Empty, ErrorState, Loading, Modal, Tabs, UserLine, useAsync, useToast } from "../components/ui";
 import { Icon } from "../components/Icon";
 import { useCalls } from "../components/Calls";
+import { stagger } from "../components/motion";
 import { checkFile, isCancelled, uploadReady } from "../lib/uploads";
 
 type Conv = { id: string; type: string; title: string | null; avatarUrl: string | null; unread: number; lastMessage: any; members: any[]; lastMessageAt: string | null };
@@ -172,8 +173,8 @@ export default function Messages() {
         <div className="row between" style={{ padding: 16 }}><h1 className="h2">{t("messages.title")}</h1><button className="icon-btn" onClick={() => setNewChat(true)} aria-label={t("messages.newChat")}><Icon name="plus" /></button></div>
         <div style={{ padding: "0 16px" }}><Tabs value={filter} onChange={setFilter} items={[["inbox", t("messages.inbox")], ["requests", t("messages.requests")]]} /></div>
         {list.loading && !list.data ? <div style={{ padding: 16 }}><Loading /></div> : list.error ? <ErrorState error={list.error} onRetry={list.reload} /> : !list.data?.items.length ? <Empty icon="chat" title={t("messages.empty")} sub={t("messages.emptySub")} action={<button className="btn btn-primary btn-sm" onClick={() => setNewChat(true)}>{t("messages.newChat")}</button>} /> :
-          list.data.items.map((c) => (
-            <Link key={c.id} to={`/messages/${c.id}`} className={`chat-item ${c.id === id ? "active" : ""}`}>
+          list.data.items.map((c, i) => (
+            <Link key={c.id} to={`/messages/${c.id}`} className={`chat-item appear ${c.id === id ? "active" : ""}`} style={stagger(i)}>
               <Avatar src={c.avatarUrl ?? c.members[0]?.avatarUrl} name={convName(c)} online={c.members[0]?.online} size={48} />
               <div className="grow"><div className="row between"><b className="ellipsis">{convName(c)}</b>{c.lastMessageAt && <span className="faint xs">{timeAgo(c.lastMessageAt, t)}</span>}</div>
                 <div className="row between"><span className={`small ellipsis ${c.unread ? "" : "muted"}`}>{c.lastMessage?.body ?? (c.lastMessage ? "📎" : "")}</span>{c.unread > 0 && <span className="count" style={{ background: "var(--purple)", borderRadius: 10, padding: "0 6px", fontSize: 11 }}>{c.unread}</span>}</div></div>
