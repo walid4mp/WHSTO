@@ -96,6 +96,8 @@
 .auth-card { position: relative; z-index: 1; }
 .hero-art { position: relative; overflow: hidden; }
 .hero-art img { position: relative; z-index: 1; animation: float-y 6s ease-in-out infinite; }
+/* الشعار يتوقف مع الخلفية حين يختفي القسم عن الشاشة */
+.hero-art:has(.aurora:not([data-run])) img { animation-play-state: paused; }
 @keyframes float-y { 50% { transform: translateY(-10px); } }
 
 /* ───── حلقة القصة: تدور دورة واحدة عند ظهورها (كما في التطبيق) ───── */
