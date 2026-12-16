@@ -17,6 +17,7 @@ import { ActionSheet, Avatar, Button, Empty, ErrorState, IconButton, Loading, Ro
 import { Icon } from "./Icon";
 import { Appear, Aurora, Pressy } from "./motion";
 import { useMotion } from "../lib/motion";
+import { AnimatedAvatar, ProfileBackground } from "./ProfileDecor";
 import type { Post } from "./Post";
 import { isPureRepost } from "./PostMenu";
 import { C, FONT, G, R, S, glow } from "../lib/theme";
@@ -91,7 +92,7 @@ export function ProfileView({ username, header }: { username: string; header?: R
       {/* الغلاف: صورة المستخدم أو تدرّج الهوية */}
       <View style={{ height: COVER_H, backgroundColor: C.surface2, overflow: "hidden" }}>
         <Animated.View testID="profile-cover" style={[{ flex: 1 }, coverStyle]}>
-          {p.coverUrl && failedCover !== p.coverUrl
+          {p.profileBg ? <ProfileBackground bg={p.profileBg} running={focused} /> : p.coverUrl && failedCover !== p.coverUrl
             ? <Image source={{ uri: abs(p.coverUrl) }} style={{ width: "100%", height: "100%" }} contentFit="cover" accessibilityLabel={t("profile.cover")} onError={() => setFailedCover(p.coverUrl ?? null)} />
             : <LinearGradient colors={G.brand} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ flex: 1 }}><Aurora running={focused} colors={["#FFFFFF", C.violet, C.gold]} intensity={0.7} /></LinearGradient>}
         </Animated.View>
@@ -105,7 +106,7 @@ export function ProfileView({ username, header }: { username: string; header?: R
         <Row style={{ alignItems: "flex-end", justifyContent: "space-between" }}>
           <Appear kind="zoom">
             <View style={{ borderRadius: 60, padding: 3, backgroundColor: C.bg, ...glow(p.isVip ? C.gold : C.purple, 18, 0.5) }}>
-              <Avatar uri={p.avatarUrl} name={p.displayName} size={96} ring={p.isVip ? "vip" : undefined} online={p.online === true} />
+              {p.avatarAnimUrl ? <AnimatedAvatar anim={p.avatarAnimUrl} still={p.avatarUrl} size={96} running={focused} /> : <Avatar uri={p.avatarUrl} name={p.displayName} size={96} ring={p.isVip ? "vip" : undefined} online={p.online === true} />}
             </View>
           </Appear>
           {self && <Button small kind="secondary" icon="edit" title={t("profile.editProfile")} onPress={() => router.push("/edit-profile")} />}
@@ -118,6 +119,7 @@ export function ProfileView({ username, header }: { username: string; header?: R
           </Row>
           <Txt variant="muted"><Txt variant="muted">{"⁨@"}{p.username}{"⁩"}</Txt> · {t("profile.level")} {p.level}</Txt>
           {!!p.bio && <Txt>{p.bio}</Txt>}
+          {!!p.location && <Txt variant="muted" testID="profile-location">📍 {p.location}</Txt>}
           {!!p.website && <Txt style={{ color: C.blue }}>{String(p.website).replace(/^https?:\/\//, "")}</Txt>}
         </Appear>
         <Appear index={2}>
@@ -127,6 +129,7 @@ export function ProfileView({ username, header }: { username: string; header?: R
           <Stat n={p.followerCount} label={t("profile.followers")} />
           <View style={{ width: 1, alignSelf: "stretch", backgroundColor: C.border }} />
           <Stat n={p.followingCount} label={t("profile.following")} />
+          {typeof p.profileViews === "number" && <><View style={{ width: 1, alignSelf: "stretch", backgroundColor: C.border }} /><View testID="profile-views" style={{ flex: 1 }}><Stat n={p.profileViews} label={t("profile.views")} /></View></>}
         </Row>
         </Appear>
         {self ? (

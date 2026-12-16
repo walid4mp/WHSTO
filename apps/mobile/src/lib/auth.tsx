@@ -5,7 +5,7 @@ import { closeSocket } from "./realtime";
 import { unregisterPush } from "./push";
 import { store } from "./storage";
 
-export type Me = { id: string; username: string; displayName: string; email: string | null; phone: string | null; bio: string; avatarUrl: string | null; locale: string; emailVerified: boolean; phoneVerified: boolean; totpEnabled: boolean; isPrivate: boolean; verifiedType: string | null; adminRole: string | null; isVip: boolean; xp: number; level: number; followerCount: number; followingCount: number; postCount: number; website?: string | null; coverUrl?: string | null };
+export type Me = { id: string; username: string; displayName: string; email: string | null; phone: string | null; bio: string; avatarUrl: string | null; locale: string; emailVerified: boolean; phoneVerified: boolean; totpEnabled: boolean; isPrivate: boolean; verifiedType: string | null; adminRole: string | null; isVip: boolean; xp: number; level: number; followerCount: number; followingCount: number; postCount: number; website?: string | null; coverUrl?: string | null; location?: string | null; showProfileViews?: boolean };
 export type Session = { user: Me; accessToken: string; refreshToken: string };
 type AuthCtx = {
   user: Me | null;

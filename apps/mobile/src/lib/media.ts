@@ -3,7 +3,7 @@ import { Platform } from "react-native";
 import type { ImagePickerAsset } from "expo-image-picker";
 import { api, ApiError, type UploadFile } from "./api";
 
-export type Purpose = "post" | "reel" | "story" | "message" | "avatar" | "love";
+export type Purpose = "post" | "reel" | "story" | "message" | "avatar" | "love" | "avatar_anim" | "profile_bg";
 export type PickedFile = UploadFile & { kind: "image" | "video"; size?: number; durationMs?: number };
 
 const EXT_MIME: Record<string, string> = {

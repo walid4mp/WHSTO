@@ -257,4 +257,5 @@ export async function waitReady(id: string, timeoutMs = 180_000, signal?: AbortS
   }
 }
 /** روابط الوسائط قد تكون نسبية: نجعلها مطلقة */
-export const abs = (u?: string | null) => (!u ? undefined : /^https?:\/\//.test(u) ? u : `${API_URL}${u.startsWith("/") ? "" : "/"}${u}`);
+// الروابط ذات المخطط (https، file، blob، data، content) تبقى كما هي؛ المسارات النسبية من الخادم تُكمَّل بعنوانه
+export const abs = (u?: string | null) => (!u ? undefined : /^[a-z][a-z0-9+.-]*:/i.test(u) ? u : `${API_URL}${u.startsWith("/") ? "" : "/"}${u}`);
