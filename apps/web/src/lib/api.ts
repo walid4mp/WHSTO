@@ -167,3 +167,5 @@ export const upload = (file: File, query: Record<string, string> = {}, o: { onPr
   f.append("file", file);
   return api<{ media: MediaRef }>("/media", { form: f, query, onProgress: o.onProgress, signal: o.signal });
 };
+/** رابط مطلق لملف من الخادم (روابط الوسائط قد تأتي نسبية في بيئة التطوير) */
+export const absUrl = (u?: string | null) => (!u ? null : /^(https?:|blob:|data:)/.test(u) ? u : `${BASE}${u}`);

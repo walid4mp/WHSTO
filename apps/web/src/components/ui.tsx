@@ -1,4 +1,5 @@
 import { cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { useI18n } from "../lib/i18n";
 import { errorText } from "../lib/errors";
@@ -65,20 +66,91 @@ export function Async<T>({ s, children, empty, loading }: { s: { loading: boolea
   if (empty?.(s.data)) return null;
   return <>{children(s.data)}</>;
 }
+/**
+ * طبقات النوافذ المفتوحة: Esc يغلق العليا فقط، والتركيز يعود عند الإغلاق إلى العنصر الذي فتحها.
+ * النافذة تُعرض في body (Portal) حتى لا تتأثر بعنصر أب متحرك أو قابل للتمرير.
+ */
+const layers: number[] = [];
+let layerSeq = 0;
+function useLayer(onClose: () => void, box: React.RefObject<HTMLElement | null>, focusFirst?: string) {
+  const close = useRef(onClose);
+  useEffect(() => { close.current = onClose; });
+  // العنصر الذي فتح النافذة يُلتقط قبل أن يأخذ أي حقل بداخلها التركيز (autoFocus)
+  const [opener] = useState(() => (typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null));
+  useEffect(() => {
+    const id = ++layerSeq;
+    layers.push(id);
+    const el = box.current;
+    if (el && !el.contains(document.activeElement)) (focusFirst ? el.querySelector<HTMLElement>(focusFirst) : null)?.focus() ?? el.focus({ preventScroll: true });
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && layers[layers.length - 1] === id) { e.preventDefault(); close.current(); } };
+    window.addEventListener("keydown", k);
+    return () => {
+      window.removeEventListener("keydown", k);
+      layers.splice(layers.indexOf(id), 1);
+      if (opener && document.contains(opener) && (!document.activeElement || document.activeElement === document.body || el?.contains(document.activeElement))) opener.focus({ preventScroll: true });
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+}
 export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const { t } = useI18n();
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
-  return (
+  const box = useRef<HTMLDivElement>(null);
+  useLayer(onClose, box);
+  return createPortal(
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label={title}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={title} ref={box} tabIndex={-1}>
         <div className="modal-head"><h2 className="h3">{title}</h2><button className="icon-btn" onClick={onClose} aria-label={t("common.close")}><Icon name="x" /></button></div>
         <div className="modal-body">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
+  );
+}
+
+/** لوح سفلي (على الشاشات الصغيرة) أو نافذة صغيرة (على الكبيرة) بمحتوى حر: رأس ثابت ومحتوى قابل للتمرير */
+export function Sheet({ title, onClose, children, footer, className }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; className?: string }) {
+  const { t } = useI18n();
+  const box = useRef<HTMLDivElement>(null);
+  useLayer(onClose, box);
+  return createPortal(
+    <div className="sheet-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className={`sheet${className ? ` ${className}` : ""}`} role="dialog" aria-modal="true" aria-label={title} ref={box} tabIndex={-1}>
+        <div className="sheet-head"><h2 className="h3">{title}</h2><button className="icon-btn" onClick={onClose} aria-label={t("common.close")}><Icon name="x" size={20} /></button></div>
+        <div className="sheet-body">{children}</div>
+        {footer && <div className="sheet-foot">{footer}</div>}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+export type SheetAction = { label: string; icon?: string; destructive?: boolean; onSelect: () => void };
+/** قائمة إجراءات (مثل قائمة خيارات المنشور): الأسهم وHome/End للتنقل، Enter للتنفيذ، Esc للإغلاق */
+export function ActionSheet({ title, actions, onClose }: { title: string; actions: SheetAction[]; onClose: () => void }) {
+  const { t } = useI18n();
+  const box = useRef<HTMLDivElement>(null);
+  useLayer(onClose, box, "[role=menuitem]");
+  const move = (e: React.KeyboardEvent) => {
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    const items = [...(box.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]") ?? [])];
+    const i = items.indexOf(document.activeElement as HTMLButtonElement);
+    const n = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : (i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+    items[n]?.focus();
+  };
+  return createPortal(
+    <div className="sheet-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="sheet sheet-menu" role="dialog" aria-modal="true" aria-label={title} ref={box} tabIndex={-1}>
+        <div className="sheet-head"><span className="bold">{title}</span><button className="icon-btn" onClick={onClose} aria-label={t("common.close")}><Icon name="x" size={20} /></button></div>
+        <div role="menu" aria-label={title} className="sheet-list" onKeyDown={move}>
+          {actions.map((a, i) => (
+            <button key={i} type="button" role="menuitem" className={`sheet-item${a.destructive ? " danger" : ""}`} onClick={() => { onClose(); a.onSelect(); }}>
+              {a.icon && <Icon name={a.icon} size={20} />}<span className="grow ellipsis">{a.label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }
 const ToastCtx = createContext<(msg: string) => void>(() => {});

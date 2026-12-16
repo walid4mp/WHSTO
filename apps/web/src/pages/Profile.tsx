@@ -6,12 +6,14 @@ import { api, ApiError } from "../lib/api";
 import { errorText } from "../lib/errors";
 import { fmtNum } from "../lib/format";
 import Feed from "../components/Feed";
-import { Avatar, Empty, ErrorState, Field, Loading, Modal, Verified, useAsync, useToast } from "../components/ui";
+import { ActionSheet, Avatar, Empty, ErrorState, Field, Loading, Modal, Tabs, Verified, useAsync, useToast } from "../components/ui";
 import { Icon } from "../components/Icon";
 import { checkFile, uploadReady } from "../lib/uploads";
 import { Aurora, stagger, useParallaxFallback } from "../components/motion";
 
 type P = Record<string, any>;
+type Tab = "all" | "media" | "reel" | "reposts" | "text";
+const USER_REPORT_REASONS = ["spam", "harassment", "impersonation", "hate", "scam", "minor_safety", "other"] as const;
 
 /** غلاف الملف: يتحرك أبطأ من الصفحة عند التمرير، ويظهر بتكبير خفيف عند فتح الملف */
 function Cover({ url }: { url?: string | null }) {
@@ -81,6 +83,8 @@ export default function Profile() {
   const nav = useNavigate();
   const s = useAsync(() => api<{ profile: P }>(`/users/${username}`), [username]);
   const [edit, setEdit] = useState(false);
+  const [tab, setTab] = useState<Tab>("all");
+  const [reporting, setReporting] = useState(false);
   if (s.loading && !s.data) return <main className="page"><Loading lines={2} /></main>;
   if (s.error) return <main className="page">{s.error instanceof ApiError && s.error.status === 404 ? <Empty icon="user" title={t("profile.notFound")} /> : <ErrorState error={s.error} onRetry={s.reload} />}</main>;
   const p = s.data!.profile;
@@ -94,7 +98,10 @@ export default function Profile() {
           <div className="row between" style={{ alignItems: "flex-end" }}>
             <span className="appear-zoom" style={{ border: "4px solid var(--surface)", borderRadius: "50%", ...stagger(1) }}><Avatar src={p.avatarUrl} name={p.displayName} size={96} online={!!p.online} /></span>
             <div className="row wrap">
-              {p.isSelf ? <button className="btn btn-ghost" onClick={() => setEdit(true)}>{t("profile.editProfile")}</button> : (<>
+              {p.isSelf ? (<>
+                <button className="btn btn-ghost" onClick={() => setEdit(true)}>{t("profile.editProfile")}</button>
+                <Link to="/saved" className="btn btn-ghost"><Icon name="bookmark" size={18} />{t("profile.saved")}</Link>
+              </>) : (<>
                 <button className={`btn ${p.following || p.followRequested ? "btn-ghost" : "btn-primary"}`} onClick={() => act(() => api(`/users/${p.id}/follow`, { method: p.following || p.followRequested ? "DELETE" : "POST" }))}>
                   {p.following ? t("common.following") : p.followRequested ? t("common.requested") : t("common.follow")}</button>
                 <button className="btn btn-ghost" onClick={message}><Icon name="chat" size={18} />{t("profile.message")}</button>
@@ -116,15 +123,22 @@ export default function Profile() {
             <span><b>{fmtNum(p.followingCount, locale)}</b> <span className="muted small">{t("profile.following")}</span></span>
           </div>
           {!p.isSelf && user && <div className="row" style={{ marginTop: 12 }}>
-            <button className="btn btn-sm" onClick={() => act(() => api(`/users/${p.id}/block`, { method: p.blockedByYou ? "DELETE" : "POST" }))}>{p.blockedByYou ? t("common.unblock") : t("common.block")}</button>
-            <button className="btn btn-sm" onClick={() => act(() => api("/reports", { body: { targetType: "user", targetId: p.id, reason: "other" } }))}>{t("common.report")}</button>
+            <button className="btn btn-sm" onClick={() => { if (p.blockedByYou || window.confirm(`${t("common.block")} @${p.username}\n\n${t("postMenu.blockConfirm")}`)) act(() => api(`/users/${p.id}/block`, { method: p.blockedByYou ? "DELETE" : "POST" })); }}>{p.blockedByYou ? t("common.unblock") : t("common.block")}</button>
+            <button className="btn btn-sm" onClick={() => setReporting(true)} aria-haspopup="menu">{t("common.report")}</button>
           </div>}
         </div>
       </div>
       <div style={{ marginTop: 16 }}>
-        {p.canSeeContent ? <Feed path={`/users/${p.id}/posts`} emptyTitle={t("profile.noPosts")} /> : <Empty icon="lock" title={t("profile.privateAccount")} sub={t("profile.privateSub")} />}
+        {p.canSeeContent ? (<>
+          {/* التبويبات من الخادم نفسه (/users/:id/posts?type=)، والمثبّتة تأتي مع الصفحة الأولى من «الكل» وتُعرض أولاً */}
+          <Tabs value={tab} onChange={setTab} items={[["all", t("profile.tabAll")], ["media", t("profile.tabMedia")], ["reel", t("profile.tabReels")], ["reposts", t("profile.tabReposts")], ["text", t("profile.tabText")]]} />
+          <Feed key={tab} path={`/users/${p.id}/posts`} query={{ type: tab }} showPinned={tab === "all"} grid={tab === "media" || tab === "reel"}
+            emptyIcon={tab === "reposts" ? "repost" : tab === "reel" ? "reels" : tab === "media" ? "image" : "inbox"} emptyTitle={t("profile.noPosts")} />
+        </>) : <Empty icon="lock" title={t("profile.privateAccount")} sub={t("profile.privateSub")} />}
       </div>
       {edit && <EditProfile p={p} onClose={() => setEdit(false)} onSaved={s.reload} />}
+      {reporting && <ActionSheet title={t("report.title")} onClose={() => setReporting(false)}
+        actions={USER_REPORT_REASONS.map((r) => ({ label: t(`report.reasons.${r}`), onSelect: () => { void api("/reports", { body: { targetType: "user", targetId: p.id, reason: r } }).then(() => toast(t("report.sent")), (e) => toast(errorText(e, t))); } }))} />}
     </main>
   );
 }
