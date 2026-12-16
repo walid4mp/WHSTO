@@ -81,7 +81,11 @@ function useLayer(onClose: () => void, box: React.RefObject<HTMLElement | null>,
     const id = ++layerSeq;
     layers.push(id);
     const el = box.current;
-    if (el && !el.contains(document.activeElement)) (focusFirst ? el.querySelector<HTMLElement>(focusFirst) : null)?.focus() ?? el.focus({ preventScroll: true });
+    if (el && !el.contains(document.activeElement)) {
+      // القوائم تبدأ بأول عنصر، وباقي النوافذ بإطارها
+      const first = focusFirst ? el.querySelector<HTMLElement>(focusFirst) : null;
+      (first ?? el).focus({ preventScroll: true });
+    }
     const k = (e: KeyboardEvent) => { if (e.key === "Escape" && layers[layers.length - 1] === id) { e.preventDefault(); close.current(); } };
     window.addEventListener("keydown", k);
     return () => {

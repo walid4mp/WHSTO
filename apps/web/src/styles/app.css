@@ -357,7 +357,7 @@ button.dtile:disabled { cursor: default; }
 .quiz-a.correct { background: color-mix(in srgb, var(--success) 22%, var(--surface)); border-color: var(--success); }
 .quiz-a.wrong { background: color-mix(in srgb, var(--danger) 18%, var(--surface)); border-color: var(--danger); }
 .queue-row.is-next { border-color: var(--success); }
-.chat-list { display: grid; align-content: start; gap: 6px; max-height: 420px; min-height: 200px; overflow-y: auto; padding: var(--s1); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); }
+.room-chat-list { display: grid; align-content: start; gap: 6px; max-height: 420px; min-height: 200px; overflow-y: auto; padding: var(--s1); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); }
 .msg { display: flex; gap: 8px; align-items: flex-start; padding: 4px; border-radius: var(--r-md); }
 .msg-sys { justify-content: center; text-align: center; }
 .msg-mine { background: var(--purple-soft); }
@@ -478,7 +478,7 @@ a.quoted:hover { border-color: var(--violet); }
 .chip-row .chip { flex: none; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 
 /* ── منشور مُرسَل داخل محادثة: معاينة غنية تفتح الأصل ── */
-.shared-post { display: flex; flex-direction: column; width: min(260px, 100%); margin: 2px 0 6px; overflow: hidden; border-radius: var(--r-md); border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); white-space: normal; text-align: start; }
+.shared-post { display: flex; flex-direction: column; width: 260px; max-width: 100%; margin: 2px 0 6px; overflow: hidden; border-radius: var(--r-md); border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); white-space: normal; text-align: start; }
 a.shared-post:hover { border-color: var(--violet); }
 .shared-post b { min-width: 0; }
 .shared-thumb { position: relative; display: block; aspect-ratio: 1; background: #000; }
@@ -539,14 +539,14 @@ a.shared-post:hover { border-color: var(--violet); }
 .reel-side-btn.on.pink { color: var(--pink); }
 .reel-side-btn.on.green { color: var(--success); }
 .reel-side-btn.on.gold { color: var(--gold); }
-.reel-count { color: #fff; font-size: var(--fs-xs); font-weight: 700; font-variant-numeric: tabular-nums; }
+.reel-count { color: #fff; font-size: var(--fs-xs); font-weight: 700; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px rgba(0,0,0,.75); }
 /* الشاشات الكبيرة: أزرار التفاعل بجانب المقطع لا فوقه */
 @media (min-width: 901px) {
   .reel-side { position: absolute; bottom: 8px; inset-inline-start: calc(100% + 14px); }
   .reel-side-btn { color: var(--text); filter: none; }
   .reel-side-btn .like-ic, .reel-side-btn > svg { background: var(--surface-2); }
   .reel-side-btn:hover .like-ic, .reel-side-btn:hover > svg { background: var(--surface-3); }
-  .reel-count { color: var(--text-2); }
+  .reel-count { color: var(--text-2); text-shadow: none; }
 }
 /* الهاتف: المقطع يملأ المساحة بين الشريطين، وشريط العنوان فوقه */
 @media (max-width: 900px) {
