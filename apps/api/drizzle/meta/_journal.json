@@ -85,6 +85,13 @@
       "when": 1796818903831,
       "tag": "0011_game_rooms",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797360355421,
+      "tag": "0012_reels_share_pins",
+      "breakpoints": true
     }
   ]
 }

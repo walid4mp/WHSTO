@@ -9,6 +9,7 @@ import { C, R, S } from "../../lib/theme";
 import { Avatar, Card, Chip, Empty, ErrorState, Gradient, Loading, Row, Txt, Verified } from "../ui";
 import { Icon } from "../Icon";
 import type { UserLite } from "../UserSearch";
+import { loadGames } from "../../lib/games";
 
 type Loc = { ar: string; en: string; fr: string };
 
@@ -32,24 +33,38 @@ export function XpBadge() {
 }
 
 type LbRow = { rank: number; user: UserLite; value: number };
-/** لوحة الصدارة: نقاط الخبرة أو الهدايا المستلمة، أسبوع/شهر/كل الأوقات */
+type LbType = "xp" | "rating" | "wins" | "points" | "gifts_received";
+const LB_TYPES: LbType[] = ["xp", "rating", "wins", "points", "gifts_received"];
+/** لوحة الصدارة (نفس الويب): الخبرة، التصنيف، الانتصارات، النقاط، الهدايا المستلمة؛ أسبوع/شهر/كل الأوقات، ولعبة بعينها */
 export function Leaderboard() {
   const { t, locale } = useI18n();
-  const [type, setType] = useState<"xp" | "gifts_received">("xp");
+  const games = useAsync(loadGames, []);
+  const [type, setType] = useState<LbType>("xp");
+  const [game, setGame] = useState("");
   const [period, setPeriod] = useState<"week" | "month" | "all">("week");
-  const s = useAsync(() => api<{ items: LbRow[] }>("/leaderboards", { query: { type, period } }), [type, period]);
+  // الترتيب حسب التصنيف والفوز والنقاط يحسب المباريات بين اللاعبين فقط
+  const perGame = type === "rating" || type === "wins" || type === "points";
+  const s = useAsync(() => api<{ items: LbRow[] }>("/leaderboards", { query: { type, period, game: perGame && game ? game : undefined } }), [type, period, game, perGame]);
+  const label = (k: LbType) => (k === "xp" || k === "gifts_received" ? t(`games.lb.${k}`) : t(`gr.lb.${k}`));
   return (
     <FlatList data={s.data?.items ?? []} keyExtractor={(r) => r.user.id} contentContainerStyle={{ padding: S(2), gap: S(1) }}
       refreshControl={<RefreshControl refreshing={s.loading && !!s.data} onRefresh={s.reload} tintColor={C.violet} />}
       ListHeaderComponent={
         <View style={{ gap: S(1), marginBottom: S(1) }}>
-          <Row gap={1} style={{ flexWrap: "wrap" }}>{(["xp", "gifts_received"] as const).map((k) => <Chip key={k} label={t(`games.lb.${k}`)} active={type === k} onPress={() => setType(k)} />)}</Row>
+          <Row gap={1} style={{ flexWrap: "wrap" }}>{LB_TYPES.map((k) => <Chip key={k} label={label(k)} active={type === k} onPress={() => setType(k)} />)}</Row>
           <Row gap={1} style={{ flexWrap: "wrap" }}>{(["week", "month", "all"] as const).map((k) => <Chip key={k} label={t(`games.period.${k}`)} active={period === k} onPress={() => setPeriod(k)} />)}</Row>
+          {perGame && (
+            <Row gap={1} style={{ flexWrap: "wrap" }}>
+              <Chip label={t("gr.allGames")} active={game === ""} onPress={() => setGame("")} />
+              {(games.data?.items ?? []).filter((g) => g.meta).map((g) => <Chip key={g.slug} label={localized(locale, g.name)} active={game === g.slug} onPress={() => setGame(g.slug)} />)}
+            </Row>
+          )}
+          {perGame && <Txt variant="faint">{t("gr.rankedNote")}</Txt>}
         </View>
       }
       ListEmptyComponent={s.error ? <ErrorState error={s.error} onRetry={s.reload} /> : s.loading ? <Loading /> : <Empty icon="trophy" title={t("common.empty")} />}
       renderItem={({ item: r }) => (
-        <Pressable onPress={() => router.push(`/u/${r.user.username}`)} accessibilityRole="button" accessibilityLabel={`#${r.rank} ${r.user.displayName}`}>
+        <Pressable onPress={() => router.push(`/u/${r.user.username}`)} accessibilityRole="button" accessibilityLabel={`#${r.rank} ${r.user.displayName} ${fmtNum(r.value, locale)}`}>
           <Card>
             <Row gap={1.5}>
               <Txt variant="bold" style={{ width: 36, color: r.rank <= 3 ? C.gold : C.muted }}>#{fmtNum(r.rank, locale)}</Txt>

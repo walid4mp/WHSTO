@@ -31,6 +31,7 @@ export const ICON_PATHS: Record<string, string> = {
   data: "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3",
   mail: "M3 6h18v12H3zM3 7l9 6 9-6",
   volume: "M4 9h4l5-4v14l-5-4H4zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12",
+  "volume-off": "M4 9h4l5-4v14l-5-4H4zM16 9l6 6M22 9l-6 6",
   scissors: "M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM8.1 7.9 20 20M8.1 16.1 20 4",
   layers: "M12 3l9 5-9 5-9-5zM3 13l9 5 9-5",
   star: "M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z",
@@ -82,4 +83,5 @@ export const ICON_PATHS: Record<string, string> = {
   download: "M12 3v12M7 10l5 5 5-5M4 19h16",
   trash: "M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14",
   play: "M7 4l13 8-13 8z",
+  pause: "M7 4h3v16H7zM14 4h3v16h-3z",
 };

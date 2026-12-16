@@ -5,6 +5,7 @@ import { useI18n } from "../../lib/i18n";
 import { api } from "../../lib/api";
 import { getSocket } from "../../lib/realtime";
 import { Icon } from "../../components/Icon";
+import { Appear, Pop } from "../../components/motion";
 import { View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { C, FONT, G, glow } from "../../lib/theme";
@@ -20,11 +21,18 @@ export default function TabsLayout() {
     s?.on("message:new", refresh);
     return () => { s?.off("message:new", refresh); };
   }, []);
-  const icon = (name: string) => function TabIcon({ color, focused }: { color: unknown; focused: boolean }) {
+  // الأيقونة النشطة ترتد بنابض خفيف عند الانتقال إليها، والنقطة المضيئة تظهر بتكبير ناعم.
+  // شريط التبويب يرسم كل أيقونة مرتين (نشطة وغير نشطة) ويبدّل ظهورهما فقط، فلا تتغير «focused» داخل النسخة نفسها؛
+  // لذلك نتتبع التبويب المفتوح بأنفسنا من حدث التركيز.
+  const [activeTab, setActiveTab] = useState("index");
+  const icon = (name: string, route: string) => function TabIcon({ color, focused }: { color: unknown; focused: boolean }) {
+    const on = activeTab === route;
     return (
       <View style={{ alignItems: "center" }}>
-        <Icon name={name} color={focused ? C.violet : String(color)} fill={focused && name !== "reels"} />
-        {focused && <View style={{ position: "absolute", bottom: -8, width: 5, height: 5, borderRadius: 3, backgroundColor: C.violet, ...glow(C.violet, 6, 0.9) }} />}
+        <Pop active={on} on="activate">
+          <Icon name={name} color={focused ? C.violet : String(color)} fill={focused && name !== "reels"} />
+        </Pop>
+        {focused && on && <Appear kind="zoom" style={{ position: "absolute", bottom: -8 }}><View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: C.violet, ...glow(C.violet, 6, 0.9) }} /></Appear>}
       </View>
     );
   };
@@ -35,7 +43,7 @@ export default function TabsLayout() {
     </LinearGradient>
   );
   return (
-    <Tabs screenOptions={{
+    <Tabs screenListeners={({ route }) => ({ focus: () => setActiveTab(route.name) })} screenOptions={{
       headerShown: false,
       tabBarActiveTintColor: C.violet,
       tabBarInactiveTintColor: C.muted,
@@ -44,11 +52,11 @@ export default function TabsLayout() {
       sceneStyle: { backgroundColor: C.bg },
       tabBarLabelStyle: { fontSize: 11, lineHeight: 16, fontFamily: FONT.semibold, marginTop: 2 },
     }}>
-      <Tabs.Screen name="index" options={{ title: t("nav.home"), tabBarIcon: icon("home") }} />
-      <Tabs.Screen name="reels" options={{ title: t("nav.reels"), tabBarIcon: icon("reels") }} />
+      <Tabs.Screen name="index" options={{ title: t("nav.home"), tabBarIcon: icon("home", "index") }} />
+      <Tabs.Screen name="reels" options={{ title: t("nav.reels"), tabBarIcon: icon("reels", "reels") }} />
       <Tabs.Screen name="create" options={{ title: t("nav.create"), tabBarIcon: CreateIcon, tabBarLabel: () => null, tabBarAccessibilityLabel: t("nav.create") }} />
-      <Tabs.Screen name="messages" options={{ title: t("nav.messages"), tabBarIcon: icon("chat"), tabBarBadge: unreadMsgs || undefined, tabBarBadgeStyle: { backgroundColor: C.pink, fontFamily: FONT.bold } }} />
-      <Tabs.Screen name="profile" options={{ title: t("mobile.tabProfile"), tabBarIcon: icon("user") }} />
+      <Tabs.Screen name="messages" options={{ title: t("nav.messages"), tabBarIcon: icon("chat", "messages"), tabBarBadge: unreadMsgs || undefined, tabBarBadgeStyle: { backgroundColor: C.pink, fontFamily: FONT.bold } }} />
+      <Tabs.Screen name="profile" options={{ title: t("mobile.tabProfile"), tabBarIcon: icon("user", "profile") }} />
     </Tabs>
   );
 }

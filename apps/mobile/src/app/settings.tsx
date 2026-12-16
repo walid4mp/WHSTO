@@ -13,6 +13,8 @@ import { confirmAction } from "../lib/confirm";
 import { Button, Card, ErrorState, Field, Header, Loading, Notice, Row, Screen, Txt, useToast } from "../components/ui";
 import { C, R, S } from "../lib/theme";
 import { useAppearance, type AppearancePref } from "../lib/appearance";
+import { useMotion, type MotionPref } from "../lib/motion";
+import { Pressy } from "../components/motion";
 
 type Settings = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean> };
 type Sess = { id: string; deviceName: string | null; userAgent: string | null; lastUsedAt: string; current: boolean };
@@ -32,10 +34,10 @@ function Choice<T extends string>({ value, options, onChange }: { value: T; opti
   return (
     <Row style={{ flexWrap: "wrap", padding: S(1.5) }}>
       {options.map((o) => (
-        <Pressable key={o.key} onPress={() => onChange(o.key)} accessibilityRole="radio" accessibilityState={{ checked: value === o.key }}
+        <Pressy key={o.key} onPress={() => onChange(o.key)} haptics={value === o.key ? undefined : "select"} scaleTo={0.94} accessibilityRole="radio" accessibilityState={{ checked: value === o.key }}
           style={{ paddingHorizontal: S(2), height: 36, borderRadius: R.pill, justifyContent: "center", borderWidth: 1, borderColor: value === o.key ? C.purple : C.border, backgroundColor: value === o.key ? C.purple + "33" : "transparent" }}>
           <Txt variant="small">{o.label}</Txt>
-        </Pressable>
+        </Pressy>
       ))}
     </Row>
   );
@@ -72,6 +74,7 @@ function DeleteAccount() {
 export default function SettingsScreen() {
   const { t, locale, setLocale } = useI18n();
   const { pref, setPref } = useAppearance();
+  const motion = useMotion();
   const { user, reload, logout } = useAuth();
   const toast = useToast();
   const s = useAsync(() => api<{ settings: Settings }>("/me/settings"), []);
@@ -92,6 +95,10 @@ export default function SettingsScreen() {
       <ScrollView contentContainerStyle={{ padding: S(2), gap: S(3), paddingBottom: S(6) }}>
         <Section title={t("appearance.title")}>
           <Choice<AppearancePref> value={pref} options={[{ key: "dark", label: t("appearance.dark") }, { key: "light", label: t("appearance.light") }, { key: "system", label: t("appearance.system") }]} onChange={setPref} />
+        </Section>
+        <Section title={t("appearance.motion")}>
+          <Choice<MotionPref> value={motion.pref} options={[{ key: "system", label: t("appearance.motionSystem") }, { key: "reduced", label: t("appearance.motionReduced") }]} onChange={motion.setPref} />
+          <Txt variant="faint" style={{ paddingHorizontal: S(1.5), paddingBottom: S(1.5) }} accessibilityLiveRegion="polite">{motion.system ? t("appearance.motionSystemOn") : t("appearance.motionHint")}</Txt>
         </Section>
         <Section title={t("common.language")}>
           <Choice value={locale} options={LOCALES.map((l) => ({ key: l.code, label: l.label }))} onChange={changeLocale} />

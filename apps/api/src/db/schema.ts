@@ -37,6 +37,8 @@ export const reactionTarget = pgEnum("reaction_target", ["post", "comment", "mes
 export const conversationType = pgEnum("conversation_type", ["direct", "group", "love"]);
 export const messageKind = pgEnum("message_kind", [
   "text", "image", "video", "audio", "file", "sticker", "gif", "system", "gift", "call", "story_reply",
+  // مشاركة منشور أو Reel داخل محادثة: meta.postId، وتُعرض المعاينة لكل مستلم حسب صلاحية مشاهدته
+  "post_share",
 ]);
 export const walletCurrency = pgEnum("wallet_currency", ["coins", "promo_coins", "diamonds"]);
 export const txType = pgEnum("tx_type", [
@@ -303,6 +305,8 @@ export const posts = pgTable("posts", {
   watchTimeMs: big("watch_time_ms").notNull().default(0),
   removedReason: text("removed_reason"),
   isFeatured: boolean("is_featured").notNull().default(false),
+  /** تثبيت المنشور أعلى الملف الشخصي لصاحبه (حتى 3 منشورات) */
+  pinnedAt: ts("pinned_at"),
   /** مفتاح من العميل لكل مسودة: إعادة الإرسال (نقرتان أو انقطاع بعد الحفظ) تعيد المنشور نفسه بدل نسخة ثانية */
   clientKey: varchar("client_key", { length: 64 }),
   createdAt: createdAt(),
@@ -315,6 +319,7 @@ export const posts = pgTable("posts", {
   index("posts_type_idx").on(t.type, t.publishedAt),
   index("posts_community_idx").on(t.communityId, t.publishedAt),
   index("posts_repost_idx").on(t.repostOfId),
+  index("posts_pinned_idx").on(t.authorId, t.pinnedAt).where(sql`${t.pinnedAt} is not null`),
 ]);
 
 export const postMedia = pgTable("post_media", {

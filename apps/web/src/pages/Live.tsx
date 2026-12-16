@@ -10,6 +10,7 @@ import { Async, Avatar, Empty, ErrorState, Field, Loading, Modal, UserLine, useA
 import { Icon } from "../components/Icon";
 import RtcRoom from "../components/RtcRoom";
 import GiftPicker from "../components/Gifts";
+import { useFx } from "../components/motion";
 
 type Host = { id: string; username: string; displayName: string; avatarUrl: string | null; verifiedType: string | null };
 type LiveT = { id: string; title: string; status: string; hostId: string; host: Host; viewers: number; likeCount: number; allowGifts: boolean; announcement: string | null; myRole?: string | null; isPrivate: boolean };
@@ -88,6 +89,7 @@ export function LiveWatch() {
   const [invited, setInvited] = useState(false);
   const [announcement, setAnnouncement] = useState<string | null>(null);
   const [giftFeed, setGiftFeed] = useState<Array<{ id: string; text: string; icon: string }>>([]);
+  const fx = useFx();
   const [body, setBody] = useState("");
   const listRef = useRef<HTMLDivElement>(null);
   const live = s.data?.live;
@@ -133,6 +135,7 @@ export function LiveWatch() {
     const onG = (p: { id: string; quantity: number; sender: Host; gift: { iconUrl: string; name: { ar: string; en: string; fr: string } } }) => {
       setGiftFeed((x) => [...x.slice(-4), { id: p.id, icon: p.gift.iconUrl, text: `${p.sender.displayName} · ${L(p.gift.name)} ×${p.quantity}` }]);
       setTimeout(() => setGiftFeed((x) => x.filter((g) => g.id !== p.id)), 6000);
+      fx.gift({ icon: p.gift.iconUrl, title: `${p.sender.displayName} · ${L(p.gift.name)} ×${p.quantity}` });
     };
     // تغيّر الأدوار: دعوة ضيف، إنهاء ظهوره، تعيين مشرف، حظر
     const onM = (p: { userId: string; role: string }) => {

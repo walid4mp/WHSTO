@@ -12,6 +12,7 @@ import { decodeCursor, encodeCursor } from "../lib/pagination.js";
 import { mediaView } from "./media.js";
 import { moderateText } from "../lib/moderation.js";
 import { purgeLater } from "../lib/media-cleanup.js";
+import { postPreviews } from "../lib/posts.js";
 
 const CV = schema.conversations, CM = schema.conversationMembers, MS = schema.messages;
 const EDIT_WINDOW_MS = 15 * 60_000;
@@ -70,12 +71,14 @@ export async function hydrateMessages(rows: Array<typeof MS.$inferSelect>, viewe
   const mediaIds = rows.map((r) => r.mediaId).filter(Boolean) as string[];
   const stickerIds = rows.map((r) => r.stickerId).filter(Boolean) as string[];
   const replyIds = rows.map((r) => r.replyToId).filter(Boolean) as string[];
-  const [medias, stickers, reacts, replies, senders] = await Promise.all([
+  const sharedIds = rows.filter((r) => r.kind === "post_share" && !r.deletedAt).map((r) => sharedPostId(r.meta)).filter(Boolean) as string[];
+  const [medias, stickers, reacts, replies, senders, shared] = await Promise.all([
     mediaIds.length ? db.select().from(schema.media).where(inArray(schema.media.id, mediaIds)) : [],
     stickerIds.length ? db.select().from(schema.stickers).where(inArray(schema.stickers.id, stickerIds)) : [],
     db.select({ messageId: schema.reactions.targetId, userId: schema.reactions.userId, type: schema.reactions.type }).from(schema.reactions).where(and(eq(schema.reactions.targetType, "message"), inArray(schema.reactions.targetId, ids))),
     replyIds.length ? db.select({ id: MS.id, body: MS.body, kind: MS.kind, senderId: MS.senderId, deletedAt: MS.deletedAt }).from(MS).where(inArray(MS.id, replyIds)) : [],
     db.select(userCard).from(schema.users).where(inArray(schema.users.id, [...new Set(rows.map((r) => r.senderId))])),
+    postPreviews(sharedIds, viewer),
   ]);
   return rows.map((r) => {
     const deleted = !!r.deletedAt;
@@ -86,6 +89,7 @@ export async function hydrateMessages(rows: Array<typeof MS.$inferSelect>, viewe
       sticker: !deleted && r.stickerId ? stickers.find((s) => s.id === r.stickerId) ?? null : null,
       replyTo: rep ? { id: rep.id, kind: rep.kind, senderId: rep.senderId, body: rep.deletedAt ? null : rep.body?.slice(0, 200) } : null,
       forwarded: !!r.forwardedFromId, meta: r.meta, clientId: r.clientId,
+      ...(r.kind === "post_share" ? { post: deleted ? null : (() => { const pid = sharedPostId(r.meta); return (pid && shared.get(pid)) ?? { id: pid, unavailable: true }; })() } : {}),
       reactions: reacts.filter((x) => x.messageId === r.id).map(({ userId, type }) => ({ userId, type })),
       pinned: !!r.pinnedAt, editedAt: r.editedAt, deleted, expiresAt: r.expiresAt, createdAt: r.createdAt,
       mine: r.senderId === viewer,
@@ -109,6 +113,7 @@ export async function sendMessage(conversationId: string, senderId: string, inpu
   }
   if (member.isRequest) await db.update(CM).set({ isRequest: false }).where(and(eq(CM.conversationId, conversationId), eq(CM.userId, senderId)));
   const kind = input.kind ?? (input.mediaId ? "image" : input.stickerId ? "sticker" : "text");
+  if (kind === "post_share") input = { ...input, meta: { postId: await shareablePost(sharedPostId(input.meta), senderId) } };
   if (["text", "story_reply"].includes(kind) && !input.body?.trim()) throw badRequest("empty_message");
   if (input.body && (await moderateText(input.body)).blocked) throw badRequest("content_policy_violation");
   if (input.mediaId) {
@@ -152,6 +157,24 @@ export async function sendMessage(conversationId: string, senderId: string, inpu
     }
   }
   return (await hydrateMessages([msg], senderId))[0];
+}
+
+/** معرّف المنشور المشارك من meta (أو null إن لم يكن صالحاً) */
+function sharedPostId(meta: unknown) {
+  const v = (meta as { postId?: unknown } | null)?.postId;
+  return typeof v === "string" && /^[0-9a-f-]{36}$/i.test(v) ? v : null;
+}
+
+/**
+ * المنشور الذي يُشارك فعلاً: إعادة النشر المجردة تُشارك بأصلها، والمرسل يجب أن يرى المنشور الآن.
+ * المستلم الذي لا يحق له رؤيته يرى «غير متاح» عند العرض (لا تُكشف أي تفاصيل).
+ */
+async function shareablePost(postId: string | null, senderId: string) {
+  if (!postId) throw badRequest("invalid_post");
+  const [row] = await db.select({ id: schema.posts.id, repostOfId: schema.posts.repostOfId, body: schema.posts.body }).from(schema.posts).where(eq(schema.posts.id, postId));
+  const target = row?.repostOfId && !row.body ? row.repostOfId : postId;
+  if (!(await postPreviews([target], senderId)).has(target)) throw notFound("post_not_found");
+  return target;
 }
 
 export async function sendDirectMessage(from: string, to: string, input: SendInput) {
@@ -365,7 +388,7 @@ export default async function messageRoutes(app: FastifyInstance) {
     const m = await ownMessage(id, me(req).id);
     if (m.deletedAt || m.kind === "system") throw badRequest("cannot_forward");
     const out = [];
-    for (const c of conversationIds) out.push(await sendMessage(c, me(req).id, { kind: m.kind, body: m.body ?? undefined, mediaId: m.mediaId ?? undefined, stickerId: m.stickerId ?? undefined, forwardedFromId: m.id, meta: m.kind === "gif" ? m.meta : {} }));
+    for (const c of conversationIds) out.push(await sendMessage(c, me(req).id, { kind: m.kind, body: m.body ?? undefined, mediaId: m.mediaId ?? undefined, stickerId: m.stickerId ?? undefined, forwardedFromId: m.id, meta: m.kind === "gif" || m.kind === "post_share" ? m.meta : {} }));
     return { messages: out };
   });
   app.post("/messages/:id/react", { preHandler: requireVerified }, async (req) => {

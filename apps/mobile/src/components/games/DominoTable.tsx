@@ -37,8 +37,11 @@ export function DominoTile({ t, vertical, onPress, disabled, dim, dot = 6 }: { t
   return <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={`${t[0]}-${t[1]}`} style={({ pressed }) => ({ transform: [{ translateY: pressed ? -3 : 0 }] })}>{body}</Pressable>;
 }
 
-/** طاولة الدومينو: الخادم يرسل يدك فقط، مع عدد قطع الخصم والمخزون */
-export function DominoTable({ state, seat, canMove, onMove, spectator = false }: { state: DominoView; seat: number; canMove: boolean; onMove: (m: { action: "play" | "draw" | "pass"; tile?: Tile; side?: "left" | "right" }) => void; spectator?: boolean }) {
+/**
+ * طاولة الدومينو (لاعبان أو أربعة في فريقين: المقعدان 0 و2 ضد 1 و3): الخادم يرسل يدك فقط،
+ * وعدد قطع الآخرين والمخزون، ويكشف كل الأيدي بعد النهاية.
+ */
+export function DominoTable({ state, seat, canMove, onMove, spectator = false, names, teams = false }: { state: DominoView; seat: number; canMove: boolean; onMove: (m: { action: "play" | "draw" | "pass"; tile?: Tile; side?: "left" | "right" }) => void; spectator?: boolean; names?: string[]; teams?: boolean }) {
   const { t } = useI18n();
   const [choose, setChoose] = useState<Tile | null>(null);
   const ends = state.line.length ? [state.line[0][0], state.line[state.line.length - 1][1]] : null;
@@ -49,11 +52,16 @@ export function DominoTable({ state, seat, canMove, onMove, spectator = false }:
     if (ends && fitsL(x) && fitsR(x) && ends[0] !== ends[1]) { setChoose(x); return; }
     onMove({ action: "play", tile: x, side: !ends ? undefined : fitsR(x) ? "right" : "left" });
   };
-  const opp = 1 - seat;
+  const n = state.handCounts.length;
+  const others = Array.from({ length: n }, (_, i) => i).filter((i) => spectator || i !== seat);
+  // النقاط: لكل لاعب في الثنائي، ولكل فريق في الرباعي (فريقك أولاً)
+  const pipsLine = state.pips ? (teams && n === 4
+    ? t("games.domino.pips", { a: state.pips[seat % 2] + state.pips[(seat % 2) + 2], b: state.pips[1 - (seat % 2)] + state.pips[3 - (seat % 2)] })
+    : n === 2 ? t("games.domino.pips", { a: state.pips[seat], b: state.pips[1 - seat] })
+    : state.pips.map((x, i) => `${names?.[i] ?? i + 1}: ${x}`).join(" · ")) : null;
   return (
     <View style={{ gap: S(2) }}>
       <Txt variant="muted">{t("games.domino.boneyard", { n: state.boneyardCount })}</Txt>
-      {state.revealed && !spectator && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, justifyContent: "center", direction: "ltr" }}>{state.revealed[opp].map((x, i) => <DominoTile key={i} t={x} vertical dim dot={4} />)}</View>}
       <View style={{ minHeight: 76, borderRadius: R.lg, padding: S(1.5), backgroundColor: "rgba(52,195,143,0.14)", borderWidth: 1, borderColor: C.border, flexDirection: "row", flexWrap: "wrap", gap: 3, alignItems: "center", justifyContent: "center", direction: "ltr" }}>
         {state.line.length === 0 ? <Txt variant="faint">—</Txt> : state.line.map((x, i) => <DominoTile key={i} t={x} vertical={x[0] === x[1]} dot={4} />)}
       </View>
@@ -64,9 +72,13 @@ export function DominoTable({ state, seat, canMove, onMove, spectator = false }:
           <Button small kind="ghost" title={t("common.cancel")} onPress={() => setChoose(null)} />
         </Row>
       )}
-      {spectator ? state.revealed?.map((h, k) => (
-        <View key={k} style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, justifyContent: "center", direction: "ltr" }}>{h.map((x, i) => <DominoTile key={i} t={x} vertical dim dot={4} />)}</View>
-      )) : <>
+      {state.revealed && others.map((k) => (
+        <View key={k} style={{ gap: 4 }}>
+          {names?.[k] ? <Txt variant="faint" style={{ textAlign: "center" }}>{names[k]}</Txt> : null}
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, justifyContent: "center", direction: "ltr" }}>{state.revealed![k].map((x, i) => <DominoTile key={i} t={x} vertical dim dot={4} />)}</View>
+        </View>
+      ))}
+      {spectator ? null : <>
         <Txt variant="bold">{t("games.domino.yourHand")}</Txt>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, justifyContent: "center", direction: "ltr" }}>
           {state.hand.map((x, i) => <DominoTile key={`${x[0]}${x[1]}${i}`} t={x} vertical onPress={() => play(x)} disabled={!canMove || !fits(x)} dim={canMove && !fits(x)} />)}
@@ -80,7 +92,7 @@ export function DominoTable({ state, seat, canMove, onMove, spectator = false }:
             : <Button small title={t("games.domino.pass")} onPress={() => onMove({ action: "pass" })} />}
         </View>
       )}
-      {state.pips && <Txt variant="muted" style={{ textAlign: "center" }}>{t("games.domino.pips", { a: state.pips[seat], b: state.pips[opp] })}</Txt>}
+      {pipsLine && <Txt variant="muted" style={{ textAlign: "center" }}>{pipsLine}</Txt>}
     </View>
   );
 }

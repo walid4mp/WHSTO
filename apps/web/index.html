@@ -7,6 +7,8 @@
     <script>
       /* تطبيق المظهر المحفوظ قبل أول رسم لتجنّب وميض الألوان */
       try { var p = localStorage.getItem("whsto.appearance"); var m = p === "light" ? "light" : p === "system" && matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"; document.documentElement.dataset.theme = m; } catch (e) {}
+      /* الحركة: «مخففة» من الإعدادات أو «تقليل الحركة» في الجهاز — قبل أول رسم أيضاً */
+      try { document.documentElement.dataset.motion = localStorage.getItem("whsto.motion") === "reduced" || matchMedia("(prefers-reduced-motion: reduce)").matches ? "reduced" : "full"; } catch (e) {}
     </script>
     <meta name="description" content="WHSTO — Connect. Create. Belong." />
     <link rel="icon" type="image/png" sizes="32x32" href="/brand/whsto-icon-32.png" />

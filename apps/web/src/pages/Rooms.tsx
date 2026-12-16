@@ -10,6 +10,7 @@ import { useVoiceRoom } from "../lib/voice";
 import { Async, Avatar, Empty, ErrorState, Field, Loading, Modal, Tabs, UserLine, useAsync, useToast } from "../components/ui";
 import { Icon } from "../components/Icon";
 import GiftPicker from "../components/Gifts";
+import { useFx } from "../components/motion";
 import { GamePanel } from "./Games";
 
 type Card = { id: string; username: string; displayName: string; avatarUrl: string | null; verifiedType: string | null };
@@ -107,6 +108,7 @@ export function RoomView() {
   const [giftTo, setGiftTo] = useState<Member | null>(null);
   const [floats, setFloats] = useState<Array<{ k: number; emoji: string; x: number }>>([]);
   const [giftFeed, setGiftFeed] = useState<Array<{ id: string; text: string; icon: string }>>([]);
+  const fx = useFx();
   const voice = useVoiceRoom(rtc);
   const joinedRef = useRef(false);
 
@@ -147,7 +149,10 @@ export function RoomView() {
   const mine = members.find((m) => m.id === myId);
   const canModerate = !!me?.isAdmin || mine?.role === "host" || mine?.role === "moderator";
   const isHost = snap?.room.hostId === myId || !!me?.isAdmin;
-  const nameOf = (uid: string) => members.find((m) => m.id === uid)?.displayName ?? "";
+  // مستمعو الأحداث يُسجَّلون مرة واحدة: نقرأ الأعضاء من مرجع محدَّث وإلا ظهر اسم المستلم فارغاً لمن انضم لاحقاً
+  const membersRef = useRef(members);
+  useEffect(() => { membersRef.current = members; }, [members]);
+  const nameOf = (uid: string) => membersRef.current.find((m) => m.id === uid)?.displayName ?? "";
 
   useEffect(() => {
     const so = getSocket();
@@ -171,8 +176,10 @@ export function RoomView() {
       setTimeout(() => setFloats((f) => f.filter((x) => x.k !== k)), 2600);
     };
     const onGift = (p: { id: string; quantity: number; sender: Card; receiverId: string; gift: { iconUrl: string; name: { ar: string; en: string; fr: string } } }) => {
-      setGiftFeed((x) => [...x.slice(-4), { id: p.id, icon: p.gift.iconUrl, text: `${p.sender.displayName} → ${nameOf(p.receiverId)} · ${L(p.gift.name)} ×${p.quantity}` }]);
+      const to = nameOf(p.receiverId);
+      setGiftFeed((x) => [...x.slice(-4), { id: p.id, icon: p.gift.iconUrl, text: to ? `${p.sender.displayName} → ${to} · ${L(p.gift.name)} ×${p.quantity}` : `${p.sender.displayName} · ${L(p.gift.name)} ×${p.quantity}` }]);
       setTimeout(() => setGiftFeed((x) => x.filter((g) => g.id !== p.id)), 6000);
+      fx.gift({ icon: p.gift.iconUrl, title: to ? `${p.sender.displayName} → ${to} ×${p.quantity}` : `${p.sender.displayName} · ${L(p.gift.name)} ×${p.quantity}` });
     };
     // بعد انقطاع الاتصال: إعادة الاشتراك وتأكيد الحضور
     const onReconnect = () => { so.emit("voice:subscribe", { roomId: id }); if (joinedRef.current) join(); };

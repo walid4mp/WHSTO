@@ -15,7 +15,7 @@ import { adminAudit as audit } from "../lib/audit.js";
 import { hasEngine, seatRange, defaultMode, type GameMode } from "../lib/game-engines.js";
 import { AI_LEVELS } from "../lib/game-ai.js";
 import { createMatch, loadMatch, broadcastMatch, forfeitSeat, schedule, type SeatSpec } from "../lib/match.js";
-import { closeRoom, presenceRooms, presentUsers, pushRoom, snapshot } from "../lib/game-rooms.js";
+import { LOCKABLE, closeRoom, presenceRooms, presentUsers, pushRoom, settingsOf, snapshot, type AdminLocks, type RoomSettings } from "../lib/game-rooms.js";
 import { assertNotGameBanned } from "./games.js";
 
 const MM = schema.matchmakingTickets, G = schema.games, GS = schema.gameSessions;
@@ -122,6 +122,15 @@ export default async function matchmakingRoutes(app: FastifyInstance) {
       await db.update(MM).set({ status: "expired" }).where(eq(MM.id, t.id));
       return { ticket: { ...t, status: "expired" } };
     }
+    if (t?.status === "searching") {
+      // نافذة التصنيف تتسع مع الانتظار: سؤال المنتظر الدوري يعيد محاولة المطابقة بدل انتظار المهمة الدورية (كل دقيقة)
+      const [g] = await db.select({ slug: G.slug }).from(G).where(eq(G.id, t.gameId));
+      if (g) {
+        await tryMatch(t.gameId, g.slug, t.mode as GameMode);
+        const [cur] = await db.select().from(MM).where(eq(MM.id, t.id));
+        return { ticket: cur ?? t };
+      }
+    }
     return { ticket: t ?? null };
   });
   app.delete("/matchmaking", { preHandler: requireAuth }, async (req) => {
@@ -182,13 +191,26 @@ export default async function matchmakingRoutes(app: FastifyInstance) {
   /** تحكم الإدارة بالصوت والدردشة والمشاهدة في غرفة بعينها */
   app.post("/admin/games/rooms/:id/controls", { preHandler: requirePermission("games.manage") }, async (req) => {
     const { id } = parse(idParam, req.params);
-    const b = parse(z.object({ chat: z.enum(["everyone", "players_during_match", "off"]).optional(), voice: z.enum(["off", "approval", "open", "friends"]).optional(), spectators: z.enum(["everyone", "members", "off"]).optional(), gifts: z.boolean().optional() }), req.body);
+    // كل قيمة ترسلها الإدارة تُقفل على الغرفة: تسري على الجميع ولا يغيّرها المالك. unlock يرفع كل القيود مع إبقاء القيم الحالية
+    const b = parse(z.object({
+      chat: z.enum(["everyone", "players_during_match", "off"]).optional(), voice: z.enum(["off", "approval", "open", "friends"]).optional(),
+      spectators: z.enum(["everyone", "members", "off"]).optional(), gifts: z.boolean().optional(), unlock: z.literal(true).optional(),
+    }).refine((x) => Object.keys(x).length > 0, "empty"), req.body);
     const [r] = await db.select().from(schema.gameRooms).where(eq(schema.gameRooms.id, id));
     if (!r || r.status === "closed") throw notFound();
-    await db.update(schema.gameRooms).set({ settings: { ...(r.settings as Record<string, unknown>), ...b } }).where(eq(schema.gameRooms.id, id));
-    await audit(req, "game_room.controls", "game_room", id, b);
+    const cur = settingsOf(r);
+    const set: AdminLocks = {};
+    for (const k of LOCKABLE) if (b[k] !== undefined) (set as Record<string, unknown>)[k] = b[k];
+    let next: RoomSettings;
+    if (b.unlock) { const { adminLocks: _drop, ...rest } = cur; next = { ...rest, ...set }; }
+    else next = { ...cur, ...set, adminLocks: { ...(cur.adminLocks ?? {}), ...set } };
+    await db.update(schema.gameRooms).set({ settings: next as unknown as Record<string, unknown> }).where(eq(schema.gameRooms.id, id));
+    await audit(req, b.unlock ? "game_room.unlock" : "game_room.controls", "game_room", id, b);
+    const { logEvent, roomWatchPolicy } = await import("../lib/match.js");
+    roomWatchPolicy.set(id, next.spectators);
+    await logEvent({ roomId: id, actorId: me(req).id, type: b.unlock ? "admin_unlocked" : "admin_locked", data: { ...set } });
     await pushRoom(id);
-    return { ok: true };
+    return { ok: true, settings: next };
   });
   app.post("/admin/games/sessions/:id/end", { preHandler: requirePermission("games.manage") }, async (req) => {
     const { id } = parse(idParam, req.params);
@@ -242,8 +264,14 @@ export default async function matchmakingRoutes(app: FastifyInstance) {
     return { game: x };
   });
   app.get("/admin/games/stats", { preHandler: requirePermission("games.monitor") }, async () => {
-    const rows = (await db.execute(sql`SELECT g.slug, coalesce(sum(st.matches), 0)::int AS matches, coalesce(sum(st.ai_matches), 0)::int AS "aiMatches", count(st.user_id)::int AS players,
-      coalesce(sum(st.play_seconds), 0)::bigint AS "playSeconds", coalesce(max(st.rating), 0)::int AS "topRating" FROM games g LEFT JOIN game_stats st ON st.game_id = g.id GROUP BY g.slug ORDER BY g.slug`)).rows;
+    // المباريات تُعدّ من الجلسات نفسها (جمع إحصائيات اللاعبين يكرر المباراة بعدد المشاركين فيها)
+    const rows = (await db.execute(sql`SELECT g.slug,
+      (SELECT count(*) FROM game_sessions s WHERE s.game_id = g.id AND s.status = 'finished')::int AS matches,
+      (SELECT count(*) FROM game_sessions s WHERE s.game_id = g.id AND s.status = 'finished' AND (s.kind = 'ai' OR s.ai_seats <> '{}'::jsonb))::int AS "aiMatches",
+      (SELECT count(*) FROM game_stats st WHERE st.game_id = g.id AND (st.matches > 0 OR st.ai_matches > 0))::int AS players,
+      (SELECT coalesce(sum(st.play_seconds), 0) FROM game_stats st WHERE st.game_id = g.id)::bigint AS "playSeconds",
+      (SELECT coalesce(max(st.rating), 0) FROM game_stats st WHERE st.game_id = g.id AND st.matches > 0)::int AS "topRating"
+      FROM games g ORDER BY g.slug`)).rows;
     return { items: rows };
   });
   void G;

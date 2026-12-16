@@ -6,12 +6,14 @@ import { api, ApiError } from "../lib/api";
 import { errorText } from "../lib/errors";
 import { Field } from "../components/ui";
 import { LangSelect } from "../components/Layout";
+import { Aurora } from "../components/motion";
 
 const device = () => `${navigator.platform || "web"} · ${navigator.userAgent.match(/(Chrome|Firefox|Safari|Edg)\/[\d.]+/)?.[0] ?? "browser"}`.slice(0, 120);
 
 function AuthCard({ title, sub, children }: { title: string; sub: string; children: React.ReactNode }) {
   return (
     <main className="auth">
+      <Aurora />
       <div className="auth-card">
         <div className="row between" style={{ marginBottom: 24 }}>
           <Link to="/" className="row" style={{ gap: 12 }}><img src="/brand/whsto-icon-64.png" alt="WHSTO" width={44} height={44} style={{ borderRadius: 12 }} /></Link>

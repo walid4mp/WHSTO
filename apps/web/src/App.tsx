@@ -27,6 +27,7 @@ const InviteAccept = lazy(() => import("./pages/Communities").then((m) => ({ def
 const Games = lazy(() => import("./pages/Games"));
 const GameSession = lazy(() => import("./pages/Games").then((m) => ({ default: m.GameSession })));
 const ReflexGame = lazy(() => import("./pages/Games").then((m) => ({ default: m.ReflexGame })));
+const GameRoom = lazy(() => import("./pages/GameRoom"));
 const Love = lazy(() => import("./pages/Love"));
 const Ai = lazy(() => import("./pages/Ai"));
 const Creator = lazy(() => import("./pages/Creator"));
@@ -44,6 +45,8 @@ function SessionPending() {
   return (
     <main className="page">
       <div className="state" role="alert" aria-live="polite">
+        {/* الشعار «يتنفس» ما دامت إعادة المحاولة جارية، ويهدأ حين تتوقف */}
+        <div className={`brand-loader${connecting ? "" : " idle"}`} aria-hidden="true"><img src="/brand/whsto-icon-192.png" alt="" width={72} height={72} /></div>
         <div className="state-title">{t("mobile.connectFailed")}</div>
         <div className="small">{t("mobile.connectFailedHint")}</div>
         <button className="btn btn-primary" onClick={retry} disabled={connecting}>{connecting ? t("common.loading") : t("common.retry")}</button>
@@ -109,6 +112,7 @@ export default function App() {
                   <Route path="/games" element={<Games />} />
                   <Route path="/games/session/:id" element={<GameSession />} />
                   <Route path="/games/play/reflex" element={<ReflexGame />} />
+                  <Route path="/games/rooms/:id" element={<GameRoom />} />
                   <Route path="/love" element={<Love />} />
                   <Route path="/ai" element={<Ai />} />
                   <Route path="/creator" element={<Creator />} />

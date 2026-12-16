@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useI18n } from "../lib/i18n";
 import { useAuth } from "../lib/auth";
@@ -9,8 +9,24 @@ import Feed from "../components/Feed";
 import { Avatar, Empty, ErrorState, Field, Loading, Modal, Verified, useAsync, useToast } from "../components/ui";
 import { Icon } from "../components/Icon";
 import { checkFile, uploadReady } from "../lib/uploads";
+import { Aurora, stagger, useParallaxFallback } from "../components/motion";
 
 type P = Record<string, any>;
+
+/** غلاف الملف: يتحرك أبطأ من الصفحة عند التمرير، ويظهر بتكبير خفيف عند فتح الملف */
+function Cover({ url }: { url?: string | null }) {
+  const par = useRef<HTMLDivElement>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  useParallaxFallback(par);
+  const ok = !!url && failed !== url;
+  return (
+    <div className="profile-cover" data-testid="profile-cover">
+      <div className="cover-par" ref={par}>
+        {ok ? <img src={url!} alt="" onError={() => setFailed(url ?? null)} /> : <div className="cover-fallback"><Aurora /></div>}
+      </div>
+    </div>
+  );
+}
 function EditProfile({ p, onClose, onSaved }: { p: P; onClose: () => void; onSaved: () => void }) {
   const { t } = useI18n();
   const { reload } = useAuth();
@@ -73,10 +89,10 @@ export default function Profile() {
   return (
     <main className="page">
       <div className="card" style={{ padding: 0, overflow: "hidden" }}>
-        <div style={{ height: 140, background: p.coverUrl ? `url(${p.coverUrl}) center/cover` : "var(--grad)", opacity: p.coverUrl ? 1 : 0.5 }} />
-        <div style={{ padding: 16, marginTop: -56 }}>
+        <Cover url={p.coverUrl} />
+        <div className="profile-head" style={{ padding: 16, marginTop: -56 }}>
           <div className="row between" style={{ alignItems: "flex-end" }}>
-            <span style={{ border: "4px solid var(--surface)", borderRadius: "50%" }}><Avatar src={p.avatarUrl} name={p.displayName} size={96} online={!!p.online} /></span>
+            <span className="appear-zoom" style={{ border: "4px solid var(--surface)", borderRadius: "50%", ...stagger(1) }}><Avatar src={p.avatarUrl} name={p.displayName} size={96} online={!!p.online} /></span>
             <div className="row wrap">
               {p.isSelf ? <button className="btn btn-ghost" onClick={() => setEdit(true)}>{t("profile.editProfile")}</button> : (<>
                 <button className={`btn ${p.following || p.followRequested ? "btn-ghost" : "btn-primary"}`} onClick={() => act(() => api(`/users/${p.id}/follow`, { method: p.following || p.followRequested ? "DELETE" : "POST" }))}>
@@ -89,12 +105,12 @@ export default function Profile() {
               </>)}
             </div>
           </div>
-          <h1 className="h2 row" style={{ marginTop: 12 }}>{p.displayName}<Verified type={p.verifiedType} />{p.isVip && <span className="badge badge-purple">VIP</span>}</h1>
+          <h1 className="h2 row appear" style={{ marginTop: 12, ...stagger(2) }}>{p.displayName}<Verified type={p.verifiedType} />{p.isVip && <span className="badge badge-purple">VIP</span>}</h1>
           <div className="muted">@{p.username} · {t("profile.level")} {p.level}{p.followsYou && <span className="badge" style={{ marginInlineStart: 8 }}>{t("common.following")}</span>}</div>
           {p.bio && <p dir="auto" style={{ whiteSpace: "pre-wrap" }}>{p.bio}</p>}
           {p.website && <a href={p.website} target="_blank" rel="noopener noreferrer nofollow" style={{ color: "var(--link)" }} className="small">{p.website.replace(/^https?:\/\//, "")}</a>}
           {p.relationship && <div className="small muted" style={{ marginTop: 8 }}>♥ <Link to={`/u/${p.relationship.partner.username}`}>@{p.relationship.partner.username}</Link></div>}
-          <div className="row-2" style={{ marginTop: 16 }}>
+          <div className="row-2 appear" style={{ marginTop: 16, ...stagger(3) }}>
             <span><b>{fmtNum(p.postCount, locale)}</b> <span className="muted small">{t("profile.posts")}</span></span>
             <span><b>{fmtNum(p.followerCount, locale)}</b> <span className="muted small">{t("profile.followers")}</span></span>
             <span><b>{fmtNum(p.followingCount, locale)}</b> <span className="muted small">{t("profile.following")}</span></span>

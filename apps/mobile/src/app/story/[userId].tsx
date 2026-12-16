@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, TextInput, View, useWindowDimensions } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { Image } from "expo-image";
@@ -14,6 +14,8 @@ import { C, FONT, G, R, S } from "../../lib/theme";
 import { Avatar, Loading, Row, Txt, Verified, useToast } from "../../components/ui";
 import { Icon } from "../../components/Icon";
 import { fetchStories, storyCache, type Story, type StoryGroup } from "../../components/Stories";
+import { Appear, FloatUp, Pressy } from "../../components/motion";
+import { haptic } from "../../lib/motion";
 
 const IMAGE_MS = 5000;
 const REACTIONS = ["❤️", "🔥", "😂", "😮", "😢", "👏"];
@@ -39,6 +41,8 @@ export default function StoryViewer() {
   const [paused, setPaused] = useState(false);
   const [reply, setReply] = useState("");
   const [viewers, setViewers] = useState<null | { viewCount: number; viewers: Record<string, any>[] }>(null);
+  const [floats, setFloats] = useState<{ k: number; emoji: string; x: number }[]>([]);
+  const floatSeq = useRef(0);
 
   useEffect(() => { if (!groups) fetchStories().then(setGroups).catch((e) => { toast(errorText(e, t)); router.back(); }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -83,6 +87,10 @@ export default function StoryViewer() {
     try { await api(`/stories/${s.id}/reply`, { body: { body } }); setReply(""); toast(t("stories.replySent")); } catch (e) { toast(errorText(e, t)); }
   };
   const react = async (r: string) => {
+    // التفاعل يطفو من الشريط للأعلى فوراً، ثم يؤكده الخادم
+    haptic.light();
+    const k = ++floatSeq.current;
+    setFloats((f) => [...f.slice(-6), { k, emoji: r, x: 30 + ((k * 23) % 40) }]);
     try { await api(`/stories/${s.id}/react`, { body: { reaction: r } }); toast(r); } catch (e) { toast(errorText(e, t)); }
   };
   const remove = async () => {
@@ -110,6 +118,8 @@ export default function StoryViewer() {
   return (
     <View style={{ flex: 1, backgroundColor: "#000", direction: rtl ? "rtl" : "ltr" }}>
       <Pressable style={{ flex: 1 }} onPress={(e) => tap(e.nativeEvent.locationX)} onLongPress={() => setPaused(true)} onPressOut={() => paused && !viewers && setPaused(false)} accessibilityLabel={t("common.next")}>
+        {/* كل قصة تظهر بتلاشٍ ناعم عند الانتقال إليها */}
+        <Appear key={s.id} kind="fade" style={{ flex: 1 }}>
         {s.type === "text" ? (
           solid ? <View style={{ flex: 1, backgroundColor: solid, alignItems: "center", justifyContent: "center", padding: S(4) }}><Txt style={{ color: "#fff", fontSize: 28, lineHeight: 42, fontFamily: FONT.bold, textAlign: "center" }}>{s.text}</Txt></View>
             : <LinearGradient colors={G.brand} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: S(4) }}><Txt style={{ color: "#fff", fontSize: 28, lineHeight: 42, fontFamily: FONT.bold, textAlign: "center" }}>{s.text}</Txt></LinearGradient>
@@ -118,6 +128,7 @@ export default function StoryViewer() {
         ) : (
           <Image source={{ uri: imgUri }} style={{ flex: 1 }} contentFit="contain" />
         )}
+        </Appear>
         {s.type !== "text" && s.text ? <Txt style={{ position: "absolute", bottom: 120, start: S(2), end: S(2), color: "#fff", textAlign: "center", fontFamily: FONT.semibold, fontSize: 18, textShadowColor: "#000", textShadowRadius: 6 }}>{s.text}</Txt> : null}
       </Pressable>
 
@@ -151,7 +162,7 @@ export default function StoryViewer() {
           ) : (
             <>
               <Row style={{ justifyContent: "center" }} gap={1.5}>
-                {REACTIONS.map((r) => <Pressable key={r} onPress={() => react(r)} accessibilityRole="button" accessibilityLabel={r} hitSlop={6}><Txt style={{ fontSize: 28, lineHeight: 36 }}>{r}</Txt></Pressable>)}
+                {REACTIONS.map((r) => <Pressy key={r} onPress={() => react(r)} accessibilityRole="button" accessibilityLabel={r} hitSlop={6} scaleTo={0.8}><Txt style={{ fontSize: 28, lineHeight: 36 }}>{r}</Txt></Pressy>)}
               </Row>
               {s.allowReplies !== false && (
                 <Row>
@@ -167,6 +178,9 @@ export default function StoryViewer() {
         </LinearGradient>
       </KeyboardAvoidingView>
 
+      <View pointerEvents="none" style={{ position: "absolute", bottom: ins.bottom + 120, start: 0, end: 0, height: 320 }}>
+        {floats.map((f) => <FloatUp key={f.k} testID="story-float" distance={280} duration={1800} style={{ bottom: 0, left: `${f.x}%` }} onDone={() => setFloats((x) => x.filter((y) => y.k !== f.k))}><Txt style={{ fontSize: 40, lineHeight: 50 }}>{f.emoji}</Txt></FloatUp>)}
+      </View>
       <Modal visible={!!viewers} transparent animationType="slide" onRequestClose={() => { setViewers(null); setPaused(false); }}>
         <Pressable style={{ flex: 1, backgroundColor: C.overlay }} onPress={() => { setViewers(null); setPaused(false); }} />
         <View style={{ maxHeight: "60%", backgroundColor: C.surface, borderTopLeftRadius: R.xl, borderTopRightRadius: R.xl, padding: S(2), paddingBottom: ins.bottom + S(2), direction: rtl ? "rtl" : "ltr" }}>

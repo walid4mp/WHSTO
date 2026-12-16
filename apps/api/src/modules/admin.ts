@@ -228,16 +228,17 @@ export default async function adminRoutes(app: FastifyInstance) {
   });
 
   // ── جلسات الألعاب ──
-  app.get("/admin/games/sessions", { preHandler: requirePermission("live.monitor") }, async (req) => {
-    const q = parse(z.object({ status: z.enum(["waiting", "playing", "finished", "abandoned"]).optional() }), req.query);
+  // كل دور يملك live.monitor يملك games.monitor أيضاً؛ ويضاف مدير المحتوى المسؤول عن الألعاب
+  app.get("/admin/games/sessions", { preHandler: requirePermission("games.monitor") }, async (req) => {
+    const q = parse(z.object({ status: z.enum(["waiting", "playing", "finished", "abandoned"]).optional(), kind: z.enum(["friend", "voice", "room", "match", "ai", "solo"]).optional() }), req.query);
     const GS = schema.gameSessions;
     const rows = await db.select({
-      s: { id: GS.id, status: GS.status, createdAt: GS.createdAt, startedAt: GS.startedAt, finishedAt: GS.finishedAt, winnerId: GS.winnerId, voiceRoomId: GS.voiceRoomId, conversationId: GS.conversationId },
+      s: { id: GS.id, status: GS.status, kind: GS.kind, rated: GS.rated, roomId: GS.roomId, aiSeats: GS.aiSeats, createdAt: GS.createdAt, startedAt: GS.startedAt, finishedAt: GS.finishedAt, winnerId: GS.winnerId, voiceRoomId: GS.voiceRoomId, conversationId: GS.conversationId },
       game: { slug: schema.games.slug, name: schema.games.name },
       host: userCard,
       players: sql<{ id: string; displayName: string }[]>`(SELECT coalesce(json_agg(json_build_object('id', u.id, 'displayName', u.display_name) ORDER BY gp.seat), '[]'::json) FROM game_players gp JOIN users u ON u.id = gp.user_id WHERE gp.session_id = ${GS.id})`,
     }).from(GS).innerJoin(schema.games, eq(schema.games.id, GS.gameId)).innerJoin(U, eq(U.id, GS.hostId))
-      .where(q.status ? eq(GS.status, q.status) : undefined).orderBy(desc(GS.createdAt)).limit(100);
+      .where(and(q.status ? eq(GS.status, q.status) : undefined, q.kind ? eq(GS.kind, q.kind) : undefined)).orderBy(desc(GS.createdAt)).limit(100);
     return { items: rows.map((r) => ({ ...r.s, game: r.game, host: r.host, players: r.players })) };
   });
 

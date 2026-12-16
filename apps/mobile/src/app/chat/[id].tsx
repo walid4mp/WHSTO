@@ -12,14 +12,50 @@ import { getSocket } from "../../lib/realtime";
 import { useAsync } from "../../lib/useAsync";
 import { uuid } from "../../lib/uuid";
 import { timeAgo } from "@whsto/i18n";
-import { Avatar, Empty, ErrorState, IconButton, Loading, Row, Screen, Txt, useToast } from "../../components/ui";
+import { Avatar, Empty, ErrorState, IconButton, Loading, Row, Screen, Txt, Verified, useToast } from "../../components/ui";
 import { VideoBlock } from "../../components/Post";
 import { Icon } from "../../components/Icon";
 import { convName } from "../../lib/chat";
 import { useCalls } from "../../components/Calls";
 import { C, R, S } from "../../lib/theme";
 
-type Msg = { id: string; conversationId: string; body: string | null; createdAt: string; editedAt?: string | null; deleted?: boolean; mine?: boolean; sender?: { id: string; displayName: string }; media?: { kind: string; urls: Record<string, string> } | null; sticker?: { url: string } | null; replyTo?: { body: string | null } | null };
+type Msg = { id: string; conversationId: string; kind?: string; post?: SharedPost | null; body: string | null; createdAt: string; editedAt?: string | null; deleted?: boolean; mine?: boolean; sender?: { id: string; displayName: string }; media?: { kind: string; urls: Record<string, string> } | null; sticker?: { url: string } | null; replyTo?: { body: string | null } | null };
+
+type SharedPost = { id: string; unavailable?: boolean; type?: string; body?: string; mediaCount?: number; author?: { displayName: string; username: string; avatarUrl: string | null; verifiedType?: string | null }; media?: { kind: string; urls: Record<string, string> }[] };
+
+/** منشور مُشارك داخل المحادثة: معاينة (صورة، صاحب المنشور، الوصف) تفتح المنشور الأصلي؛ وما لم يعد متاحاً يظهر كذلك */
+function SharedPostCard({ p }: { p: SharedPost | null | undefined }) {
+  const { t } = useI18n();
+  if (!p || p.unavailable) {
+    return (
+      <View style={{ width: 240, flexDirection: "row", alignItems: "center", gap: S(1), padding: S(1.5), borderRadius: R.md, backgroundColor: C.surface, borderWidth: 1, borderColor: C.border }}>
+        <Icon name="eye" size={18} color={C.muted} /><Txt variant="muted" style={{ flex: 1 }}>{t("share.unavailable")}</Txt>
+      </View>
+    );
+  }
+  const m = p.media?.[0];
+  const thumb = m ? m.urls.poster ?? m.urls.md ?? m.urls.sm ?? m.urls.lg : undefined;
+  const a = p.author;
+  return (
+    <Pressable onPress={() => router.push(`/post/${p.id}`)} accessibilityRole="link" accessibilityLabel={`${t("share.sharedPost")}: ${a?.displayName ?? ""}`}
+      style={({ pressed }) => ({ width: 240, borderRadius: R.md, overflow: "hidden", backgroundColor: C.surface, borderWidth: 1, borderColor: C.border, opacity: pressed ? 0.85 : 1 })}>
+      <Row gap={0.75} style={{ padding: S(1) }}>
+        <Avatar uri={a?.avatarUrl} name={a?.displayName} size={28} />
+        <Txt variant="bold" numberOfLines={1} style={{ flexShrink: 1 }}>{a?.displayName}</Txt>
+        <Verified type={a?.verifiedType} size={14} />
+      </Row>
+      {thumb && (
+        <View>
+          <Image source={{ uri: abs(thumb) }} style={{ width: 240, height: m?.kind === "video" ? 300 : 220 }} contentFit="cover" />
+          {m?.kind === "video" && <View style={{ position: "absolute", inset: 0, alignItems: "center", justifyContent: "center" }}><View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: "rgba(0,0,0,0.5)", alignItems: "center", justifyContent: "center" }}><Icon name="play" size={24} color="#fff" fill /></View></View>}
+          {(p.mediaCount ?? 0) > 1 && <View style={{ position: "absolute", top: 6, end: 6 }}><Icon name="layers" size={18} color="#fff" /></View>}
+        </View>
+      )}
+      {!!p.body && <Txt numberOfLines={3} style={{ paddingHorizontal: S(1), paddingTop: S(1) }}>{p.body}</Txt>}
+      <Row gap={0.5} style={{ padding: S(1) }}><Icon name="share" size={14} color={C.violet} /><Txt variant="small" style={{ color: C.violet }}>{t("share.open")}</Txt></Row>
+    </Pressable>
+  );
+}
 
 export default function Chat() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -139,6 +175,7 @@ export default function Chat() {
                     {m.media?.kind === "image" && <Image source={{ uri: abs(m.media.urls.md ?? m.media.urls.lg) }} style={{ width: 220, height: 220, borderRadius: R.md }} contentFit="cover" />}
                     {m.media?.kind === "video" && <View style={{ width: 240, borderRadius: R.md, overflow: "hidden" }}><VideoBlock m={{ id: m.id, kind: "video", status: "ready", urls: m.media.urls }} height={180} /></View>}
                     {m.sticker && <Image source={{ uri: abs(m.sticker.url) }} style={{ width: 96, height: 96 }} />}
+                    {m.kind === "post_share" && <SharedPostCard p={m.post} />}
                     {!!m.body && <Txt>{m.body}</Txt>}
                   </>}
                   <Row gap={1}>

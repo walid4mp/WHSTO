@@ -459,6 +459,47 @@ describe("نظام الألعاب الموحد", () => {
     void sb;
   });
 
+  it("16ب: نافذة التصنيف تتسع مع الانتظار، وسؤال المنتظر الدوري يطابق دون انتظار المهمة الدورية", async () => {
+    const a = await makeUser(), b = await makeUser();
+    await connect(a); await connect(b);
+    const [g] = await db.select({ id: schema.games.id }).from(schema.games).where(eq(schema.games.slug, "connect4"));
+    // فرق التصنيف 300 أكبر من النافذة الابتدائية (100)، فلا مطابقة فورية
+    await db.insert(schema.gameStats).values([{ userId: a.id, gameId: g.id, rating: 850 }, { userId: b.id, gameId: g.id, rating: 1150 }]);
+    const ta = await api("POST", "/matchmaking", { token: a.token, body: { game: "connect4" } });
+    expect(ta.body.ticket.status).toBe("searching");
+    const tb = await api("POST", "/matchmaking", { token: b.token, body: { game: "connect4" } });
+    expect(tb.body.ticket.status).toBe("searching");
+    expect((await api("GET", "/matchmaking", { token: a.token })).body.ticket.status).toBe("searching");
+    // بعد 25 ثانية من الانتظار تصبح النافذة 100 + 250 = 350 فتشمل الفرق
+    await db.update(schema.matchmakingTickets).set({ createdAt: new Date(Date.now() - 25_000) }).where(eq(schema.matchmakingTickets.id, ta.body.ticket.id));
+    const r = (await api("GET", "/matchmaking", { token: a.token })).body.ticket;
+    expect(r.status).toBe("matched");
+    expect(r.sessionId).toBeTruthy();
+    const rb = (await api("GET", "/matchmaking", { token: b.token })).body.ticket;
+    expect(rb).toMatchObject({ status: "matched", sessionId: r.sessionId });
+    const s = (await api("GET", `/game-sessions/${r.sessionId}`, { token: b.token })).body;
+    expect(s).toMatchObject({ kind: "match", rated: true });
+    expect(s.players.map((p: any) => p.id).sort()).toEqual([a.id, b.id].sort());
+  });
+
+  it("16ج: مهلة العودة في المطابقة السريعة تأتي من إعداد اللعبة في لوحة الإدارة", async () => {
+    const a = await makeUser(), b = await makeUser(), admin = await makeUser();
+    await db.update(schema.users).set({ adminRole: "moderator" }).where(eq(schema.users.id, admin.id));
+    expect((await api("PATCH", "/admin/games/domino", { token: admin.token, body: { settings: { reconnectSec: 30 } } })).status).toBe(200);
+    const sa = await connect(a); await connect(b);
+    await api("POST", "/matchmaking", { token: a.token, body: { game: "domino" } });
+    const sid = (await api("POST", "/matchmaking", { token: b.token, body: { game: "domino" } })).body.sessionId;
+    expect(sid).toBeTruthy();
+    sa.close();
+    const y = await until(() => api("GET", `/game-sessions/${sid}`, { token: b.token }), (r) => !!r.body.players.find((p: any) => p.id === a.id).absentDeadline, 8000);
+    const p = y.body.players.find((x: any) => x.id === a.id);
+    const grace = (new Date(p.absentDeadline).getTime() - new Date(p.disconnectedAt).getTime()) / 1000;
+    expect(grace).toBeGreaterThan(28);
+    expect(grace).toBeLessThan(32);
+    await api("PATCH", "/admin/games/domino", { token: admin.token, body: { settings: { reconnectSec: 90 } } });
+    await api("POST", `/game-sessions/${sid}/resign`, { token: b.token, body: {} });
+  });
+
   it("19 + الإدارة: صلاحيات، مكافحة الغش، حظر من الألعاب، تعطيل لعبة، وإغلاق غرفة مخالفة", async () => {
     const owner = await makeUser(), x = await makeUser(), admin = await makeUser();
     await db.update(schema.users).set({ adminRole: "moderator" }).where(eq(schema.users.id, admin.id));
@@ -487,6 +528,51 @@ describe("نظام الألعاب الموحد", () => {
     expect((await api("POST", "/games/connect4/ai", { token: x.token, body: { level: "easy" } })).status).toBe(404);
     await api("PATCH", "/admin/games/connect4", { token: admin.token, body: { active: true, settings: { aiLevels: ["easy", "medium", "hard", "expert"] } } });
     expect((await api("GET", "/admin/games/events?type=room_closed", { token: admin.token })).body.items.some((e: any) => e.roomId === r.id)).toBe(true);
+    // الإحصائيات تعدّ المباريات نفسها لا مشاركات اللاعبين
+    const fin = await db.select({ id: schema.gameSessions.id }).from(schema.gameSessions).innerJoin(schema.games, eq(schema.games.id, schema.gameSessions.gameId)).where(and(eq(schema.games.slug, "tictactoe"), eq(schema.gameSessions.status, "finished")));
+    const ttt = (await api("GET", "/admin/games/stats", { token: admin.token })).body.items.find((i: any) => i.slug === "tictactoe");
+    expect(fin.length).toBeGreaterThan(0);
+    expect(ttt.matches).toBe(fin.length);
+    // قائمة المباريات: تصفية حسب النوع، ومقاعد الذكاء الاصطناعي ظاهرة
+    const ai = (await api("GET", "/admin/games/sessions?kind=ai", { token: admin.token })).body.items;
+    expect(ai.length).toBeGreaterThan(0);
+    expect(ai.every((s: any) => s.kind === "ai" && Object.keys(s.aiSeats).length > 0)).toBe(true);
+    // مدير المحتوى (صلاحية الألعاب) يرى المباريات، والدعم لا يراها
+    const cm = await makeUser(), sup = await makeUser();
+    await db.update(schema.users).set({ adminRole: "content_manager" }).where(eq(schema.users.id, cm.id));
+    await db.update(schema.users).set({ adminRole: "support" }).where(eq(schema.users.id, sup.id));
+    expect((await api("GET", "/admin/games/sessions", { token: cm.token })).status).toBe(200);
+    expect((await api("GET", "/admin/games/sessions", { token: sup.token })).status).toBe(403);
+  });
+
+  it("19ب: قيود الإدارة على الغرفة تسري على المالك ولا يرفعها إلا الإدارة", async () => {
+    const owner = await makeUser(), admin = await makeUser(), sup = await makeUser();
+    await db.update(schema.users).set({ adminRole: "moderator" }).where(eq(schema.users.id, admin.id));
+    await db.update(schema.users).set({ adminRole: "support" }).where(eq(schema.users.id, sup.id));
+    const { room: r } = await makeRoom(owner, "tictactoe", {}, true);
+    const say = (body: string) => api("POST", `/game-rooms/${r.id}/messages`, { token: owner.token, body: { kind: "text", body } });
+    expect((await say("قبل القيد")).status).toBe(200);
+    // الدعم لا يملك صلاحية التحكم، والطلب الفارغ مرفوض
+    expect((await api("POST", `/admin/games/rooms/${r.id}/controls`, { token: sup.token, body: { chat: "off" } })).status).toBe(403);
+    expect((await api("POST", `/admin/games/rooms/${r.id}/controls`, { token: admin.token, body: {} })).status).toBe(400);
+    expect((await api("POST", `/admin/games/rooms/${r.id}/controls`, { token: admin.token, body: { chat: "off", gifts: false } })).status).toBe(200);
+    // المالك نفسه لا يكتب، ولا يغيّر القيمة المقفلة، ويغيّر غيرها مع بقاء القيد
+    expect((await say("أثناء القيد")).body.error.code).toBe("chat_locked");
+    const undo = await api("PATCH", `/game-rooms/${r.id}`, { token: owner.token, body: { settings: { chat: "everyone" } } });
+    expect(undo.status).toBe(403);
+    expect(undo.body.error.code).toBe("admin_locked");
+    expect(undo.body.error.details.keys).toEqual(["chat"]);
+    expect((await api("PATCH", `/game-rooms/${r.id}`, { token: owner.token, body: { settings: { maxSpectators: 40, adminLocks: {} } } })).status).toBe(200);
+    const st = (await room(owner, r.id)).body.room.settings;
+    expect(st).toMatchObject({ chat: "off", gifts: false, maxSpectators: 40, adminLocks: { chat: "off", gifts: false } });
+    expect((await api("GET", `/admin/games/events?type=admin_locked`, { token: admin.token })).body.items.some((e: any) => e.roomId === r.id)).toBe(true);
+    // رفع القيود يعيد الإعداد للمالك
+    expect((await api("POST", `/admin/games/rooms/${r.id}/controls`, { token: admin.token, body: { unlock: true } })).status).toBe(200);
+    expect((await room(owner, r.id)).body.room.settings.adminLocks).toBeUndefined();
+    expect((await api("PATCH", `/game-rooms/${r.id}`, { token: owner.token, body: { settings: { chat: "everyone" } } })).status).toBe(200);
+    expect((await say("بعد رفع القيد")).status).toBe(200);
+    const acts = await db.select({ action: schema.auditLogs.action }).from(schema.auditLogs).where(eq(schema.auditLogs.targetId, r.id));
+    expect(acts.map((a) => a.action).sort()).toEqual(["game_room.controls", "game_room.unlock"]);
   });
 
   it("20: قائمة الألعاب تعرض قدرات كل لعبة وإعدادات الإدارة", async () => {

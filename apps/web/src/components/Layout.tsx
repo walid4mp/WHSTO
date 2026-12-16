@@ -7,6 +7,7 @@ import { getSocket, closeSocket } from "../lib/realtime";
 import { Icon } from "./Icon";
 import { Avatar, Loading } from "./ui";
 import { CallProvider } from "./Calls";
+import { FxProvider } from "./motion";
 
 export function Brand() {
   return <Link to="/" className="brand"><img src="/brand/whsto-icon-64.png" alt="" width={36} height={36} /><span>WHSTO</span></Link>;
@@ -52,6 +53,7 @@ export default function Layout() {
 
   return (
     <CallProvider>
+    <FxProvider>
     <div className="shell">
       <aside className="sidenav" aria-label="main">
         <Brand />
@@ -74,12 +76,13 @@ export default function Layout() {
         </header>
         <Suspense fallback={<main className="page"><Loading lines={2} /></main>}><Outlet /></Suspense>
         <nav className="bottomnav" aria-label="mobile">
-          {[["/home", "home"], ["/explore", "search"], ["/reels", "reels"], ["/messages", "chat"], [`/u/${user?.username ?? ""}`, "user"]].map(([to, icon]) => (
-            <NavLink key={icon} to={to} className={({ isActive }) => (isActive ? "active" : "")} aria-label={icon}><Icon name={icon} />{icon === "chat" && unread.msg > 0 && <span className="dot" style={{ position: "absolute", top: 14, marginInlineStart: 18 }} />}</NavLink>
+          {[["/home", "home", t("nav.home")], ["/explore", "search", t("nav.explore")], ["/reels", "reels", t("nav.reels")], ["/messages", "chat", t("nav.messages")], [`/u/${user?.username ?? ""}`, "user", t("nav.profile")]].map(([to, icon, label]) => (
+            <NavLink key={icon} to={to} className={({ isActive }) => (isActive ? "active" : "")} aria-label={label}><Icon name={icon} />{icon === "chat" && unread.msg > 0 && <span className="dot" style={{ position: "absolute", top: 14, marginInlineStart: 18 }} />}</NavLink>
           ))}
         </nav>
       </div>
     </div>
+    </FxProvider>
     </CallProvider>
   );
 }
