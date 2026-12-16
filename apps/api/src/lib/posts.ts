@@ -21,7 +21,7 @@ export async function hydratePosts(rows: PostRow[], viewerId: string | null, ext
   const all = [...rows, ...origRows];
   const ids = all.map((r) => r.id);
   const authorIds = [...new Set(all.map((r) => r.authorId))];
-  const [authors, pm, polls, opts, myReacts, myMarks, myVotes] = await Promise.all([
+  const [authors, pm, polls, opts, myReacts, myMarks, myVotes, myFollows] = await Promise.all([
     db.select(userCard).from(schema.users).where(inArray(schema.users.id, authorIds)),
     db.select({ postId: schema.postMedia.postId, position: schema.postMedia.position, alt: schema.postMedia.altText, m: schema.media })
       .from(schema.postMedia).innerJoin(schema.media, eq(schema.media.id, schema.postMedia.mediaId)).where(inArray(schema.postMedia.postId, ids)),
@@ -30,6 +30,8 @@ export async function hydratePosts(rows: PostRow[], viewerId: string | null, ext
     viewerId ? db.select().from(schema.reactions).where(and(eq(schema.reactions.userId, viewerId), eq(schema.reactions.targetType, "post"), inArray(schema.reactions.targetId, ids))) : [],
     viewerId ? db.select().from(schema.bookmarks).where(and(eq(schema.bookmarks.userId, viewerId), inArray(schema.bookmarks.postId, ids))) : [],
     viewerId ? db.select().from(schema.pollVotes).where(and(eq(schema.pollVotes.userId, viewerId), inArray(schema.pollVotes.postId, ids))) : [],
+    // حالة متابعة المشاهد لكل مؤلف (زر «متابعة» في الريلز والمنشورات): accepted أو pending أو لا شيء
+    viewerId ? db.select({ id: schema.follows.followeeId, status: schema.follows.status }).from(schema.follows).where(and(eq(schema.follows.followerId, viewerId), inArray(schema.follows.followeeId, authorIds))) : [],
   ]);
   const myReposts = viewerId ? await db.select({ id: P.repostOfId }).from(P).where(and(eq(P.authorId, viewerId), inArray(P.repostOfId, ids), eq(P.status, "published"))) : [];
   const am = new Map(authors.map((a) => [a.id, a]));
@@ -44,7 +46,7 @@ export async function hydratePosts(rows: PostRow[], viewerId: string | null, ext
         myVotes: myVotes.filter((v) => v.postId === r.id).map((v) => v.optionId),
       } : null,
       counts: { likes: r.likeCount, comments: r.commentCount, reposts: r.repostCount, saves: r.saveCount, shares: r.shareCount, views: r.viewCount },
-      viewer: { reaction: myReacts.find((x) => x.targetId === r.id)?.type ?? null, bookmarked: myMarks.some((x) => x.postId === r.id), reposted: myReposts.some((x) => x.id === r.id) },
+      viewer: { reaction: myReacts.find((x) => x.targetId === r.id)?.type ?? null, bookmarked: myMarks.some((x) => x.postId === r.id), reposted: myReposts.some((x) => x.id === r.id), follow: myFollows.find((f) => f.id === r.authorId)?.status ?? null },
       allowComments: r.allowComments, allowDownload: r.allowDownload, audioTitle: r.audioTitle, captionsVtt: r.captionsVtt,
       location: r.location, isSensitive: r.isSensitive, communityId: r.communityId,
       pinned: !!r.pinnedAt, featured: r.isFeatured,

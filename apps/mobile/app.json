@@ -67,6 +67,15 @@
         }
       ],
       [
+        "expo-media-library",
+        {
+          "photosPermission": "يحفظ WHSTO الصور ومقاطع الفيديو التي تنزّلها في معرض جهازك. WHSTO saves the photos and videos you download to your gallery.",
+          "savePhotosPermission": "يحفظ WHSTO الصور ومقاطع الفيديو التي تنزّلها في معرض جهازك. WHSTO saves the photos and videos you download to your gallery.",
+          "isAccessMediaLocationEnabled": false,
+          "granularPermissions": []
+        }
+      ],
+      [
         "expo-notifications",
         {
           "color": "#7652D6"

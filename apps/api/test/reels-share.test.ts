@@ -151,3 +151,21 @@ describe("التنزيل وإعادة النشر والتثبيت", () => {
     expect((await api("GET", `/users/${a.id}/posts?type=reel`, { token: b.token })).body.pinned).toBeUndefined();
   });
 });
+
+describe("حالة المتابعة في المنشورات", () => {
+  it("كل منشور يحمل حالة متابعة المشاهد لمؤلفه (للزر في الريلز)", async () => {
+    const a = await makeUser(), b = await makeUser();
+    const p = await photoPost(a.token);
+    expect((await postRow(b.token, p.id)).viewer.follow).toBeNull();
+    expect((await api("POST", `/users/${a.id}/follow`, { token: b.token })).body.status).toBe("accepted");
+    expect((await postRow(b.token, p.id)).viewer.follow).toBe("accepted");
+    // تظهر في الخلاصات أيضاً (لا في صفحة المنشور وحدها)
+    const feed = await api("GET", `/users/${a.id}/posts`, { token: b.token });
+    expect(feed.body.items.find((x: any) => x.id === p.id).viewer.follow).toBe("accepted");
+    // المؤلف نفسه لا يتابع نفسه
+    expect((await postRow(a.token, p.id)).viewer.follow).toBeNull();
+    // إلغاء المتابعة يعيدها إلى لا شيء
+    expect((await api("DELETE", `/users/${a.id}/follow`, { token: b.token })).status).toBe(200);
+    expect((await postRow(b.token, p.id)).viewer.follow).toBeNull();
+  });
+});

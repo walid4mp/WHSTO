@@ -27,6 +27,8 @@ export function Feed({ path, query, emptyTitle, header }: { path: string; query?
     } catch (e) { if (my === seq.current) { setError(e); setState("error"); } }
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { load(null, "loading"); }, [load]);
+  // حظر أو كتم مؤلف: تختفي منشوراته وإعادات نشر محتواه من الخلاصة فوراً
+  const hideAuthor = useCallback((aid: string) => setItems((x) => x.filter((p) => p.author?.id !== aid && p.repostOf?.author?.id !== aid)), []);
   // تعثّرت الخلاصة بسبب الشبكة؟ تُعاد تلقائياً حين يعود الاتصال (من حيث توقفت)
   const stalled = state === "error" && isTransientError(error);
   useEffect(() => (stalled ? onReconnected(() => { void (items.length && next ? load(next, "more") : load(null, "loading")); }) : undefined), [stalled, items.length, next, load]);
@@ -36,7 +38,7 @@ export function Feed({ path, query, emptyTitle, header }: { path: string; query?
     <FlatList
       data={state === "loading" ? [] : items}
       keyExtractor={(p) => p.id}
-      renderItem={({ item, index }) => <Appear index={index} id={`post:${item.id}`}><PostCard post={item} onRemoved={(id) => setItems((x) => x.filter((p) => p.id !== id))} /></Appear>}
+      renderItem={({ item, index }) => <Appear index={index} id={`post:${item.id}`}><PostCard post={item} onRemoved={(id) => setItems((x) => x.filter((p) => p.id !== id))} onAuthorHidden={hideAuthor} /></Appear>}
       contentContainerStyle={{ padding: S(2), gap: S(2), flexGrow: 1 }}
       ListHeaderComponent={header}
       ListEmptyComponent={body}

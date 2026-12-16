@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Share, View, useWindowDimensions } from "react-native";
 import Animated, { Extrapolation, interpolate, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import { Image } from "expo-image";
@@ -17,10 +17,11 @@ import { Icon } from "./Icon";
 import { Appear, Aurora, Pressy } from "./motion";
 import { useMotion } from "../lib/motion";
 import type { Post } from "./Post";
+import { isPureRepost } from "./PostMenu";
 import { C, FONT, G, R, S, glow } from "../lib/theme";
 
 type P = Record<string, any>;
-type Tab = "all" | "media" | "reel" | "text";
+type Tab = "all" | "media" | "reel" | "text" | "reposts";
 const REPORT_REASONS = ["spam", "harassment", "impersonation", "hate", "scam", "minor_safety", "other"] as const;
 const COVER_H = 170;
 
@@ -40,7 +41,18 @@ export function ProfileView({ username, header }: { username: string; header?: R
   const [menu, setMenu] = useState<null | "main" | "report">(null);
   const s = useAsync(() => api<{ profile: P }>(`/users/${username}`), [username]);
   const p = s.data?.profile;
-  const posts = useAsync(() => (p?.id && p.canSeeContent ? api<{ items: Post[] }>(`/users/${p.id}/posts`, { query: { type: tab } }) : Promise.resolve({ items: [] as Post[] })), [p?.id, p?.canSeeContent, tab]);
+  // منشورات التبويب بصفحات متتالية؛ المثبّتة (حتى 3) تأتي مع الصفحة الأولى من «الكل» وتُعرض أولاً
+  const [posts, setPosts] = useState<{ items: Post[]; pinned: Post[]; cursor: string | null; state: "loading" | "ready" | "error" | "more"; error?: unknown }>({ items: [], pinned: [], cursor: null, state: "loading" });
+  const loadPosts = useCallback(async (cursor: string | null) => {
+    if (!p?.id || !p.canSeeContent) { setPosts({ items: [], pinned: [], cursor: null, state: "ready" }); return; }
+    setPosts((x) => ({ ...x, state: cursor ? "more" : "loading", ...(cursor ? {} : { items: [], pinned: [] }) }));
+    try {
+      const r = await api<{ items: Post[]; nextCursor: string | null; pinned?: Post[] }>(`/users/${p.id}/posts`, { query: { type: tab, cursor: cursor ?? undefined } });
+      setPosts((x) => ({ items: cursor ? [...x.items, ...r.items.filter((i) => !x.items.some((y) => y.id === i.id))] : r.items, pinned: cursor ? x.pinned : r.pinned ?? [], cursor: r.nextCursor, state: "ready" }));
+    } catch (e) { setPosts((x) => ({ ...x, state: "error", error: e })); }
+  }, [p?.id, p?.canSeeContent, tab]);
+  useEffect(() => { void loadPosts(null); }, [loadPosts]);
+  const removeItem = (id: string) => setPosts((x) => ({ ...x, items: x.items.filter((i) => i.id !== id) }));
   const [busy, setBusy] = useState(false);
   // إن تعذّر تحميل صورة الغلاف نعرض تدرّج الهوية بدل مساحة رمادية فارغة
   const [failedCover, setFailedCover] = useState<string | null>(null);
@@ -63,6 +75,7 @@ export function ProfileView({ username, header }: { username: string; header?: R
   if (s.error || !p) return <ErrorState error={s.error} onRetry={s.reload} />;
   const self = p.isSelf || p.id === user?.id;
   const menuActions: SheetAction[] = [
+    ...(self ? [{ label: t("profile.saved"), icon: "bookmark", onPress: () => router.push("/saved") }] : []),
     { label: t("profile.share"), icon: "share", onPress: share },
     ...(!self ? [
       p.blockedByYou
@@ -136,36 +149,59 @@ export function ProfileView({ username, header }: { username: string; header?: R
             {p.friendStatus === "friends" && <Txt variant="muted" style={{ color: C.success }}>{t("profile.friends")}</Txt>}
           </View>
         )}
-        {p.canSeeContent && <View style={{ marginHorizontal: -S(2) }}><Tabs value={tab} onChange={setTab} items={[{ key: "all", label: t("profile.tabAll") }, { key: "media", label: t("profile.tabMedia"), icon: "image" }, { key: "reel", label: t("profile.tabReels"), icon: "reels" }, { key: "text", label: t("profile.tabText"), icon: "text" }]} /></View>}
+        {p.canSeeContent && <View style={{ marginHorizontal: -S(2) }}><Tabs scroll value={tab} onChange={setTab} items={[{ key: "all", label: t("profile.tabAll") }, { key: "media", label: t("profile.tabMedia"), icon: "image" }, { key: "reel", label: t("profile.tabReels"), icon: "reels" }, { key: "reposts", label: t("profile.tabReposts"), icon: "repost" }, { key: "text", label: t("profile.tabText"), icon: "text" }]} /></View>}
       </View>
       <ActionSheet visible={menu === "main"} onClose={() => setMenu(null)} title={t("profile.options")} actions={menuActions} />
       <ActionSheet visible={menu === "report"} onClose={() => setMenu(null)} title={t("report.title")} actions={REPORT_REASONS.map((r) => ({ label: t(`report.reasons.${r}`), onPress: () => act(() => api("/reports", { body: { targetType: "user", targetId: p.id, reason: r } }), t("report.sent")) }))} />
     </View>
   );
   if (!p.canSeeContent) return <View style={{ flex: 1 }}>{head}<Empty icon="lock" title={t("profile.privateAccount")} sub={t("profile.privateSub")} /></View>;
+  const data = tab === "all" ? [...posts.pinned, ...posts.items] : posts.items;
+  const pinnedIds = new Set(posts.pinned.map((x) => x.id));
+  const removeRepost = async (item: Post) => {
+    if (!(await confirmAction(t("postMenu.removeRepost"), t("postMenu.origUnavailable"), t("common.delete"), t("common.cancel")))) return;
+    try { await api(`/posts/${item.id}`, { method: "DELETE" }); removeItem(item.id); } catch (e) { toast(errorText(e, t)); }
+  };
   return (
     <Animated.FlatList
       onScroll={onScroll}
       scrollEventThrottle={16}
-      data={posts.data?.items ?? []}
+      data={data}
       keyExtractor={(x) => x.id}
       numColumns={3}
       ListHeaderComponent={head}
       columnWrapperStyle={{ gap: 2 }}
       contentContainerStyle={{ gap: 2, flexGrow: 1, paddingBottom: S(2) }}
-      onRefresh={() => { s.reload(); posts.reload(); }}
+      onRefresh={() => { s.reload(); void loadPosts(null); }}
       refreshing={false}
-      ListEmptyComponent={posts.loading ? <Loading /> : posts.error ? <ErrorState error={posts.error} onRetry={posts.reload} /> : <Empty icon="image" title={t("profile.noPosts")} />}
+      onEndReachedThreshold={0.5}
+      onEndReached={() => { if (posts.cursor && posts.state === "ready") void loadPosts(posts.cursor); }}
+      ListFooterComponent={posts.state === "more" ? <View style={{ height: 64 }}><Loading label=" " /></View> : undefined}
+      ListEmptyComponent={posts.state === "loading" ? <Loading /> : posts.state === "error" ? <ErrorState error={posts.error} onRetry={() => loadPosts(null)} /> : <Empty icon={tab === "reposts" ? "repost" : "image"} title={t("profile.noPosts")} />}
       renderItem={({ item, index }) => {
-        const m = item.media?.[0];
+        // إعادة النشر تعرض المنشور الأصلي (صورته وصاحبه) مع علامة إعادة النشر، ولا تنسخ محتواه كأنه للمستخدم
+        const repost = isPureRepost(item);
+        const src: Post = repost ? item.repostOf : item;
+        if (repost && src.unavailable) {
+          return (
+            <Pressy onPress={() => (self ? removeRepost(item) : undefined)} disabled={!self} accessibilityRole="button" accessibilityLabel={t("postMenu.origUnavailable")}
+              style={{ width: cell, height: cell, backgroundColor: C.surface, borderRadius: R.sm, alignItems: "center", justifyContent: "center", padding: S(1), gap: 4, borderWidth: 1, borderColor: C.border }}>
+              <Icon name="repost" size={18} color={C.faint} />
+              <Txt variant="faint" numberOfLines={3} style={{ textAlign: "center" }}>{t("postMenu.origUnavailable")}</Txt>
+            </Pressy>
+          );
+        }
+        const m = src.media?.[0];
         const thumb = m?.urls?.poster ?? m?.urls?.sm ?? m?.urls?.md;
         return (
           <Appear index={index} kind="zoom">
-          <Pressy onPress={() => router.push(`/post/${item.postId ?? item.id}`)} accessibilityRole="button" accessibilityLabel={item.body?.slice(0, 60) || t("profile.posts")} scaleTo={0.95}
+          <Pressy onPress={() => router.push(`/post/${src.postId ?? src.id}`)} accessibilityRole="button" accessibilityLabel={`${repost ? t("feed.repost") + ": " : ""}${src.body?.slice(0, 60) || t("profile.posts")}`} scaleTo={0.95}
             style={{ width: cell, height: cell, backgroundColor: C.surface, borderRadius: R.sm, overflow: "hidden", justifyContent: "center", padding: thumb ? 0 : S(1), borderWidth: thumb ? 0 : 1, borderColor: C.border }}>
-            {thumb ? <Image source={{ uri: abs(thumb) }} style={{ width: "100%", height: "100%" }} contentFit="cover" /> : <Txt variant="small" numberOfLines={5}>{item.body || item.poll?.question || ""}</Txt>}
+            {thumb ? <Image source={{ uri: abs(thumb) }} style={{ width: "100%", height: "100%" }} contentFit="cover" /> : <Txt variant="small" numberOfLines={5}>{src.body || src.poll?.question || ""}</Txt>}
             {m?.kind === "video" && <View style={{ position: "absolute", top: 6, end: 6 }}><Icon name="reels" size={16} color="#fff" /></View>}
-            {(item.media?.length ?? 0) > 1 && <View style={{ position: "absolute", top: 6, start: 6 }}><Icon name="layers" size={16} color="#fff" /></View>}
+            {(src.media?.length ?? 0) > 1 && <View style={{ position: "absolute", top: 6, start: 6 }}><Icon name="layers" size={16} color="#fff" /></View>}
+            {repost && <View style={{ position: "absolute", bottom: 6, start: 6, flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: "rgba(0,0,0,0.55)", borderRadius: R.pill, paddingHorizontal: 6, paddingVertical: 2 }}><Icon name="repost" size={12} color="#fff" /><Txt variant="faint" numberOfLines={1} style={{ color: "#fff", maxWidth: cell - 40 }}>{src.author?.displayName}</Txt></View>}
+            {pinnedIds.has(item.id) && <View accessible accessibilityLabel={t("postMenu.pinned")} style={{ position: "absolute", bottom: 6, end: 6, backgroundColor: "rgba(0,0,0,0.55)", borderRadius: 12, padding: 4 }}><Icon name="pin" size={13} color={C.gold} /></View>}
           </Pressy>
           </Appear>
         );

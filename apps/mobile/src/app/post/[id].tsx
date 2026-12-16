@@ -148,7 +148,7 @@ export default function PostPage() {
             data={comments.data?.items ?? []}
             keyExtractor={(c) => c.id}
             contentContainerStyle={{ padding: S(2), gap: S(2) }}
-            ListHeaderComponent={post.data ? <View style={{ marginBottom: S(1) }}><PostCard post={post.data.post} onRemoved={() => router.back()} /></View> : undefined}
+            ListHeaderComponent={post.data ? <View style={{ marginBottom: S(1) }}><PostCard post={post.data.post} showPinned onRemoved={() => router.back()} onAuthorHidden={() => router.back()} /></View> : undefined}
             ListEmptyComponent={comments.loading ? <Loading /> : comments.error ? <ErrorState error={comments.error} onRetry={comments.reload} /> : <Txt variant="muted" style={{ textAlign: "center", padding: S(2) }}>{t("feed.noComments")}</Txt>}
             renderItem={({ item }) => renderComment(item)}
             keyboardShouldPersistTaps="handled"

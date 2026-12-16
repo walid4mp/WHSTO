@@ -99,8 +99,10 @@ export function Field({ label, error, hint, style, icon, right, multiline, ...p 
 /* ───────────── الصور الشخصية والشارات ───────────── */
 export function Avatar({ uri, name, size = 40, ring, online }: { uri?: string | null; name?: string | null; size?: number; ring?: "story" | "seen" | "live" | "vip"; online?: boolean }) {
   const initials = (name ?? "?").trim().slice(0, 1).toUpperCase();
-  const inner = uri
-    ? <Image source={{ uri: abs(uri) }} style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: C.surface2 }} contentFit="cover" transition={150} accessibilityIgnoresInvertColors />
+  // صورة لم تعد متاحة (حُذف ملفها أو تعذّر تحميلها): تظهر الأحرف الأولى بدل دائرة فارغة
+  const [failed, setFailed] = useState<string | null>(null);
+  const inner = uri && failed !== uri
+    ? <Image source={{ uri: abs(uri) }} onError={() => setFailed(uri)} style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: C.surface2 }} contentFit="cover" transition={150} accessibilityIgnoresInvertColors />
     : <Gradient colors={G.brand} style={{ width: size, height: size, borderRadius: size / 2, alignItems: "center", justifyContent: "center" }}><Text style={{ color: "#fff", fontFamily: FONT.bold, fontSize: size * 0.4 }}>{initials}</Text></Gradient>;
   const dot = online ? <View style={{ position: "absolute", bottom: 0, end: 0, width: Math.max(10, size * 0.26), height: Math.max(10, size * 0.26), borderRadius: 99, backgroundColor: C.success, borderWidth: 2, borderColor: C.bg }} /> : null;
   if (!ring) return <View>{inner}{dot}</View>;
@@ -253,10 +255,18 @@ export function Header({ title, onBack, right, sub }: { title: string; onBack?: 
 }
 
 /** تبويبات على شكل كبسولات بتدرّج للنشط */
-export function Tabs<T extends string>({ value, onChange, items }: { value: T; onChange: (v: T) => void; items: { key: T; label: string; icon?: string }[] }) {
+/** scroll: صف واحد يُمرَّر أفقياً بدل الالتفاف إلى سطر ثانٍ (للتبويبات الكثيرة مثل الملف الشخصي) */
+export function Tabs<T extends string>({ value, onChange, items, scroll = false }: { value: T; onChange: (v: T) => void; items: { key: T; label: string; icon?: string }[]; scroll?: boolean }) {
+  const { rtl } = useI18n();
+  const chips = items.map((i) => <Chip key={i.key} label={i.label} icon={i.icon} active={value === i.key} onPress={() => onChange(i.key)} />);
+  if (scroll) return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, direction: rtl ? "rtl" : "ltr" }} contentContainerStyle={{ paddingHorizontal: S(2), paddingBottom: S(1), gap: S(1) }}>
+      {chips}
+    </ScrollView>
+  );
   return (
     <Row style={{ paddingHorizontal: S(2), paddingBottom: S(1), flexWrap: "wrap" }} gap={1}>
-      {items.map((i) => <Chip key={i.key} label={i.label} icon={i.icon} active={value === i.key} onPress={() => onChange(i.key)} />)}
+      {chips}
     </Row>
   );
 }

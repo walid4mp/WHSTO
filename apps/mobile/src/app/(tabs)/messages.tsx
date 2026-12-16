@@ -9,7 +9,7 @@ import { timeAgo } from "@whsto/i18n";
 import { Avatar, Button, Empty, ErrorState, Header, IconButton, ListSkeleton, Row, Screen, Tabs, Txt } from "../../components/ui";
 import { Appear, Pressy } from "../../components/motion";
 import { C, S, hexA } from "../../lib/theme";
-import { convName, type Conv } from "../../lib/chat";
+import { convName, lastPreview, type Conv } from "../../lib/chat";
 
 
 export default function Messages() {
@@ -42,7 +42,7 @@ export default function Messages() {
                 <View style={{ flex: 1, gap: 2 }}>
                   <Row style={{ justifyContent: "space-between" }}><Txt variant="bold" numberOfLines={1} style={{ flex: 1 }}>{convName(c)}</Txt>{c.lastMessageAt && <Txt variant="faint">{timeAgo(c.lastMessageAt, t)}</Txt>}</Row>
                   <Row style={{ justifyContent: "space-between" }}>
-                    <Txt variant="muted" numberOfLines={1} style={{ flex: 1, color: c.unread ? C.text : C.muted }}>{c.lastMessage?.body ?? (c.lastMessage ? "📎" : "")}</Txt>
+                    <Txt variant="muted" numberOfLines={1} style={{ flex: 1, color: c.unread ? C.text : C.muted }}>{lastPreview(c.lastMessage, t)}</Txt>
                     {c.unread > 0 && <View style={{ backgroundColor: C.purple, borderRadius: 10, paddingHorizontal: 6, minWidth: 20, alignItems: "center" }}><Txt variant="faint" style={{ color: C.text }}>{c.unread}</Txt></View>}
                   </Row>
                 </View>
