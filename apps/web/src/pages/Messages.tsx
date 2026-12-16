@@ -12,10 +12,37 @@ import { useCalls } from "../components/Calls";
 import { stagger } from "../components/motion";
 import { checkFile, isCancelled, uploadReady } from "../lib/uploads";
 import { convName, lastPreview, type Conv } from "../lib/chat";
+import { StoryThumb } from "../components/stories/Highlights";
+import { StoryViewer, type StoryAuthor } from "../components/stories/StoryViewer";
+import type { StoryData } from "../components/stories/StoryCanvas";
 
 type Msg = Record<string, any>;
 
 /** منشور مُشارك داخل المحادثة: معاينة (صورة، صاحب المنشور، الوصف) تفتح المنشور الأصلي؛ وما لم يعد متاحاً يظهر كذلك */
+/** قصة مُشارَكة أو ردّ على قصة: معاينة صغيرة تفتح القصة إن كانت ما تزال متاحة لك */
+function SharedStoryCard({ st, reply }: { st: Record<string, any> | null | undefined; reply?: boolean }) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const [open, setOpen] = useState<null | { story: StoryData; author: StoryAuthor }>(null);
+  if (!st || st.unavailable) return <div className="shared-post unavailable" data-testid="shared-story"><Icon name="clock" size={18} /><span>{t("stories.unavailable")}</span></div>;
+  const a = st.author;
+  const show = async () => {
+    try { const r = await api<{ story: StoryData; author: StoryAuthor }>(`/stories/${st.id}`); setOpen(r); } catch (e) { toast(errorText(e, t)); }
+  };
+  return (
+    <>
+      <button type="button" className="shared-story" onClick={show} data-testid="shared-story" aria-label={`${reply ? t("stories.repliedToStory") : t("stories.sharedStory")}: ${a?.displayName ?? ""}`}>
+        <StoryThumb story={st as StoryData} size={64} />
+        <span className="stack" style={{ gap: 2, minWidth: 0, textAlign: "start" }}>
+          <span className="xs faint">{reply ? t("stories.repliedToStory") : t("stories.sharedStory")}</span>
+          {a && <span className="row" style={{ gap: 4 }}><Avatar src={a.avatarUrl} name={a.displayName} size={20} /><b className="ellipsis small">{a.displayName}</b></span>}
+        </span>
+      </button>
+      {open && <StoryViewer groups={[{ author: open.author, stories: [open.story], isSelf: false }]} start={0} startStory={0} onClose={() => setOpen(null)} />}
+    </>
+  );
+}
+
 function SharedPostCard({ p }: { p: Record<string, any> | null | undefined }) {
   const { t } = useI18n();
   if (!p || p.unavailable) return <div className="shared-post unavailable" data-testid="shared-post"><Icon name="eye" size={18} /><span>{t("share.unavailable")}</span></div>;
@@ -147,6 +174,7 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
               {m.media && !["image", "video", "audio"].includes(m.media.kind) && <a href={Object.values(m.media.urls)[0] as string} target="_blank" rel="noopener noreferrer" className="row"><Icon name="download" size={16} /> file</a>}
               {m.sticker && <img src={m.sticker.url} alt="" width={96} height={96} />}
               {m.kind === "post_share" && <SharedPostCard p={m.post} />}
+              {(m.kind === "story_share" || m.kind === "story_reply") && <SharedStoryCard st={m.story} reply={m.kind === "story_reply"} />}
               {m.body && <span dir="auto">{m.body}</span>}
             </>}
             <div className="meta row">{timeAgo(m.createdAt, t)}{m.editedAt && ` · ${t("messages.edited")}`}{m.mine && !m.deleted && <button onClick={() => del(m)} style={{ background: "none", border: 0, color: "inherit", cursor: "pointer", padding: 0, marginInlineStart: 6 }} aria-label={t("common.delete")}>×</button>}</div>

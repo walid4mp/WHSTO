@@ -73,7 +73,7 @@ export async function hydrateMessages(rows: Array<typeof MS.$inferSelect>, viewe
   const stickerIds = rows.map((r) => r.stickerId).filter(Boolean) as string[];
   const replyIds = rows.map((r) => r.replyToId).filter(Boolean) as string[];
   const sharedIds = rows.filter((r) => r.kind === "post_share" && !r.deletedAt).map((r) => sharedPostId(r.meta)).filter(Boolean) as string[];
-  const sharedStoryIds = rows.filter((r) => r.kind === "story_share" && !r.deletedAt).map((r) => sharedStoryId(r.meta)).filter(Boolean) as string[];
+  const sharedStoryIds = rows.filter((r) => (r.kind === "story_share" || r.kind === "story_reply") && !r.deletedAt).map((r) => sharedStoryId(r.meta)).filter(Boolean) as string[];
   const [medias, stickers, reacts, replies, senders, shared, sharedStories] = await Promise.all([
     mediaIds.length ? db.select().from(schema.media).where(inArray(schema.media.id, mediaIds)) : [],
     stickerIds.length ? db.select().from(schema.stickers).where(inArray(schema.stickers.id, stickerIds)) : [],
@@ -93,7 +93,7 @@ export async function hydrateMessages(rows: Array<typeof MS.$inferSelect>, viewe
       replyTo: rep ? { id: rep.id, kind: rep.kind, senderId: rep.senderId, body: rep.deletedAt ? null : rep.body?.slice(0, 200) } : null,
       forwarded: !!r.forwardedFromId, meta: r.meta, clientId: r.clientId,
       ...(r.kind === "post_share" ? { post: deleted ? null : (() => { const pid = sharedPostId(r.meta); return (pid && shared.get(pid)) ?? { id: pid, unavailable: true }; })() } : {}),
-      ...(r.kind === "story_share" ? { story: deleted ? null : (() => { const sid = sharedStoryId(r.meta); return (sid && sharedStories.get(sid)) ?? { id: sid, unavailable: true }; })() } : {}),
+      ...(r.kind === "story_share" || r.kind === "story_reply" ? { story: deleted ? null : (() => { const sid = sharedStoryId(r.meta); return (sid && sharedStories.get(sid)) ?? { id: sid, unavailable: true }; })() } : {}),
       reactions: reacts.filter((x) => x.messageId === r.id).map(({ userId, type }) => ({ userId, type })),
       pinned: !!r.pinnedAt, editedAt: r.editedAt, deleted, expiresAt: r.expiresAt, createdAt: r.createdAt,
       mine: r.senderId === viewer,

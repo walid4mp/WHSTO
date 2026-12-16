@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { api, makeUser, pngBuffer, readyMedia } from "./helpers.js";
+import { api, fixture, makeUser, pngBuffer, readyMedia } from "./helpers.js";
 import { db, schema } from "../src/db/index.js";
 import { creditPayment } from "../src/lib/wallet.js";
 
@@ -161,5 +161,47 @@ describe("Highlights", () => {
     await api("POST", "/highlights", { token: a.token, body: { title: "للمتابعين", storyIds: [s.id] } });
     expect((await api("GET", `/users/${a.id}/highlights`, { token: b.token })).body.items).toHaveLength(1);
     expect((await api("GET", `/users/${a.id}/highlights`, { token: c.token })).body.items).toHaveLength(0);
+  });
+
+  it("الموسيقى: ملف صوتي لصاحب القصة فقط، ويصل للمشاهد مع مستوى الصوت ونقطة البداية", async () => {
+    const a = await makeUser(), b = await makeUser();
+    await follow(b, a);
+    const audio = await readyMedia(a.token, fixture("voice.mp3"), "voice.mp3", "?purpose=story_music");
+    expect((await api("GET", "/media/limits")).body.maxVideoSec.story_music).toBe(600);
+    expect(audio.kind).toBe("audio");
+    const s = await textStory(a.token, { musicMediaId: audio.id, musicTitle: "لحني", musicStart: 0, musicVolume: 0.6 });
+    expect(s.musicMediaId).toBe(audio.id);
+    const seen = ((await api("GET", "/stories/feed", { token: b.token })).body.items as any[]).flatMap((g) => g.stories).find((x) => x.id === s.id);
+    expect(seen.music?.kind).toBe("audio");
+    expect(seen.music.urls.audio).toBeTruthy();
+    expect(seen.musicVolume).toBeCloseTo(0.6);
+    // ملف صوتي لغيره، أو صورة بدل الصوت، أو بداية بعد نهاية المقطع: مرفوض
+    const img = await readyMedia(a.token, await pngBuffer(), "a.png", "?purpose=story");
+    const { upload } = await import("./helpers.js");
+    expect((await upload(a.token, await pngBuffer(), "b.png", "?purpose=story_music")).status).toBe(400);
+    for (const bad of [{ musicMediaId: img.id }, { musicMediaId: audio.id, musicStart: 3000 }, { musicMediaId: audio.id, musicVolume: 2 }]) {
+      expect((await api("POST", "/stories", { token: a.token, body: { type: "text", text: "x", ...bad } })).status).toBe(400);
+    }
+    expect((await api("POST", "/stories", { token: b.token, body: { type: "text", text: "x", musicMediaId: audio.id } })).status).toBe(400);
+  });
+
+  it("قصة واحدة بالرابط، والإشارة تأخذ اسم المستخدم من الخادم", async () => {
+    const a = await makeUser(), b = await makeUser(), c = await makeUser();
+    await follow(b, a);
+    const s = await textStory(a.token, { stickers: [{ type: "mention", userId: b.id, username: "fake_name", x: 0.5, y: 0.5 }] });
+    expect(s.stickers[0].username).toBe(b.username);
+    const g = await api("GET", `/stories/${s.id}`, { token: b.token });
+    expect(g.status).toBe(200);
+    expect(g.body.author.id).toBe(a.id);
+    expect(g.body.story.id).toBe(s.id);
+    expect((await api("GET", `/stories/${s.id}`, { token: c.token })).status).toBe(404);
+  });
+
+  it("بطاقات مستخدمين بالمعرّفات لمنتقي الأشخاص", async () => {
+    const a = await makeUser(), b = await makeUser();
+    const r = await api("GET", `/users-by-ids?ids=${b.id},not-a-uuid,${b.id}`, { token: a.token });
+    expect(r.status).toBe(200);
+    expect(r.body.items.map((u: { id: string }) => u.id)).toEqual([b.id]);
+    expect((await api("GET", `/users-by-ids?ids=${b.id}`)).status).toBe(401);
   });
 });

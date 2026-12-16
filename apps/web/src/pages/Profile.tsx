@@ -8,6 +8,7 @@ import { fmtNum } from "../lib/format";
 import Feed from "../components/Feed";
 import { ActionSheet, Avatar, Empty, ErrorState, Field, Loading, Modal, Tabs, Verified, useAsync, useToast } from "../components/ui";
 import { Icon } from "../components/Icon";
+import { HighlightsRow } from "../components/stories/Highlights";
 import { checkFile, uploadReady } from "../lib/uploads";
 import { Aurora, stagger, useParallaxFallback } from "../components/motion";
 
@@ -101,6 +102,7 @@ export default function Profile() {
               {p.isSelf ? (<>
                 <button className="btn btn-ghost" onClick={() => setEdit(true)}>{t("profile.editProfile")}</button>
                 <Link to="/saved" className="btn btn-ghost"><Icon name="bookmark" size={18} />{t("profile.saved")}</Link>
+                <Link to="/stories/archive" className="btn btn-ghost" data-testid="profile-archive"><Icon name="clock" size={18} />{t("stories.archive")}</Link>
               </>) : (<>
                 <button className={`btn ${p.following || p.followRequested ? "btn-ghost" : "btn-primary"}`} onClick={() => act(() => api(`/users/${p.id}/follow`, { method: p.following || p.followRequested ? "DELETE" : "POST" }))}>
                   {p.following ? t("common.following") : p.followRequested ? t("common.requested") : t("common.follow")}</button>
@@ -128,6 +130,7 @@ export default function Profile() {
           </div>}
         </div>
       </div>
+      {p.canSeeContent && user && <HighlightsRow author={{ id: p.id, username: p.username, displayName: p.displayName, avatarUrl: p.avatarUrl ?? null, verifiedType: p.verifiedType }} isSelf={!!p.isSelf} />}
       <div style={{ marginTop: 16 }}>
         {p.canSeeContent ? (<>
           {/* التبويبات من الخادم نفسه (/users/:id/posts?type=)، والمثبّتة تأتي مع الصفحة الأولى من «الكل» وتُعرض أولاً */}

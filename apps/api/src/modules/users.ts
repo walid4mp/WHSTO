@@ -310,6 +310,16 @@ export default async function userRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
+  /** بطاقات مستخدمين بالمعرّفات (لعرض أسماء من اختارهم المستخدم سابقاً في جمهور قصة أو قائمة إخفاء) */
+  app.get("/users-by-ids", { preHandler: requireAuth }, async (req) => {
+    const { ids } = parse(z.object({ ids: z.string().max(20000) }), req.query);
+    const list = [...new Set(ids.split(",").map((x) => x.trim()).filter((x) => /^[0-9a-f-]{36}$/i.test(x)))].slice(0, 500);
+    if (!list.length) return { items: [] };
+    const viewer = me(req).id;
+    return { items: await db.select(userCard).from(U).where(and(inArray(U.id, list), eq(U.status, "active"),
+      sql`NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = ${U.id} AND b.blocked_id = ${viewer}) OR (b.blocker_id = ${viewer} AND b.blocked_id = ${U.id}))`)) };
+  });
+
   // الأصدقاء المقربون
   app.get("/me/close-friends", { preHandler: requireAuth }, async (req) => ({
     items: await db.select(userCard).from(schema.closeFriends).innerJoin(U, eq(U.id, schema.closeFriends.friendId)).where(eq(schema.closeFriends.userId, me(req).id)),

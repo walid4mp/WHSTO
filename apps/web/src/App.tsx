@@ -13,6 +13,7 @@ const Explore = lazy(() => import("./pages/Explore"));
 const TagPage = lazy(() => import("./pages/Explore").then((m) => ({ default: m.TagPage })));
 const Reels = lazy(() => import("./pages/Reels"));
 const Saved = lazy(() => import("./pages/Saved"));
+const StoriesPage = lazy(() => import("./pages/StoriesPage"));
 const PostPage = lazy(() => import("./pages/PostPage"));
 const Profile = lazy(() => import("./pages/Profile"));
 const Notifications = lazy(() => import("./pages/Notifications"));
@@ -96,6 +97,7 @@ export default function App() {
                   <Route path="/explore" element={<Explore />} />
                   <Route path="/reels" element={<Reels />} />
                   <Route path="/saved" element={<Saved />} />
+                  <Route path="/stories/:tab" element={<StoriesPage />} />
                   <Route path="/tag/:tag" element={<TagPage />} />
                   <Route path="/post/:id" element={<PostPage />} />
                   <Route path="/u/:username" element={<Profile />} />

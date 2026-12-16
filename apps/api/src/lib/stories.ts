@@ -34,6 +34,14 @@ export function storyOut(s: StoryRow, m: MediaRow | null | undefined, viewer: st
   return { ...s, customAudience: own ? s.customAudience : undefined, hiddenFrom: own ? s.hiddenFrom : undefined, clientKey: undefined, media: m ? mediaView(m) : null };
 }
 
+/** يضيف بيانات المقطع الصوتي (الموسيقى) إلى قائمة قصص جاهزة للعرض */
+export async function attachMusic<T extends { musicMediaId?: string | null }>(list: T[]): Promise<Array<T & { music: ReturnType<typeof mediaView> | null }>> {
+  const ids = [...new Set(list.map((x) => x.musicMediaId).filter((x): x is string => !!x))];
+  const rows = ids.length ? await db.select().from(schema.media).where(and(inArray(schema.media.id, ids), eq(schema.media.status, "ready"))) : [];
+  const byId = new Map(rows.map((m) => [m.id, mediaView(m)]));
+  return list.map((x) => ({ ...x, music: (x.musicMediaId && byId.get(x.musicMediaId)) || null }));
+}
+
 /** معاينات القصص المشاركة في المحادثات: تظهر فقط لمن يحق له مشاهدتها الآن (وإلا «غير متاحة») */
 export async function storyPreviews(ids: string[], viewer: string) {
   const out = new Map<string, Record<string, unknown>>();

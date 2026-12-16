@@ -431,6 +431,13 @@ export const stories = pgTable("stories", {
   text: varchar("text", { length: 500 }),
   background: varchar("background", { length: 64 }),
   musicTitle: varchar("music_title", { length: 120 }),
+  /** مقطع صوتي يرفعه صاحب القصة ويُشغَّل معها */
+  musicMediaId: uuid("music_media_id").references(() => media.id, { onDelete: "set null" }),
+  /** بداية المقطع الصوتي بالثواني */
+  musicStart: real("music_start").notNull().default(0),
+  /** مستوى صوت الموسيقى وصوت الفيديو (0..1) */
+  musicVolume: real("music_volume").notNull().default(1),
+  videoVolume: real("video_volume").notNull().default(1),
   audience: visibility("audience").notNull().default("followers"),
   customAudience: jsonb("custom_audience").$type<string[]>(),
   stickers: jsonb("stickers").$type<Array<Record<string, unknown>>>().notNull().default([]),

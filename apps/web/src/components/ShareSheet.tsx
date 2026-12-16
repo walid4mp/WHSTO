@@ -36,7 +36,7 @@ export async function copyText(text: string) {
  * مشاركة منشور داخل WHSTO — نفس سلوك التطبيق: اختيار عدة محادثات أو أشخاص، بحث، تعليق اختياري، ثم إرسال واحد.
  * الخادم يتحقق لكل مستلم من حق رؤية المنشور والحظر وإعدادات المراسلة، ومفتاح العملية يمنع التكرار عند إعادة المحاولة.
  */
-export function ShareSheet({ postId, onClose, onShared }: { postId: string; onClose: () => void; onShared?: () => void }) {
+export function ShareSheet({ postId, storyId, onClose, onShared }: { postId?: string; storyId?: string; onClose: () => void; onShared?: () => void }) {
   const { t } = useI18n();
   const toast = useToast();
   const [q, setQ] = useState("");
@@ -48,7 +48,9 @@ export function ShareSheet({ postId, onClose, onShared }: { postId: string; onCl
   const [busy, setBusy] = useState(false);
   // مفتاح واحد لكل نافذة مشاركة: إعادة الإرسال بعد خطأ شبكة لا تكرر الرسالة عند من وصلته
   const [clientKey] = useState(() => crypto.randomUUID().replace(/-/g, "").slice(0, 24));
-  const link = postUrl(postId);
+  // القصص لا رابط عاماً لها: المشاركة داخل المحادثات فقط
+  const link = postId ? postUrl(postId) : null;
+  const sendPath = storyId ? `/stories/${storyId}/send` : `/posts/${postId}/send`;
 
   const convTargets = useMemo<Target[]>(() => (convs.data?.items ?? []).map((c) => {
     // محادثة «love» ثنائية مثل المباشرة (الطرف الآخر)، والمجموعة وحدها تُعرض كمجموعة
@@ -75,7 +77,7 @@ export function ShareSheet({ postId, onClose, onShared }: { postId: string; onCl
     if (!sel.length || busy) return;
     setBusy(true);
     try {
-      const r = await api<{ sent: number; results: SendResult[] }>(`/posts/${postId}/send`, {
+      const r = await api<{ sent: number; results: SendResult[] }>(sendPath, {
         body: { userIds: sel.filter((x) => x.kind === "user").map((x) => x.id), conversationIds: sel.filter((x) => x.kind === "conv").map((x) => x.id), body: comment.trim() || undefined, clientKey },
       });
       const failed = sel.filter((x) => r.results.some((res) => !res.ok && (x.kind === "user" ? res.userId === x.id : res.conversationId === x.id)));
@@ -87,9 +89,10 @@ export function ShareSheet({ postId, onClose, onShared }: { postId: string; onCl
       setSel(failed);
     } catch (e) { toast(errorText(e, t)); } finally { setBusy(false); }
   };
-  const copy = async () => { toast(t((await copyText(link)) ? "postMenu.linkCopied" : "common.error")); };
+  const copy = async () => { if (link) toast(t((await copyText(link)) ? "postMenu.linkCopied" : "common.error")); };
   const canShareOut = typeof navigator !== "undefined" && typeof navigator.share === "function";
   const other = async () => {
+    if (!link) return;
     try { await navigator.share({ url: link }); api(`/posts/${postId}/share`, { method: "POST" }).catch(() => {}); onShared?.(); } catch { /* أُلغيت */ }
   };
 
@@ -111,15 +114,15 @@ export function ShareSheet({ postId, onClose, onShared }: { postId: string; onCl
     <>
       {sel.length > 0 && <input className="input" placeholder={t("share.comment")} aria-label={t("share.comment")} value={comment} maxLength={1000} onChange={(e) => setComment(e.target.value)} dir="auto" onKeyDown={(e) => { if (e.key === "Enter") void send(); }} />}
       <button className="btn btn-primary btn-block" disabled={!sel.length || busy} onClick={send}>{busy ? <Spinner /> : <Icon name="send" size={18} />}{t("share.send", { n: sel.length })}</button>
-      <div className="row" style={{ gap: 8 }}>
+      {link && <div className="row" style={{ gap: 8 }}>
         <button className="btn grow" onClick={copy}><Icon name="link" size={18} />{t("postMenu.copyLink")}</button>
         {canShareOut && <button className="btn grow" onClick={other}><Icon name="share" size={18} /><span className="ellipsis">{t("share.other")}</span></button>}
-      </div>
+      </div>}
     </>
   );
 
   return (
-    <Sheet title={t("share.title")} onClose={onClose} footer={footer} className="share-sheet">
+    <Sheet title={storyId ? t("stories.share") : t("share.title")} onClose={onClose} footer={footer} className="share-sheet">
       <div className="share-search">
         <span className="share-search-ic"><Icon name="search" size={18} /></span>
         <input className="input" type="search" placeholder={t("share.search")} aria-label={t("share.search")} value={q} onChange={(e) => setQ(e.target.value)} autoComplete="off" />

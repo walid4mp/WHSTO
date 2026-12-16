@@ -11,7 +11,7 @@ import { mediaView } from "./media.js";
 import { sendDirectMessage } from "./messages.js";
 import { moderateText } from "../lib/moderation.js";
 import { purgeLater } from "../lib/media-cleanup.js";
-import { canViewStorySql, storyOut } from "../lib/stories.js";
+import { attachMusic, canViewStorySql, storyOut } from "../lib/stories.js";
 import { sendMessage } from "./messages.js";
 import type { AppError } from "../lib/errors.js";
 
@@ -29,7 +29,7 @@ async function loadStory(id: string, viewer: string, allowExpiredForAuthor = fal
 const stickerSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("poll"), question: z.string().max(100), options: z.array(z.string().max(40)).min(2).max(4), x: z.number(), y: z.number() }),
   z.object({ type: z.literal("question"), prompt: z.string().max(100), x: z.number(), y: z.number() }),
-  z.object({ type: z.literal("mention"), userId: z.string().uuid(), x: z.number(), y: z.number() }),
+  z.object({ type: z.literal("mention"), userId: z.string().uuid(), username: z.string().max(40).optional(), x: z.number(), y: z.number() }),
   z.object({ type: z.literal("hashtag"), tag: z.string().max(60), x: z.number(), y: z.number() }),
   z.object({ type: z.literal("sticker"), stickerId: z.string().uuid(), x: z.number(), y: z.number(), scale: z.number().default(1) }),
   z.object({ type: z.literal("link"), url: z.string().url(), x: z.number(), y: z.number() }),
@@ -58,7 +58,9 @@ export default async function storyRoutes(app: FastifyInstance) {
       allowShare: z.boolean().default(true), hiddenFrom: peopleList.default([]),
       durationSec: z.number().int().min(3).max(15).default(5),
       overlays: z.array(overlaySchema).max(20).default([]), drawing: z.array(strokeSchema).max(60).default([]),
-      videoMuted: z.boolean().default(false), trimStart: z.number().min(0).optional(), trimEnd: z.number().positive().optional(),
+      videoMuted: z.boolean().default(false), videoVolume: z.number().min(0).max(1).default(1),
+      musicMediaId: z.string().uuid().optional(), musicStart: z.number().min(0).max(3600).default(0), musicVolume: z.number().min(0).max(1).default(1),
+      trimStart: z.number().min(0).optional(), trimEnd: z.number().positive().optional(),
       clientKey: z.string().trim().min(8).max(64).regex(/^[A-Za-z0-9_-]+$/).optional(),
     }), req.body);
     const uid = me(req).id;
@@ -82,6 +84,18 @@ export default async function storyRoutes(app: FastifyInstance) {
         if (en - st < 1 || (len > 0 && en > len + 0.5)) throw badRequest("invalid_trim");
       }
     } else if (b.trimStart !== undefined || b.trimEnd !== undefined) throw badRequest("trim_video_only");
+    // الموسيقى: ملف صوتي رفعه صاحب القصة نفسه وجاهز للتشغيل
+    if (b.musicMediaId) {
+      const [a] = await db.select().from(schema.media).where(and(eq(schema.media.id, b.musicMediaId), eq(schema.media.ownerId, uid)));
+      if (!a || a.kind !== "audio" || a.status !== "ready" || a.isPrivate) throw badRequest("invalid_music");
+      if (a.durationMs && b.musicStart > a.durationMs / 1000 - 1) throw badRequest("invalid_music_start");
+    }
+    // الإشارة: اسم المستخدم يأتي من قاعدة البيانات لا من العميل
+    for (const st of b.stickers) if (st.type === "mention") {
+      const [u] = await db.select({ username: schema.users.username }).from(schema.users).where(and(eq(schema.users.id, st.userId), eq(schema.users.status, "active")));
+      if (!u) throw badRequest("invalid_sticker");
+      st.username = u.username;
+    }
     b.hiddenFrom = [...new Set(b.hiddenFrom)].filter((x) => x !== uid);
     if (b.overlays.length && (await moderateText(b.overlays.map((o) => o.text).join("\n"))).blocked) throw badRequest("content_policy_violation");
     if (b.audience === "private" && !b.customAudience?.length) throw badRequest("custom_audience_required");
@@ -115,7 +129,20 @@ export default async function storyRoutes(app: FastifyInstance) {
       g.hasUnseen ||= !r.seen; g.latest = r.s.createdAt;
       groups.set(r.author.id, g);
     }
+    const withM = new Map((await attachMusic([...groups.values()].flatMap((g) => g.stories as Array<{ id: string; musicMediaId: string | null }>))).map((x) => [x.id, x]));
+    for (const g of groups.values()) g.stories = (g.stories as Array<{ id: string }>).map((x) => withM.get(x.id) ?? x);
     return { items: [...groups.values()].sort((a, b) => Number(b.isSelf) - Number(a.isSelf) || Number(b.hasUnseen) - Number(a.hasUnseen) || b.latest.getTime() - a.latest.getTime()) };
+  });
+
+  /** قصة واحدة (لفتح قصة مُشارَكة من محادثة): بنفس قواعد الرؤية، والمنتهية لصاحبها فقط */
+  app.get("/stories/:id", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const uid = me(req).id;
+    const s = await loadStory(id, uid, true);
+    const [r] = await db.select({ author: userCard, m: schema.media, seen: sql<boolean>`EXISTS (SELECT 1 FROM story_views v WHERE v.story_id = ${id} AND v.viewer_id = ${uid})` })
+      .from(schema.users).leftJoin(schema.media, eq(schema.media.id, sql`${s.mediaId}`)).where(eq(schema.users.id, s.authorId));
+    const [story] = await attachMusic([{ ...storyOut(s, r.m, uid), seen: r.seen }]);
+    return { story, author: r.author };
   });
 
   app.post("/stories/:id/view", { preHandler: requireAuth }, async (req) => {
@@ -184,7 +211,7 @@ export default async function storyRoutes(app: FastifyInstance) {
   app.get("/me/stories/archive", { preHandler: requireAuth }, async (req) => {
     const rows = await db.select({ s: S, m: schema.media }).from(S).leftJoin(schema.media, eq(schema.media.id, S.mediaId))
       .where(and(eq(S.authorId, me(req).id), isNull(S.deletedAt))).orderBy(desc(S.createdAt)).limit(200);
-    return { items: rows.map((r) => storyOut(r.s, r.m, me(req).id)) };
+    return { items: await attachMusic(rows.map((r) => storyOut(r.s, r.m, me(req).id))) };
   });
 
   // تعديل إعدادات القصة بعد النشر (الجمهور، الإخفاء، الردود، المشاركة): لصاحبها فقط
@@ -295,9 +322,10 @@ export default async function storyRoutes(app: FastifyInstance) {
     const items = await db.select({ hid: HI.highlightId, pos: HI.position, s: S, m: schema.media })
       .from(HI).innerJoin(S, eq(S.id, HI.storyId)).leftJoin(schema.media, eq(schema.media.id, S.mediaId))
       .where(and(inArray(HI.highlightId, hs.map((x) => x.h.id)), isNull(S.deletedAt), canViewStorySql(uid)));
+    const withM = new Map((await attachMusic(items.map((i) => storyOut(i.s, i.m, uid)))).map((x) => [x.id, x]));
     return {
       items: hs.map(({ h, cm }) => {
-        const stories = items.filter((i) => i.hid === h.id).sort((a, b) => a.pos - b.pos).map((i) => storyOut(i.s, i.m, uid));
+        const stories = items.filter((i) => i.hid === h.id).sort((a, b) => a.pos - b.pos).map((i) => withM.get(i.s.id)!);
         const coverStory = stories.find((x) => x.id === h.coverStoryId) ?? stories[0];
         const cover = cm ? mediaView(cm) : coverStory?.media ?? null;
         return { ...h, cover, coverStory: coverStory ? { id: coverStory.id, type: coverStory.type, background: coverStory.background, text: coverStory.text } : null, stories };
