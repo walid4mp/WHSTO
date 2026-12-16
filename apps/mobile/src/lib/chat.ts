@@ -7,6 +7,6 @@ export function lastPreview(lm: { body: string | null; kind?: string } | null | 
   if (!lm) return "";
   const label = lm.kind ? t(`messages.preview.${lm.kind}`) : "";
   const known = !!lm.kind && label !== `messages.preview.${lm.kind}`;
-  if (lm.body) return lm.kind === "post_share" && known ? `${label}: ${lm.body}` : lm.body;
+  if (lm.body) return (lm.kind === "post_share" || lm.kind === "story_share" || lm.kind === "story_reply") && known ? `${label}: ${lm.body}` : lm.body;
   return known ? label : "📎";
 }

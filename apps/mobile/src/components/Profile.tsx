@@ -12,6 +12,7 @@ import { useAsync } from "../lib/useAsync";
 import { confirmAction } from "../lib/confirm";
 import { WEB_URL } from "../lib/config";
 import { fmtNum } from "@whsto/i18n";
+import { HighlightsRow } from "./stories/Highlights";
 import { ActionSheet, Avatar, Button, Empty, ErrorState, IconButton, Loading, Row, Tabs, Txt, Verified, VipBadge, useToast, type SheetAction } from "./ui";
 import { Icon } from "./Icon";
 import { Appear, Aurora, Pressy } from "./motion";
@@ -75,7 +76,7 @@ export function ProfileView({ username, header }: { username: string; header?: R
   if (s.error || !p) return <ErrorState error={s.error} onRetry={s.reload} />;
   const self = p.isSelf || p.id === user?.id;
   const menuActions: SheetAction[] = [
-    ...(self ? [{ label: t("profile.saved"), icon: "bookmark", onPress: () => router.push("/saved") }] : []),
+    ...(self ? [{ label: t("profile.saved"), icon: "bookmark", onPress: () => router.push("/saved") }, { label: t("stories.archive"), icon: "clock", onPress: () => router.push("/stories/archive") }] : []),
     { label: t("profile.share"), icon: "share", onPress: share },
     ...(!self ? [
       p.blockedByYou
@@ -149,6 +150,7 @@ export function ProfileView({ username, header }: { username: string; header?: R
             {p.friendStatus === "friends" && <Txt variant="muted" style={{ color: C.success }}>{t("profile.friends")}</Txt>}
           </View>
         )}
+        {p.canSeeContent && <View style={{ marginHorizontal: -S(2) }}><HighlightsRow author={{ id: p.id, username: p.username, displayName: p.displayName, avatarUrl: p.avatarUrl ?? null, verifiedType: p.verifiedType }} isSelf={self} /></View>}
         {p.canSeeContent && <View style={{ marginHorizontal: -S(2) }}><Tabs scroll value={tab} onChange={setTab} items={[{ key: "all", label: t("profile.tabAll") }, { key: "media", label: t("profile.tabMedia"), icon: "image" }, { key: "reel", label: t("profile.tabReels"), icon: "reels" }, { key: "reposts", label: t("profile.tabReposts"), icon: "repost" }, { key: "text", label: t("profile.tabText"), icon: "text" }]} /></View>}
       </View>
       <ActionSheet visible={menu === "main"} onClose={() => setMenu(null)} title={t("profile.options")} actions={menuActions} />
