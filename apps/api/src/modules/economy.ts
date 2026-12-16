@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { and, desc, eq, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { canViewStorySql } from "../lib/stories.js";
 import { db, schema } from "../db/index.js";
 import { config } from "../config.js";
 import { requireAuth, requireVerified, me } from "../lib/auth.js";
@@ -182,7 +183,7 @@ export default async function economyRoutes(app: FastifyInstance) {
   app.post("/gifts/send", { preHandler: requireVerified, config: { rateLimit: { max: 120, timeWindow: "1 minute" } } }, async (req) => {
     const b = parse(z.object({
       giftId: z.string().uuid(), receiverId: z.string().uuid(), quantity: z.number().int().min(1).max(999).default(1),
-      liveId: z.string().uuid().optional(), postId: z.string().uuid().optional(), conversationId: z.string().uuid().optional(),
+      liveId: z.string().uuid().optional(), postId: z.string().uuid().optional(), storyId: z.string().uuid().optional(), conversationId: z.string().uuid().optional(),
       voiceRoomId: z.string().uuid().optional(), gameRoomId: z.string().uuid().optional(),
       idempotencyKey: z.string().min(8).max(100),
     }), req.body);
@@ -194,6 +195,12 @@ export default async function economyRoutes(app: FastifyInstance) {
     if (!gift || (gift.availableFrom && gift.availableFrom > now) || (gift.availableUntil && gift.availableUntil < now)) throw notFound("gift_unavailable");
     const [recv] = await db.select({ status: schema.users.status }).from(schema.users).where(eq(schema.users.id, b.receiverId));
     if (!recv || recv.status !== "active") throw notFound("receiver_not_found");
+    if (b.storyId) {
+      // هدية على قصة: المرسل يراها الآن، والمستلم صاحبها
+      const [st] = await db.select({ authorId: schema.stories.authorId }).from(schema.stories)
+        .where(and(eq(schema.stories.id, b.storyId), isNull(schema.stories.deletedAt), gt(schema.stories.expiresAt, now), canViewStorySql(uid)));
+      if (!st || st.authorId !== b.receiverId) throw badRequest("invalid_story");
+    }
     if (b.liveId) {
       const [l] = await db.select().from(schema.liveStreams).where(eq(schema.liveStreams.id, b.liveId));
       if (!l || l.status !== "live" || !l.allowGifts) throw badRequest("live_not_accepting_gifts");
@@ -226,7 +233,7 @@ export default async function economyRoutes(app: FastifyInstance) {
     const result = await db.transaction(async (tx) => {
       const [prev] = await tx.select().from(GT).where(and(eq(GT.senderId, uid), eq(GT.idempotencyKey, b.idempotencyKey)));
       if (prev) return { gtx: prev, replay: true };
-      const [gtx] = await tx.insert(GT).values({ giftId: gift.id, senderId: uid, receiverId: b.receiverId, liveId: b.liveId, postId: b.postId, conversationId: b.conversationId, voiceRoomId: b.voiceRoomId, gameRoomId: b.gameRoomId ?? null, quantity: b.quantity, coinsSpent: coins, diamondsCredited: diamonds, idempotencyKey: b.idempotencyKey }).returning();
+      const [gtx] = await tx.insert(GT).values({ giftId: gift.id, senderId: uid, receiverId: b.receiverId, liveId: b.liveId, postId: b.postId, storyId: b.storyId, conversationId: b.conversationId, voiceRoomId: b.voiceRoomId, gameRoomId: b.gameRoomId ?? null, quantity: b.quantity, coinsSpent: coins, diamondsCredited: diamonds, idempotencyKey: b.idempotencyKey }).returning();
       // الهدايا تُدفع بالعملات المشحونة فقط (لا بالعملات الترويجية)
       await applyTx(tx, { userId: uid, currency: "coins", amount: -coins, type: "gift_sent", refType: "gift_tx", refId: gtx.id, idempotencyKey: `gift:${gtx.id}` });
       if (diamonds > 0) await applyTx(tx, { userId: b.receiverId, currency: "diamonds", amount: diamonds, type: "gift_received", refType: "gift_tx", refId: gtx.id, idempotencyKey: `gift:${gtx.id}`, allowFrozen: true });
@@ -246,7 +253,7 @@ export default async function economyRoutes(app: FastifyInstance) {
         emitToRoom(`groom:${b.gameRoomId}`, "groom:gift", { ...payload, messageId: m.id });
         emitToRoom(`groom:${b.gameRoomId}`, "groom:message", { ...m, user: sender });
       }
-      await notify({ userId: b.receiverId, type: "gift_received", actorId: uid, entityType: b.liveId ? "live" : b.voiceRoomId ? "voice_room" : b.gameRoomId ? "game_room" : b.postId ? "post" : "user", entityId: b.liveId ?? b.voiceRoomId ?? b.gameRoomId ?? b.postId ?? uid, data: { giftSlug: gift.slug, quantity: b.quantity, diamonds } });
+      await notify({ userId: b.receiverId, type: "gift_received", actorId: uid, entityType: b.liveId ? "live" : b.voiceRoomId ? "voice_room" : b.gameRoomId ? "game_room" : b.postId ? "post" : b.storyId ? "story" : "user", entityId: b.liveId ?? b.voiceRoomId ?? b.gameRoomId ?? b.postId ?? b.storyId ?? uid, data: { giftSlug: gift.slug, quantity: b.quantity, diamonds } });
     }
     const w = await getWallet(uid);
     return { transaction: { id: result.gtx.id, coinsSpent: result.gtx.coinsSpent, quantity: result.gtx.quantity }, replay: result.replay, balance: w.coins };

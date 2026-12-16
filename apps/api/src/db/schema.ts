@@ -5,7 +5,7 @@
 import { sql } from "drizzle-orm";
 import {
   pgTable, pgEnum, uuid, text, varchar, timestamp, boolean, integer, bigint, jsonb,
-  primaryKey, index, uniqueIndex, check, date, smallint,
+  primaryKey, index, uniqueIndex, check, date, smallint, real,
 } from "drizzle-orm/pg-core";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 
@@ -39,6 +39,8 @@ export const messageKind = pgEnum("message_kind", [
   "text", "image", "video", "audio", "file", "sticker", "gif", "system", "gift", "call", "story_reply",
   // مشاركة منشور أو Reel داخل محادثة: meta.postId، وتُعرض المعاينة لكل مستلم حسب صلاحية مشاهدته
   "post_share",
+  // مشاركة قصة داخل محادثة (إن سمح صاحبها): meta.storyId، وتُعرض لكل مستلم حسب صلاحية مشاهدته
+  "story_share",
 ]);
 export const walletCurrency = pgEnum("wallet_currency", ["coins", "promo_coins", "diamonds"]);
 export const txType = pgEnum("tx_type", [
@@ -433,6 +435,19 @@ export const stories = pgTable("stories", {
   customAudience: jsonb("custom_audience").$type<string[]>(),
   stickers: jsonb("stickers").$type<Array<Record<string, unknown>>>().notNull().default([]),
   allowReplies: boolean("allow_replies").notNull().default(true),
+  /** يسمح صاحب القصة بإرسالها إلى المحادثات */
+  allowShare: boolean("allow_share").notNull().default(true),
+  /** أشخاص لا يرون القصة مهما كان الجمهور */
+  hiddenFrom: jsonb("hidden_from").$type<string[]>().notNull().default([]),
+  /** مدة عرض الصورة أو النص بالثواني (الفيديو حسب طوله أو القص) */
+  durationSec: smallint("duration_sec").notNull().default(5),
+  /** نصوص ورموز تعبيرية فوق القصة: مواضع نسبية 0..1 */
+  overlays: jsonb("overlays").$type<Array<Record<string, unknown>>>().notNull().default([]),
+  /** الرسم اليدوي: خطوط بنقاط نسبية 0..1 */
+  drawing: jsonb("drawing").$type<Array<Record<string, unknown>>>().notNull().default([]),
+  videoMuted: boolean("video_muted").notNull().default(false),
+  trimStart: real("trim_start"),
+  trimEnd: real("trim_end"),
   viewCount: integer("view_count").notNull().default(0),
   expiresAt: ts("expires_at").notNull(),
   clientKey: varchar("client_key", { length: 64 }),
@@ -462,8 +477,12 @@ export const storyHighlights = pgTable("story_highlights", {
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   title: varchar("title", { length: 40 }).notNull(),
   coverUrl: text("cover_url"),
+  /** الغلاف: صورة مرفوعة أو إحدى قصص المجموعة */
+  coverMediaId: uuid("cover_media_id").references(() => media.id, { onDelete: "set null" }),
+  coverStoryId: uuid("cover_story_id").references((): AnyPgColumn => stories.id, { onDelete: "set null" }),
+  position: smallint("position").notNull().default(0),
   createdAt: createdAt(),
-});
+}, (t) => [index("highlights_user_idx").on(t.userId, t.position)]);
 export const storyHighlightItems = pgTable("story_highlight_items", {
   highlightId: uuid("highlight_id").notNull().references(() => storyHighlights.id, { onDelete: "cascade" }),
   storyId: uuid("story_id").notNull().references(() => stories.id, { onDelete: "cascade" }),
@@ -708,6 +727,7 @@ export const giftTransactions = pgTable("gift_transactions", {
   receiverId: uuid("receiver_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   liveId: uuid("live_id").references(() => liveStreams.id, { onDelete: "set null" }),
   postId: uuid("post_id").references(() => posts.id, { onDelete: "set null" }),
+  storyId: uuid("story_id").references((): AnyPgColumn => stories.id, { onDelete: "set null" }),
   conversationId: uuid("conversation_id").references(() => conversations.id, { onDelete: "set null" }),
   voiceRoomId: uuid("voice_room_id").references(() => voiceRooms.id, { onDelete: "set null" }),
   gameRoomId: uuid("game_room_id").references((): AnyPgColumn => gameRooms.id, { onDelete: "set null" }),

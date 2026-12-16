@@ -11,24 +11,13 @@ import { mediaView } from "./media.js";
 import { sendDirectMessage } from "./messages.js";
 import { moderateText } from "../lib/moderation.js";
 import { purgeLater } from "../lib/media-cleanup.js";
+import { canViewStorySql, storyOut } from "../lib/stories.js";
+import { sendMessage } from "./messages.js";
+import type { AppError } from "../lib/errors.js";
+
+export { canViewStorySql };
 
 const S = schema.stories;
-
-/** شرط SQL لرؤية القصة */
-export function canViewStorySql(viewer: string) {
-  return sql`(
-    ${S.authorId} = ${viewer} OR (
-      NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = ${S.authorId} AND b.blocked_id = ${viewer}) OR (b.blocker_id = ${viewer} AND b.blocked_id = ${S.authorId}))
-      AND (
-        (${S.audience} = 'public' AND (NOT (SELECT is_private FROM users WHERE id = ${S.authorId}) OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ${viewer} AND f.followee_id = ${S.authorId} AND f.status='accepted')))
-        OR (${S.audience} = 'followers' AND EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ${viewer} AND f.followee_id = ${S.authorId} AND f.status='accepted'))
-        OR (${S.audience} = 'friends' AND EXISTS (SELECT 1 FROM friendships fr WHERE fr.status='accepted' AND ((fr.user_a = ${viewer} AND fr.user_b = ${S.authorId}) OR (fr.user_b = ${viewer} AND fr.user_a = ${S.authorId}))))
-        OR (${S.audience} = 'close_friends' AND EXISTS (SELECT 1 FROM close_friends cf WHERE cf.user_id = ${S.authorId} AND cf.friend_id = ${viewer}))
-        OR (${S.audience} = 'private' AND ${S.customAudience} ? ${viewer})
-      )
-    )
-  )`;
-}
 
 async function loadStory(id: string, viewer: string, allowExpiredForAuthor = false) {
   const [s] = await db.select().from(S).where(and(eq(S.id, id), isNull(S.deletedAt), canViewStorySql(viewer)));
@@ -46,13 +35,30 @@ const stickerSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("link"), url: z.string().url(), x: z.number(), y: z.number() }),
 ]);
 
+const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+const unit = z.number().min(0).max(1);
+/** نص أو رمز تعبيري فوق القصة */
+const overlaySchema = z.object({
+  type: z.enum(["text", "emoji"]), text: z.string().trim().min(1).max(200), x: unit, y: unit,
+  size: z.number().min(0.02).max(0.4).default(0.07), color: hex.default("#ffffff"), bg: z.enum(["none", "solid", "soft"]).default("none"),
+  rotation: z.number().min(-180).max(180).default(0),
+});
+/** خط من الرسم اليدوي */
+const strokeSchema = z.object({ color: hex, width: z.number().min(0.002).max(0.05), points: z.array(z.tuple([unit, unit])).min(1).max(400) });
+const audienceEnum = z.enum(["public", "followers", "friends", "close_friends", "private"]);
+const peopleList = z.array(z.string().uuid()).max(500);
+
 export default async function storyRoutes(app: FastifyInstance) {
   app.post("/stories", { preHandler: requireVerified, config: { rateLimit: { max: 100, timeWindow: "1 day" } } }, async (req) => {
     const b = parse(z.object({
       type: z.enum(["image", "video", "text"]), mediaId: z.string().uuid().optional(), text: z.string().max(500).optional(),
       background: z.string().max(64).optional(), musicTitle: z.string().max(120).optional(),
-      audience: z.enum(["public", "followers", "friends", "close_friends", "private"]).default("followers"),
-      customAudience: z.array(z.string().uuid()).max(500).optional(), stickers: z.array(stickerSchema).max(10).default([]), allowReplies: z.boolean().default(true),
+      audience: audienceEnum.default("followers"),
+      customAudience: peopleList.optional(), stickers: z.array(stickerSchema).max(10).default([]), allowReplies: z.boolean().default(true),
+      allowShare: z.boolean().default(true), hiddenFrom: peopleList.default([]),
+      durationSec: z.number().int().min(3).max(15).default(5),
+      overlays: z.array(overlaySchema).max(20).default([]), drawing: z.array(strokeSchema).max(60).default([]),
+      videoMuted: z.boolean().default(false), trimStart: z.number().min(0).optional(), trimEnd: z.number().positive().optional(),
       clientKey: z.string().trim().min(8).max(64).regex(/^[A-Za-z0-9_-]+$/).optional(),
     }), req.body);
     const uid = me(req).id;
@@ -69,7 +75,15 @@ export default async function storyRoutes(app: FastifyInstance) {
       if (!b.mediaId) throw badRequest("media_required");
       const [m] = await db.select().from(schema.media).where(and(eq(schema.media.id, b.mediaId), eq(schema.media.ownerId, uid)));
       if (!m || m.status !== "ready" || m.kind !== b.type || m.isPrivate) throw badRequest("invalid_media");
-    }
+      // قص الفيديو: البداية قبل النهاية بثانية على الأقل، وضمن طول المقطع
+      if (b.trimStart !== undefined || b.trimEnd !== undefined) {
+        if (b.type !== "video") throw badRequest("trim_video_only");
+        const len = (m.durationMs ?? 0) / 1000, st = b.trimStart ?? 0, en = b.trimEnd ?? len;
+        if (en - st < 1 || (len > 0 && en > len + 0.5)) throw badRequest("invalid_trim");
+      }
+    } else if (b.trimStart !== undefined || b.trimEnd !== undefined) throw badRequest("trim_video_only");
+    b.hiddenFrom = [...new Set(b.hiddenFrom)].filter((x) => x !== uid);
+    if (b.overlays.length && (await moderateText(b.overlays.map((o) => o.text).join("\n"))).blocked) throw badRequest("content_policy_violation");
     if (b.audience === "private" && !b.customAudience?.length) throw badRequest("custom_audience_required");
     if (b.text && (await moderateText(b.text)).blocked) throw badRequest("content_policy_violation");
     let s: typeof S.$inferSelect;
@@ -97,7 +111,7 @@ export default async function storyRoutes(app: FastifyInstance) {
     const groups = new Map<string, { author: typeof rows[0]["author"]; stories: unknown[]; hasUnseen: boolean; latest: Date; isSelf: boolean }>();
     for (const r of rows) {
       const g = groups.get(r.author.id) ?? { author: r.author, stories: [], hasUnseen: false, latest: r.s.createdAt, isSelf: r.author.id === uid };
-      g.stories.push({ ...r.s, customAudience: undefined, media: r.m ? mediaView(r.m) : null, seen: r.seen });
+      g.stories.push({ ...storyOut(r.s, r.m, uid), seen: r.seen });
       g.hasUnseen ||= !r.seen; g.latest = r.s.createdAt;
       groups.set(r.author.id, g);
     }
@@ -170,31 +184,129 @@ export default async function storyRoutes(app: FastifyInstance) {
   app.get("/me/stories/archive", { preHandler: requireAuth }, async (req) => {
     const rows = await db.select({ s: S, m: schema.media }).from(S).leftJoin(schema.media, eq(schema.media.id, S.mediaId))
       .where(and(eq(S.authorId, me(req).id), isNull(S.deletedAt))).orderBy(desc(S.createdAt)).limit(200);
-    return { items: rows.map((r) => ({ ...r.s, media: r.m ? mediaView(r.m) : null })) };
+    return { items: rows.map((r) => storyOut(r.s, r.m, me(req).id)) };
   });
 
-  // الأبرز (Highlights): تبقى ظاهرة بعد انتهاء القصة
+  // تعديل إعدادات القصة بعد النشر (الجمهور، الإخفاء، الردود، المشاركة): لصاحبها فقط
+  app.patch("/stories/:id", { preHandler: requireVerified }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const b = parse(z.object({ audience: audienceEnum, customAudience: peopleList, hiddenFrom: peopleList, allowReplies: z.boolean(), allowShare: z.boolean() }).partial(), req.body);
+    const uid = me(req).id;
+    const [s] = await db.select().from(S).where(and(eq(S.id, id), eq(S.authorId, uid), isNull(S.deletedAt)));
+    if (!s) throw notFound();
+    if ((b.audience ?? s.audience) === "private" && !(b.customAudience ?? s.customAudience)?.length) throw badRequest("custom_audience_required");
+    if (b.hiddenFrom) b.hiddenFrom = [...new Set(b.hiddenFrom)].filter((x) => x !== uid);
+    const [u] = await db.update(S).set(b).where(eq(S.id, id)).returning();
+    return { story: storyOut(u, null, uid) };
+  });
+
+  /**
+   * إرسال القصة إلى محادثات (إن سمح صاحبها بالمشاركة). كل مستلم يرى المعاينة فقط إن كان يحق له مشاهدتها،
+   * وقواعد المراسلة المعتادة تُطبَّق لكل مستلم.
+   */
+  app.post("/stories/:id/send", { preHandler: requireVerified, config: { rateLimit: { max: 60, timeWindow: "1 hour" } } }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const b = parse(z.object({
+      userIds: z.array(z.string().uuid()).max(20).default([]), conversationIds: z.array(z.string().uuid()).max(20).default([]),
+      body: z.string().trim().max(1000).optional(), clientKey: z.string().regex(/^[A-Za-z0-9_-]{8,24}$/).optional(),
+    }), req.body ?? {});
+    const uid = me(req).id;
+    const s = await loadStory(id, uid);
+    if (!s.allowShare && s.authorId !== uid) throw forbidden("story_share_disabled");
+    const users = [...new Set(b.userIds)].filter((u) => u !== uid), convs = [...new Set(b.conversationIds)];
+    if (!users.length && !convs.length) throw badRequest("no_recipients");
+    const results: Array<{ userId?: string; conversationId?: string; ok: boolean; error?: string }> = [];
+    const one = async (target: string, send: (clientId?: string) => Promise<{ conversationId: string }>, key: "userId" | "conversationId") => {
+      try { const m = await send(b.clientKey ? `${b.clientKey}:${target}` : undefined); results.push({ [key]: target, conversationId: m.conversationId, ok: true }); }
+      catch (e) { results.push({ [key]: target, ok: false, error: (e as AppError).code ?? "send_failed" }); }
+    };
+    const input = (clientId?: string) => ({ kind: "story_share" as const, body: b.body || undefined, meta: { storyId: id }, clientId });
+    for (const u of users) await one(u, (c) => sendDirectMessage(uid, u, input(c)), "userId");
+    for (const c of convs) await one(c, (k) => sendMessage(c, uid, input(k)), "conversationId");
+    return { sent: results.filter((r) => r.ok).length, results };
+  });
+
+  // الأبرز (Highlights): تبقى ظاهرة بعد انتهاء القصة، بعنوان وغلاف وترتيب يختاره صاحبها
+  const ownStories = async (uid: string, ids: string[]) => {
+    const own = await db.select({ id: S.id }).from(S).where(and(inArray(S.id, ids), eq(S.authorId, uid), isNull(S.deletedAt)));
+    if (own.length !== new Set(ids).size) throw badRequest("invalid_stories");
+  };
+  const coverCheck = async (uid: string, b: { coverMediaId?: string | null; coverStoryId?: string | null }) => {
+    if (b.coverMediaId) {
+      const [m] = await db.select().from(schema.media).where(and(eq(schema.media.id, b.coverMediaId), eq(schema.media.ownerId, uid)));
+      if (!m || m.status !== "ready" || m.kind !== "image") throw badRequest("invalid_cover");
+    }
+    if (b.coverStoryId) await ownStories(uid, [b.coverStoryId]);
+  };
+  const H = schema.storyHighlights, HI = schema.storyHighlightItems;
   app.post("/highlights", { preHandler: requireVerified }, async (req) => {
-    const b = parse(z.object({ title: z.string().trim().min(1).max(40), storyIds: z.array(z.string().uuid()).min(1).max(100) }), req.body);
-    const own = await db.select({ id: S.id, mediaId: S.mediaId }).from(S).where(and(inArray(S.id, b.storyIds), eq(S.authorId, me(req).id), isNull(S.deletedAt)));
-    if (own.length !== b.storyIds.length) throw badRequest("invalid_stories");
-    const [h] = await db.insert(schema.storyHighlights).values({ userId: me(req).id, title: b.title }).returning();
-    await db.insert(schema.storyHighlightItems).values(b.storyIds.map((storyId, i) => ({ highlightId: h.id, storyId, position: i })));
+    const b = parse(z.object({ title: z.string().trim().min(1).max(40), storyIds: z.array(z.string().uuid()).min(1).max(100), coverMediaId: z.string().uuid().optional(), coverStoryId: z.string().uuid().optional() }), req.body);
+    const uid = me(req).id;
+    const ids = [...new Set(b.storyIds)];
+    await ownStories(uid, ids);
+    await coverCheck(uid, b);
+    const [{ n }] = (await db.execute(sql`SELECT count(*)::int AS n FROM story_highlights WHERE user_id = ${uid}`)).rows as Array<{ n: number }>;
+    if (n >= 100) throw badRequest("too_many_highlights");
+    const [h] = await db.insert(H).values({ userId: uid, title: b.title, coverMediaId: b.coverMediaId, coverStoryId: b.coverStoryId ?? ids[0], position: n }).returning();
+    await db.insert(HI).values(ids.map((storyId, i) => ({ highlightId: h.id, storyId, position: i })));
     return { highlight: h };
+  });
+  app.patch("/highlights/:id", { preHandler: requireVerified }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const b = parse(z.object({ title: z.string().trim().min(1).max(40), storyIds: z.array(z.string().uuid()).min(1).max(100), coverMediaId: z.string().uuid().nullable(), coverStoryId: z.string().uuid().nullable() }).partial(), req.body);
+    const uid = me(req).id;
+    const [h] = await db.select().from(H).where(and(eq(H.id, id), eq(H.userId, uid)));
+    if (!h) throw notFound();
+    await coverCheck(uid, b);
+    const ids = b.storyIds ? [...new Set(b.storyIds)] : null;
+    if (ids) await ownStories(uid, ids);
+    await db.transaction(async (tx) => {
+      const set: Partial<typeof H.$inferInsert> = {};
+      if (b.title !== undefined) set.title = b.title;
+      if (b.coverMediaId !== undefined) set.coverMediaId = b.coverMediaId;
+      if (b.coverStoryId !== undefined) set.coverStoryId = b.coverStoryId;
+      // غلاف من قصة أُزيلت من المجموعة يعود لأول قصة فيها
+      if (ids && (b.coverStoryId === undefined ? h.coverStoryId : b.coverStoryId) && !ids.includes((b.coverStoryId ?? h.coverStoryId)!)) set.coverStoryId = ids[0];
+      if (Object.keys(set).length) await tx.update(H).set(set).where(eq(H.id, id));
+      if (ids) {
+        await tx.delete(HI).where(eq(HI.highlightId, id));
+        await tx.insert(HI).values(ids.map((storyId, i) => ({ highlightId: id, storyId, position: i })));
+      }
+    });
+    const [u] = await db.select().from(H).where(eq(H.id, id));
+    return { highlight: u };
+  });
+  /** ترتيب المجموعات في الملف الشخصي */
+  app.put("/me/highlights/order", { preHandler: requireAuth }, async (req) => {
+    const { ids } = parse(z.object({ ids: z.array(z.string().uuid()).min(1).max(100) }), req.body);
+    const uid = me(req).id;
+    const mine = await db.select({ id: H.id }).from(H).where(eq(H.userId, uid));
+    const set = new Set(mine.map((x) => x.id));
+    if (ids.length !== set.size || !ids.every((x) => set.has(x))) throw badRequest("invalid_order");
+    await db.transaction(async (tx) => { for (const [i, hid] of ids.entries()) await tx.update(H).set({ position: i }).where(eq(H.id, hid)); });
+    return { ok: true };
   });
   app.get("/users/:id/highlights", { preHandler: requireAuth }, async (req) => {
     const { id } = parse(idParam, req.params);
-    const hs = await db.select().from(schema.storyHighlights).where(eq(schema.storyHighlights.userId, id)).orderBy(desc(schema.storyHighlights.createdAt));
+    const uid = me(req).id;
+    const hs = await db.select({ h: H, cm: schema.media }).from(H).leftJoin(schema.media, eq(schema.media.id, H.coverMediaId)).where(eq(H.userId, id)).orderBy(H.position, desc(H.createdAt));
     if (!hs.length) return { items: [] };
     // تُطبّق قواعد الجمهور الأصلية للقصة حتى في الأبرز
-    const items = await db.select({ hid: schema.storyHighlightItems.highlightId, pos: schema.storyHighlightItems.position, s: S, m: schema.media })
-      .from(schema.storyHighlightItems).innerJoin(S, eq(S.id, schema.storyHighlightItems.storyId)).leftJoin(schema.media, eq(schema.media.id, S.mediaId))
-      .where(and(inArray(schema.storyHighlightItems.highlightId, hs.map((h) => h.id)), isNull(S.deletedAt), canViewStorySql(me(req).id)));
-    return { items: hs.map((h) => ({ ...h, stories: items.filter((i) => i.hid === h.id).sort((a, b) => a.pos - b.pos).map((i) => ({ ...i.s, customAudience: undefined, media: i.m ? mediaView(i.m) : null })) })).filter((h) => h.stories.length) };
+    const items = await db.select({ hid: HI.highlightId, pos: HI.position, s: S, m: schema.media })
+      .from(HI).innerJoin(S, eq(S.id, HI.storyId)).leftJoin(schema.media, eq(schema.media.id, S.mediaId))
+      .where(and(inArray(HI.highlightId, hs.map((x) => x.h.id)), isNull(S.deletedAt), canViewStorySql(uid)));
+    return {
+      items: hs.map(({ h, cm }) => {
+        const stories = items.filter((i) => i.hid === h.id).sort((a, b) => a.pos - b.pos).map((i) => storyOut(i.s, i.m, uid));
+        const coverStory = stories.find((x) => x.id === h.coverStoryId) ?? stories[0];
+        const cover = cm ? mediaView(cm) : coverStory?.media ?? null;
+        return { ...h, cover, coverStory: coverStory ? { id: coverStory.id, type: coverStory.type, background: coverStory.background, text: coverStory.text } : null, stories };
+      }).filter((h) => h.stories.length || h.userId === uid),
+    };
   });
   app.delete("/highlights/:id", { preHandler: requireAuth }, async (req) => {
     const { id } = parse(idParam, req.params);
-    await db.delete(schema.storyHighlights).where(and(eq(schema.storyHighlights.id, id), eq(schema.storyHighlights.userId, me(req).id)));
+    await db.delete(H).where(and(eq(H.id, id), eq(H.userId, me(req).id)));
     return { ok: true };
   });
 }
