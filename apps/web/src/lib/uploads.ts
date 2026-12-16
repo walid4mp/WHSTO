@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, upload, type MediaRef } from "./api";
 
-export type Purpose = "post" | "reel" | "story" | "message" | "avatar" | "love" | "verification";
+export type Purpose = "post" | "reel" | "story" | "message" | "avatar" | "love" | "verification" | "avatar_anim" | "profile_bg";
 export const isCancelled = (e: unknown) => e instanceof ApiError && e.code === "upload_cancelled";
 const isTransient = (e: unknown) => e instanceof ApiError && (e.status === 0 || e.status === 408 || e.status === 429 || e.status >= 500);
 

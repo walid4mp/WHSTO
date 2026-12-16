@@ -11,13 +11,15 @@ import { Icon } from "../components/Icon";
 import { HighlightsRow } from "../components/stories/Highlights";
 import { checkFile, uploadReady } from "../lib/uploads";
 import { Aurora, stagger, useParallaxFallback } from "../components/motion";
+import { AnimatedAvatar, ProfileBackground, type ProfileBg } from "../components/ProfileDecor";
+import { ProfileDecorEditor } from "../components/ProfileDecorEditor";
 
 type P = Record<string, any>;
 type Tab = "all" | "media" | "reel" | "reposts" | "text";
 const USER_REPORT_REASONS = ["spam", "harassment", "impersonation", "hate", "scam", "minor_safety", "other"] as const;
 
 /** غلاف الملف: يتحرك أبطأ من الصفحة عند التمرير، ويظهر بتكبير خفيف عند فتح الملف */
-function Cover({ url }: { url?: string | null }) {
+function Cover({ url, bg }: { url?: string | null; bg?: ProfileBg | null }) {
   const par = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState<string | null>(null);
   useParallaxFallback(par);
@@ -25,7 +27,7 @@ function Cover({ url }: { url?: string | null }) {
   return (
     <div className="profile-cover" data-testid="profile-cover">
       <div className="cover-par" ref={par}>
-        {ok ? <img src={url!} alt="" onError={() => setFailed(url ?? null)} /> : <div className="cover-fallback"><Aurora /></div>}
+        {bg ? <ProfileBackground bg={bg} /> : ok ? <img src={url!} alt="" onError={() => setFailed(url ?? null)} /> : <div className="cover-fallback"><Aurora /></div>}
       </div>
     </div>
   );
@@ -33,7 +35,7 @@ function Cover({ url }: { url?: string | null }) {
 function EditProfile({ p, onClose, onSaved }: { p: P; onClose: () => void; onSaved: () => void }) {
   const { t } = useI18n();
   const { reload } = useAuth();
-  const [f, setF] = useState({ displayName: p.displayName, bio: p.bio ?? "", website: p.website ?? "", isPrivate: p.isPrivate });
+  const [f, setF] = useState({ displayName: p.displayName, bio: p.bio ?? "", website: p.website ?? "", location: p.location ?? "", isPrivate: p.isPrivate, showProfileViews: !!p.showProfileViews });
   const [avatar, setAvatar] = useState<File | null>(null);
   const [cover, setCover] = useState<File | null>(null);
   const [removeCover, setRemoveCover] = useState(false);
@@ -51,7 +53,7 @@ function EditProfile({ p, onClose, onSaved }: { p: P; onClose: () => void; onSav
       if (avatar) { avatarMediaId = (await uploadReady(avatar, { purpose: "avatar" }, { onProgress: setPct })).id; setPct(null); }
       let coverMediaId: string | null | undefined = removeCover ? null : undefined;
       if (cover) { coverMediaId = (await uploadReady(cover, { purpose: "avatar" }, { onProgress: setPct })).id; setPct(null); }
-      await api("/me/profile", { method: "PATCH", body: { displayName: f.displayName, bio: f.bio, website: f.website || null, isPrivate: f.isPrivate, ...(avatarMediaId ? { avatarMediaId } : {}), ...(coverMediaId !== undefined ? { coverMediaId } : {}) } });
+      await api("/me/profile", { method: "PATCH", body: { displayName: f.displayName, bio: f.bio, website: f.website || null, location: f.location.trim() || null, isPrivate: f.isPrivate, showProfileViews: f.showProfileViews, ...(avatarMediaId ? { avatarMediaId } : {}), ...(coverMediaId !== undefined ? { coverMediaId } : {}) } });
       await reload(); onSaved(); onClose();
     } catch (e) { setErr(errorText(e, t)); } finally { setBusy(false); setPct(null); }
   };
@@ -70,7 +72,11 @@ function EditProfile({ p, onClose, onSaved }: { p: P; onClose: () => void; onSav
       <Field label={t("auth.displayName")}><input className="input" value={f.displayName} maxLength={60} onChange={(e) => setF({ ...f, displayName: e.target.value })} /></Field>
       <Field label={t("profile.bio")}><textarea className="textarea" value={f.bio} maxLength={300} onChange={(e) => setF({ ...f, bio: e.target.value })} dir="auto" /></Field>
       <Field label={t("profile.website")}><input className="input" type="url" value={f.website} onChange={(e) => setF({ ...f, website: e.target.value })} dir="ltr" /></Field>
-      <label className="row between" style={{ marginBottom: 24 }}><span>{t("settings.privateAccount")}</span><input type="checkbox" className="switch" checked={f.isPrivate} onChange={(e) => setF({ ...f, isPrivate: e.target.checked })} /></label>
+      <Field label={t("profile.location")}><input className="input" data-testid="edit-location" value={f.location} maxLength={80} onChange={(e) => setF({ ...f, location: e.target.value })} dir="auto" /></Field>
+      <label className="row between" style={{ marginBottom: 12 }}><span>{t("settings.privateAccount")}</span><input type="checkbox" className="switch" checked={f.isPrivate} onChange={(e) => setF({ ...f, isPrivate: e.target.checked })} /></label>
+      <label className="row between" style={{ marginBottom: 24 }}><span>{t("profile.showViews")}</span><input type="checkbox" className="switch" data-testid="edit-show-views" checked={f.showProfileViews} onChange={(e) => setF({ ...f, showProfileViews: e.target.checked })} /></label>
+      {/* الزينة المتحركة تُحفظ فوراً عند تطبيقها (منفصلة عن زر الحفظ) وتظهر فقط لمن منحته الإدارة الصلاحية */}
+      <ProfileDecorEditor p={p} onChanged={() => { void reload(); onSaved(); }} />
       <button className="btn btn-primary btn-block" disabled={busy} onClick={save}>{busy ? t("common.loading") : t("common.save")}</button>
     </Modal>
   );
@@ -94,10 +100,10 @@ export default function Profile() {
   return (
     <main className="page">
       <div className="card" style={{ padding: 0, overflow: "hidden" }}>
-        <Cover url={p.coverUrl} />
+        <Cover url={p.coverUrl} bg={p.profileBg} />
         <div className="profile-head" style={{ padding: 16, marginTop: -56 }}>
           <div className="row between" style={{ alignItems: "flex-end" }}>
-            <span className="appear-zoom" style={{ border: "4px solid var(--surface)", borderRadius: "50%", ...stagger(1) }}><Avatar src={p.avatarUrl} name={p.displayName} size={96} online={!!p.online} /></span>
+            <span className="appear-zoom" style={{ border: "4px solid var(--surface)", borderRadius: "50%", ...stagger(1) }}>{p.avatarAnimUrl ? <AnimatedAvatar anim={p.avatarAnimUrl} still={p.avatarUrl} name={p.displayName} size={96} /> : <Avatar src={p.avatarUrl} name={p.displayName} size={96} online={!!p.online} />}</span>
             <div className="row wrap">
               {p.isSelf ? (<>
                 <button className="btn btn-ghost" onClick={() => setEdit(true)}>{t("profile.editProfile")}</button>
@@ -117,12 +123,14 @@ export default function Profile() {
           <h1 className="h2 row appear" style={{ marginTop: 12, ...stagger(2) }}>{p.displayName}<Verified type={p.verifiedType} />{p.isVip && <span className="badge badge-purple">VIP</span>}</h1>
           <div className="muted">@{p.username} · {t("profile.level")} {p.level}{p.followsYou && <span className="badge" style={{ marginInlineStart: 8 }}>{t("common.following")}</span>}</div>
           {p.bio && <p dir="auto" style={{ whiteSpace: "pre-wrap" }}>{p.bio}</p>}
+          {p.location && <div className="small muted row" data-testid="profile-location" style={{ gap: 4 }}>📍 <span dir="auto">{p.location}</span></div>}
           {p.website && <a href={p.website} target="_blank" rel="noopener noreferrer nofollow" style={{ color: "var(--link)" }} className="small">{p.website.replace(/^https?:\/\//, "")}</a>}
           {p.relationship && <div className="small muted" style={{ marginTop: 8 }}>♥ <Link to={`/u/${p.relationship.partner.username}`}>@{p.relationship.partner.username}</Link></div>}
           <div className="row-2 appear" style={{ marginTop: 16, ...stagger(3) }}>
             <span><b>{fmtNum(p.postCount, locale)}</b> <span className="muted small">{t("profile.posts")}</span></span>
             <span><b>{fmtNum(p.followerCount, locale)}</b> <span className="muted small">{t("profile.followers")}</span></span>
             <span><b>{fmtNum(p.followingCount, locale)}</b> <span className="muted small">{t("profile.following")}</span></span>
+            {typeof p.profileViews === "number" && <span data-testid="profile-views"><b>{fmtNum(p.profileViews, locale)}</b> <span className="muted small">{t("profile.views")}</span></span>}
           </div>
           {!p.isSelf && user && <div className="row" style={{ marginTop: 12 }}>
             <button className="btn btn-sm" onClick={() => { if (p.blockedByYou || window.confirm(`${t("common.block")} @${p.username}\n\n${t("postMenu.blockConfirm")}`)) act(() => api(`/users/${p.id}/block`, { method: p.blockedByYou ? "DELETE" : "POST" })); }}>{p.blockedByYou ? t("common.unblock") : t("common.block")}</button>

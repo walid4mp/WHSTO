@@ -166,6 +166,30 @@
 }
 @keyframes cover-par { from { transform: translateY(0); } to { transform: translateY(70px); } }
 
+/* ───── خلفية الملف الشخصي المتحركة (بمنح من الإدارة) ───── */
+.profile-cover .cover-par > video, .profile-cover .cover-par > .pbg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.pbg { overflow: hidden; background-size: 300% 300%; animation: pbg-flow 14s ease-in-out infinite; }
+.pbg-light, .pbg-seasonal { animation-duration: 20s; }
+.pbg-tier { animation-duration: 10s; }
+@keyframes pbg-flow { 0%, 100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
+.pbg-glyph { position: absolute; color: rgba(255,255,255,.85); text-shadow: 0 0 6px rgba(255,255,255,.6); pointer-events: none; animation: pbg-twinkle var(--d, 4s) ease-in-out var(--delay, 0s) infinite; }
+.pbg-seasonal .pbg-glyph { animation-name: pbg-drift; }
+@keyframes pbg-twinkle { 0%, 100% { opacity: .15; transform: scale(.7); } 50% { opacity: 1; transform: scale(1.1); } }
+@keyframes pbg-drift { 0% { opacity: 0; transform: translateY(-12px); } 20%, 80% { opacity: .9; } 100% { opacity: 0; transform: translateY(40px); } }
+.pbg-glow { position: absolute; inset: -40%; background: radial-gradient(circle at 50% 50%, rgba(212,167,44,.45), transparent 45%); animation: pbg-pulse 5s ease-in-out infinite; }
+@keyframes pbg-pulse { 0%, 100% { transform: scale(.8) translateX(-15%); opacity: .5; } 50% { transform: scale(1.1) translateX(15%); opacity: 1; } }
+.pbg-shine { position: absolute; inset: 0; background: linear-gradient(105deg, transparent 35%, rgba(255,255,255,.35) 50%, transparent 65%); background-size: 250% 100%; animation: pbg-shine 4.5s ease-in-out infinite; }
+@keyframes pbg-shine { 0% { background-position: 150% 0; } 60%, 100% { background-position: -100% 0; } }
+.pbg-swatch { width: 72px; height: 40px; border-radius: var(--r-sm, 8px); position: relative; overflow: hidden; border: 2px solid transparent; cursor: pointer; padding: 0; }
+.pbg-swatch[aria-pressed="true"] { border-color: var(--gold, #d4a72c); box-shadow: 0 0 0 2px var(--surface); }
+.pbg-swatch > .pbg { position: absolute; inset: 0; }
+.decor-preview { position: relative; aspect-ratio: 3 / 1; border-radius: var(--r-md); overflow: hidden; background: var(--grad-brand); margin-bottom: 8px; }
+.decor-preview > * { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.crop-preview { width: 128px; height: 128px; border-radius: 50%; overflow: hidden; position: relative; background: var(--surface-2, #222); flex: none; }
+.crop-preview > img, .crop-preview > video { position: absolute; max-width: none; }
+:root[data-motion="reduced"] :is(.pbg, .pbg-glyph, .pbg-glow, .pbg-shine) { animation: none; }
+:root[data-motion="reduced"] .pbg-glyph { opacity: .6; }
+
 /* بطاقات الصفحة الرئيسية للموقع تظهر عند الوصول إليها (حيث يدعمها المتصفح) */
 @supports (animation-timeline: view()) {
   :root[data-motion="full"] .feature { animation: appear-up linear both; animation-timeline: view(); animation-range: entry 0% entry 60%; }
