@@ -4,7 +4,7 @@ import { forbidden } from "./errors.js";
 
 /** مصفوفة صلاحيات أدوار الإدارة */
 export const PERMISSIONS = [
-  "dashboard.view", "users.view", "users.manage", "users.ban", "users.roles", "users.vip",
+  "dashboard.view", "users.view", "users.manage", "users.ban", "users.roles", "users.vip", "users.perks",
   "content.view", "content.moderate", "content.feature", "reports.handle",
   "live.monitor", "live.moderate",
   "finance.view", "finance.manage", "finance.refund", "payouts.manage",

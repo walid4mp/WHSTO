@@ -14,6 +14,7 @@ import { getStripe } from "../lib/payments.js";
 import { invalidateModerationCache } from "../lib/moderation.js";
 import { AI_FEATURES, aiHealth, defaultProvider } from "../lib/ai.js";
 import { mediaView } from "./media.js";
+import { BG_KINDS, PERKS, enforceDecor } from "../lib/profile-perks.js";
 import { endLive } from "./live.js";
 import { endCall } from "./calls.js";
 import { userCard } from "../lib/social.js";
@@ -124,6 +125,60 @@ export default async function adminRoutes(app: FastifyInstance) {
     await db.update(U).set(after).where(eq(U.id, id));
     await adminAudit(req, "user.vip", "user", id, after, before);
     return { ok: true };
+  });
+  /* ───────── صلاحيات الزينة المتحركة: منح وسحب (مؤقت أو دائم) ───────── */
+  const PP = schema.profilePerks;
+  const perkRow = (r: typeof PP.$inferSelect, by?: Map<string, string>) => ({
+    id: r.id, userId: r.userId, perk: r.perk, kinds: r.kinds, expiresAt: r.expiresAt, note: r.note, createdAt: r.createdAt,
+    revokedAt: r.revokedAt, grantedBy: r.grantedBy ? by?.get(r.grantedBy) ?? null : null, revokedBy: r.revokedBy ? by?.get(r.revokedBy) ?? null : null,
+    active: !r.revokedAt && (!r.expiresAt || r.expiresAt > new Date()),
+  });
+  const adminNames = async (rows: Array<typeof PP.$inferSelect>) => {
+    const ids = [...new Set(rows.flatMap((r) => [r.grantedBy, r.revokedBy]).filter((x): x is string => !!x))];
+    const l = ids.length ? await db.select({ id: U.id, username: U.username }).from(U).where(inArray(U.id, ids)) : [];
+    return new Map(l.map((x) => [x.id, x.username]));
+  };
+  app.get("/admin/users/:id/perks", { preHandler: requirePermission("users.view") }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const rows = await db.select().from(PP).where(eq(PP.userId, id)).orderBy(desc(PP.createdAt));
+    const by = await adminNames(rows);
+    const [u] = await db.select({ avatarAnimUrl: U.avatarAnimUrl, profileBg: U.profileBg }).from(U).where(eq(U.id, id));
+    if (!u) throw notFound();
+    return { items: rows.map((r) => perkRow(r, by)), current: u, kinds: BG_KINDS, perks: PERKS };
+  });
+  app.get("/admin/perks", { preHandler: requirePermission("users.view") }, async (req) => {
+    const q = parse(z.object({ active: z.enum(["true", "false"]).default("true") }), req.query);
+    const where = q.active === "true" ? and(isNull(PP.revokedAt), or(isNull(PP.expiresAt), sql`${PP.expiresAt} > now()`)) : undefined;
+    const rows = await db.select({ p: PP, user: userCard }).from(PP).innerJoin(U, eq(U.id, PP.userId)).where(where).orderBy(desc(PP.createdAt)).limit(200);
+    const by = await adminNames(rows.map((r) => r.p));
+    return { items: rows.map((r) => ({ ...perkRow(r.p, by), user: r.user })) };
+  });
+  app.post("/admin/users/:id/perks", { preHandler: requirePermission("users.perks") }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const b = parse(z.object({
+      perk: z.enum(PERKS), kinds: z.array(z.enum(BG_KINDS)).max(BG_KINDS.length).default([]),
+      days: z.number().int().min(1).max(3650).nullable().default(null), note: z.string().trim().max(300).optional(),
+    }), req.body);
+    const [u] = await db.select({ id: U.id }).from(U).where(eq(U.id, id));
+    if (!u) throw notFound();
+    if (b.perk === "animated_background" && !b.kinds.length) throw badRequest("kinds_required");
+    const [row] = await db.insert(PP).values({
+      userId: id, perk: b.perk, kinds: b.perk === "animated_background" ? [...new Set(b.kinds)] : [],
+      expiresAt: b.days ? new Date(Date.now() + b.days * 86400_000) : null, note: b.note, grantedBy: me(req).id,
+    }).returning();
+    await adminAudit(req, "user.perk_grant", "user", id, { perkId: row.id, perk: row.perk, kinds: row.kinds, expiresAt: row.expiresAt });
+    await notify({ userId: id, type: "perk_granted", entityType: "user", entityId: id, data: { perk: row.perk, kinds: row.kinds, expiresAt: row.expiresAt } }).catch(() => {});
+    return { perk: perkRow(row) };
+  });
+  app.delete("/admin/perks/:id", { preHandler: requirePermission("users.perks") }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const [row] = await db.update(PP).set({ revokedAt: new Date(), revokedBy: me(req).id }).where(and(eq(PP.id, id), isNull(PP.revokedAt))).returning();
+    if (!row) throw notFound();
+    // السحب فوري: ما لم يعد مسموحاً يُزال من الملف الشخصي الآن
+    await enforceDecor(row.userId);
+    await adminAudit(req, "user.perk_revoke", "user", row.userId, { perkId: row.id, perk: row.perk });
+    await notify({ userId: row.userId, type: "perk_revoked", entityType: "user", entityId: row.userId, data: { perk: row.perk } }).catch(() => {});
+    return { perk: perkRow(row) };
   });
   app.post("/admin/users/:id/revoke-sessions", { preHandler: requirePermission("users.manage") }, async (req) => {
     const { id } = parse(idParam, req.params);

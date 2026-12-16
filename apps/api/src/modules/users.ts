@@ -4,12 +4,14 @@ import { and, desc, eq, gt, ilike, inArray, lt, ne, notInArray, or, sql } from "
 import { db, schema } from "../db/index.js";
 import { requireAuth, requireVerified, optionalAuth, me } from "../lib/auth.js";
 import { parse, idParam, zUsername, zLocale, likeEscape } from "../lib/validate.js";
-import { badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
+import { AppError, badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
 import { areFriends, isBlockedEither, isFollowing, pair, userCard } from "../lib/social.js";
 import { notify } from "../lib/notify.js";
 import { decodeCursor, encodeCursor, pageQuery } from "../lib/pagination.js";
 import { isOnline } from "../lib/realtime.js";
 import { publicMediaUrl } from "../lib/storage.js";
+import { BG_KINDS, BG_PRESETS, activePerks, effectiveDecor, summarize, tierAllowed } from "../lib/profile-perks.js";
+import type { ProfileBg } from "../db/schema.js";
 
 const U = schema.users, F = schema.follows, FR = schema.friendships;
 
@@ -46,8 +48,14 @@ async function profileView(u: typeof U.$inferSelect, viewerId: string | null) {
     const pid = love.userA === u.id ? love.userB : love.userA;
     [partner] = await db.select(userCard).from(U).where(eq(U.id, pid));
   }
+  // الزينة المتحركة تُعرض فقط ما دامت صلاحية المدير فعّالة (حتى قبل أن تزيلها المهمة الدورية)
+  const perkSum = summarize(await activePerks(u.id));
+  const decor = effectiveDecor(u, perkSum);
   return {
     id: u.id, username: u.username, displayName: u.displayName, bio: u.bio, avatarUrl: u.avatarUrl, coverUrl: u.coverUrl,
+    avatarAnimUrl: decor.avatarAnimUrl, profileBg: decor.profileBg, location: u.location,
+    profileViews: own || u.showProfileViews ? u.profileViews : null,
+    ...(own ? { showProfileViews: u.showProfileViews, perks: perkSum } : {}),
     website: u.website, verifiedType: u.verifiedType, isVip: u.isVip, isPrivate: u.isPrivate, level: u.level, xp: u.xp,
     followerCount: u.followerCount, followingCount: u.followingCount, postCount: u.postCount, createdAt: u.createdAt,
     online: settings?.showOnline !== false ? isOnline(u.id) : null,
@@ -76,7 +84,72 @@ export default async function userRoutes(app: FastifyInstance) {
       const [b] = await db.select({ x: sql`1` }).from(schema.blocks).where(and(eq(schema.blocks.blockerId, req.user.id), eq(schema.blocks.blockedId, u.id)));
       if (!b) throw notFound("user_not_found");
     }
+    // مشاهدات الملف الشخصي: زائر واحد يُحسب مرة في اليوم، ولا تُحسب زيارة صاحب الحساب
+    if (req.user && req.user.id !== u.id) {
+      const ins = await db.insert(schema.profileViewLog).values({ userId: u.id, viewerId: req.user.id, day: new Date().toISOString().slice(0, 10) }).onConflictDoNothing().returning();
+      if (ins.length) { await db.update(U).set({ profileViews: sql`${U.profileViews} + 1` }).where(eq(U.id, u.id)); u.profileViews += 1; }
+    }
     return { profile: await profileView(u, req.user?.id ?? null) };
+  });
+
+  /* ───────── الزينة المتحركة (بصلاحية من الإدارة فقط) ───────── */
+  app.get("/me/perks", { preHandler: requireAuth }, async (req) => {
+    const rows = await activePerks(me(req).id);
+    return {
+      perks: summarize(rows),
+      grants: rows.map((r) => ({ id: r.id, perk: r.perk, kinds: r.kinds, expiresAt: r.expiresAt, createdAt: r.createdAt })),
+      presets: BG_PRESETS, kinds: BG_KINDS,
+    };
+  });
+
+  app.put("/me/profile-background", { preHandler: requireVerified }, async (req) => {
+    const b = parse(z.object({
+      kind: z.enum(BG_KINDS), preset: z.string().max(32).optional(), mediaId: z.string().uuid().optional(),
+    }), req.body);
+    const uid = me(req).id;
+    const sum = summarize(await activePerks(uid));
+    if (!sum.backgroundKinds.includes(b.kind)) throw new AppError(403, "perk_required", undefined, { perk: "animated_background", kind: b.kind });
+    const [u] = await db.select().from(U).where(eq(U.id, uid));
+    let bg: ProfileBg;
+    if (b.kind === "video" || b.kind === "animated_image") {
+      if (!b.mediaId) throw badRequest("media_required");
+      const [m] = await db.select().from(schema.media).where(and(eq(schema.media.id, b.mediaId), eq(schema.media.ownerId, uid)));
+      if (!m || m.isPrivate || m.purpose !== "profile_bg") throw badRequest("invalid_media");
+      if (m.status !== "ready") throw conflict("media_not_ready");
+      if (b.kind === "video" && m.kind !== "video") throw badRequest("invalid_media");
+      if (b.kind === "animated_image" && (m.kind !== "image" || !m.variants?.anim)) throw badRequest("invalid_media");
+      bg = b.kind === "video"
+        ? { kind: "video", mediaId: m.id, url: publicMediaUrl(m.id, m.variants?.mp4 ? "mp4" : "original"), poster: m.variants?.poster ? publicMediaUrl(m.id, "poster") : undefined }
+        : { kind: "animated_image", mediaId: m.id, url: publicMediaUrl(m.id, "anim"), poster: publicMediaUrl(m.id, "still") };
+    } else {
+      const list = BG_PRESETS[b.kind];
+      if (!b.preset || !list.includes(b.preset)) throw badRequest("invalid_preset");
+      if (b.kind === "tier" && !tierAllowed(b.preset, u)) throw new AppError(403, "account_type_required", undefined, { preset: b.preset });
+      bg = { kind: b.kind, preset: b.preset };
+    }
+    const [nu] = await db.update(U).set({ profileBg: bg, updatedAt: new Date() }).where(eq(U.id, uid)).returning();
+    return { profile: await profileView(nu, uid) };
+  });
+
+  app.delete("/me/profile-background", { preHandler: requireAuth }, async (req) => {
+    const [nu] = await db.update(U).set({ profileBg: null, updatedAt: new Date() }).where(eq(U.id, me(req).id)).returning();
+    return { profile: await profileView(nu, nu.id) };
+  });
+
+  app.put("/me/animated-avatar", { preHandler: requireVerified }, async (req) => {
+    const b = parse(z.object({ mediaId: z.string().uuid() }), req.body);
+    const uid = me(req).id;
+    if (!summarize(await activePerks(uid)).animatedAvatar) throw new AppError(403, "perk_required", undefined, { perk: "animated_avatar" });
+    const [m] = await db.select().from(schema.media).where(and(eq(schema.media.id, b.mediaId), eq(schema.media.ownerId, uid)));
+    if (!m || m.isPrivate || m.purpose !== "avatar_anim") throw badRequest("invalid_media");
+    if (m.status !== "ready" || !m.variants?.anim) throw conflict("media_not_ready");
+    const [nu] = await db.update(U).set({ avatarAnimUrl: publicMediaUrl(m.id, "anim"), avatarUrl: publicMediaUrl(m.id, "still"), updatedAt: new Date() }).where(eq(U.id, uid)).returning();
+    return { profile: await profileView(nu, uid) };
+  });
+
+  app.delete("/me/animated-avatar", { preHandler: requireAuth }, async (req) => {
+    const [nu] = await db.update(U).set({ avatarAnimUrl: null, updatedAt: new Date() }).where(eq(U.id, me(req).id)).returning();
+    return { profile: await profileView(nu, nu.id) };
   });
 
   app.patch("/me/profile", { preHandler: requireAuth }, async (req) => {
@@ -85,6 +158,7 @@ export default async function userRoutes(app: FastifyInstance) {
       website: z.string().url().max(200).nullable().optional(), username: zUsername.optional(),
       avatarMediaId: z.string().uuid().nullable().optional(), coverMediaId: z.string().uuid().nullable().optional(),
       isPrivate: z.boolean().optional(), locale: zLocale.optional(),
+      location: z.string().trim().max(80).nullable().optional(), showProfileViews: z.boolean().optional(),
     }), req.body);
     const uid = me(req).id;
     const patch: Partial<typeof U.$inferInsert> = { updatedAt: new Date() };
@@ -93,6 +167,8 @@ export default async function userRoutes(app: FastifyInstance) {
     if (b.website !== undefined) patch.website = b.website;
     if (b.isPrivate !== undefined) patch.isPrivate = b.isPrivate;
     if (b.locale) patch.locale = b.locale;
+    if (b.location !== undefined) patch.location = b.location || null;
+    if (b.showProfileViews !== undefined) patch.showProfileViews = b.showProfileViews;
     if (b.username) {
       const [t] = await db.select({ id: U.id }).from(U).where(and(sql`lower(${U.username}) = lower(${b.username})`, ne(U.id, uid)));
       if (t) throw conflict("username_taken");

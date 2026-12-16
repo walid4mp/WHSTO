@@ -22,7 +22,7 @@ const FK_UNUSED = sql`
   AND NOT EXISTS (SELECT 1 FROM campaigns k WHERE k.creative->>'mediaId' = m.id::text)`;
 // المراجع عبر الروابط المحفوظة (صورة شخصية، غلاف، أيقونة، ملصق...)
 const URL_UNUSED = sql`
-  NOT EXISTS (SELECT 1 FROM users u WHERE strpos(coalesce(u.avatar_url, '') || coalesce(u.cover_url, ''), m.id::text) > 0)
+  NOT EXISTS (SELECT 1 FROM users u WHERE strpos(coalesce(u.avatar_url, '') || coalesce(u.cover_url, '') || coalesce(u.avatar_anim_url, '') || coalesce(u.profile_bg::text, ''), m.id::text) > 0)
   AND NOT EXISTS (SELECT 1 FROM communities cm WHERE strpos(coalesce(cm.icon_url, '') || coalesce(cm.banner_url, ''), m.id::text) > 0)
   AND NOT EXISTS (SELECT 1 FROM conversations cv WHERE strpos(coalesce(cv.avatar_url, ''), m.id::text) > 0)
   AND NOT EXISTS (SELECT 1 FROM story_highlights h WHERE strpos(coalesce(h.cover_url, ''), m.id::text) > 0)

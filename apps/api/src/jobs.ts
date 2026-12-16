@@ -8,6 +8,7 @@ import { endLive } from "./modules/live.js";
 import { notify } from "./lib/notify.js";
 import { resumePendingMedia } from "./lib/media-processing.js";
 import { cleanStaleUploads, purgeMedia } from "./lib/media-cleanup.js";
+import { sweepExpiredPerks } from "./lib/profile-perks.js";
 
 /**
  * مهام دورية. تعمل نسخة واحدة فقط عبر كل الخوادم بفضل pg_try_advisory_lock،
@@ -57,6 +58,8 @@ export async function runJobsOnce(log?: FastifyBaseLogger, opts: { force?: boole
       await db.update(schema.campaigns).set({ status: "cancelled" }).where(and(eq(schema.campaigns.status, "draft"), sql`${schema.campaigns.createdAt} < now() - interval '7 days'`));
       return ended.length;
     });
+    // 4b) صلاحيات الملف الشخصي المنتهية: إزالة الخلفية/الصورة المتحركة التي لم تعد مسموحة
+    await step("profilePerks", sweepExpiredPerks);
     // 5) انتهاء التوثيق المؤقت
     await step("verificationExpiry", async () => {
       const exp = await db.update(schema.verificationRequests).set({ status: "expired" }).where(and(eq(schema.verificationRequests.status, "approved"), lte(schema.verificationRequests.expiresAt, new Date()))).returning();

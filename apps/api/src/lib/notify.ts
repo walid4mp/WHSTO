@@ -6,6 +6,7 @@ import { emitToUser } from "./realtime.js";
 export const NOTIF_CATEGORY: Record<string, string> = {
   message: "messages", friend_request: "friends", friend_accept: "friends", follow: "followers", follow_request: "followers",
   like: "likes", comment: "comments", reply: "comments", mention: "mentions", story_reply: "stories", story_reaction: "stories",
+  perk_granted: "rewards", perk_revoked: "rewards",
   live_started: "live", gift_received: "gifts", competition: "competitions", reward: "rewards", verification: "verification",
   recharge: "recharge", promotion: "promotions", campaign: "advertising", security: "security", announcement: "announcements",
   relationship: "friends", call_missed: "messages", room_invite: "live", game_invite: "other",

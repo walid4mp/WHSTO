@@ -62,6 +62,10 @@ export const callStatus = pgEnum("call_status", ["ringing", "active", "ended", "
 export const channelType = pgEnum("channel_type", ["text", "voice", "video", "stage", "announcement"]);
 export const roomPurpose = pgEnum("room_purpose", ["general", "gaming", "study", "social", "presentation"]);
 
+/** خلفية الملف الشخصي: نوع مسموح به + إعداد جاهز أو وسيط مرفوع */
+export type ProfileBg = { kind: "gradient" | "light" | "seasonal" | "tier" | "video" | "animated_image"; preset?: string; mediaId?: string; url?: string; poster?: string };
+export const PROFILE_BG_KINDS = ["gradient", "light", "seasonal", "tier", "video", "animated_image"] as const;
+
 // ───────────────────────── Users & Auth ─────────────────────────
 export const users = pgTable("users", {
   id: id(),
@@ -75,6 +79,12 @@ export const users = pgTable("users", {
   avatarUrl: text("avatar_url"),
   coverUrl: text("cover_url"),
   website: varchar("website", { length: 200 }),
+  location: varchar("location", { length: 80 }),
+  // الصورة الشخصية المتحركة (webp متحرك) وخلفية الملف الشخصي: تُعرضان فقط ما دامت صلاحية المدير فعّالة
+  avatarAnimUrl: text("avatar_anim_url"),
+  profileBg: jsonb("profile_bg").$type<ProfileBg | null>(),
+  showProfileViews: boolean("show_profile_views").notNull().default(false),
+  profileViews: integer("profile_views").notNull().default(0),
   locale: varchar("locale", { length: 5 }).notNull().default("ar"),
   birthDate: date("birth_date"),
   status: userStatus("status").notNull().default("active"),
@@ -204,8 +214,32 @@ export const media = pgTable("media", {
   error: text("error"),
   // غرض الرفع (post|reel|story|message|...): يسمح بحذف الملفات المتروكة بأمان؛ فارغ للوسائط القديمة فلا تُمس
   purpose: varchar("purpose", { length: 20 }),
+  // خيارات المعالجة التي يختارها المستخدم قبل الرفع (مثل قص الصورة المتحركة)
+  processOpts: jsonb("process_opts").$type<{ cx?: number; cy?: number; cs?: number } | null>(),
   createdAt: createdAt(),
 }, (t) => [index("media_owner_idx").on(t.ownerId, t.createdAt)]);
+
+// ───────────────────────── Profile perks (منح الإدارة) ─────────────────────────
+/** صلاحيات تمنحها الإدارة لحساب: خلفية متحركة (بأنواع محددة) أو صورة شخصية متحركة، مؤقتة أو دائمة */
+export const profilePerks = pgTable("profile_perks", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  perk: varchar("perk", { length: 24 }).notNull(), // animated_background | animated_avatar
+  kinds: jsonb("kinds").$type<string[]>().notNull().default([]),
+  expiresAt: ts("expires_at"),
+  note: varchar("note", { length: 300 }),
+  grantedBy: uuid("granted_by").references(() => users.id, { onDelete: "set null" }),
+  revokedAt: ts("revoked_at"),
+  revokedBy: uuid("revoked_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+}, (t) => [index("profile_perks_user_idx").on(t.userId, t.perk)]);
+
+/** مشاهدات الملف الشخصي: مشاهدة واحدة لكل زائر في اليوم */
+export const profileViewLog = pgTable("profile_view_log", {
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  viewerId: uuid("viewer_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  day: date("day").notNull(),
+}, (t) => [primaryKey({ columns: [t.userId, t.viewerId, t.day] })]);
 
 // ───────────────────────── Social graph ─────────────────────────
 export const follows = pgTable("follows", {
