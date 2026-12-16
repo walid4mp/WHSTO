@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Animated, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type PressableProps, type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewProps, type ViewStyle } from "react-native";
+import { ActivityIndicator, Animated, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, useWindowDimensions, type PressableProps, type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewProps, type ViewStyle } from "react-native";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -159,6 +159,19 @@ export function Chip({ label, active, onPress, icon }: { label: string; active?:
     <Pressy onPress={onPress} accessibilityRole="tab" accessibilityState={{ selected: !!active }} aria-selected={!!active} scaleTo={0.94} haptics={onPress && !active ? "select" : undefined}>
       {active ? <Appear kind="fade"><Gradient colors={G.primary} style={{ borderRadius: R.pill }}>{body}</Gradient></Appear> : <View style={{ borderRadius: R.pill, backgroundColor: C.surface2, borderWidth: 1, borderColor: C.border }}>{body}</View>}
     </Pressy>
+  );
+}
+
+/** صف بعنوان وشرح ومفتاح تشغيل (الإعدادات وخيارات المنشور) */
+export function SwitchRow({ label, hint, value, onChange, disabled, style }: { label: string; hint?: string; value: boolean; onChange: (v: boolean) => void; disabled?: boolean; style?: StyleProp<ViewStyle> }) {
+  return (
+    <Row gap={2} style={[{ justifyContent: "space-between", minHeight: 48 }, style]}>
+      <View style={{ flex: 1 }}><Txt>{label}</Txt>{hint ? <Txt variant="faint">{hint}</Txt> : null}</View>
+      {/* في معاينة الويب ينفصل مقبض المفتاح عن مساره مع RTL، فنثبّت اتجاهه هناك فقط (المفتاح الأصلي على الهاتف سليم) */}
+      <View style={Platform.OS === "web" ? { direction: "ltr" } : undefined}>
+        <Switch value={value} onValueChange={onChange} disabled={disabled} trackColor={{ true: C.purple, false: C.surface2 }} thumbColor={C.text} {...({ activeThumbColor: C.text } as object)} accessibilityLabel={label} />
+      </View>
+    </Row>
   );
 }
 

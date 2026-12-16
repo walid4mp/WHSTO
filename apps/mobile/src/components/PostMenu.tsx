@@ -21,7 +21,7 @@ export const REPORT_REASONS = ["spam", "harassment", "hate", "violence", "nudity
 export const postLink = (id: string) => `${WEB_URL}/post/${id}`;
 
 /** هل في المنشور صورة أو مقطع جاهز يمكن حفظه؟ */
-const hasSavableMedia = (p: Post) => (p.media ?? []).some((m: { kind: string; status: string }) => m.status === "ready" && (m.kind === "image" || m.kind === "video"));
+export const hasSavableMedia = (p: Post) => (p.media ?? []).some((m: { kind: string; status: string }) => m.status === "ready" && (m.kind === "image" || m.kind === "video"));
 /** إعادة نشر خالصة (بلا تعليق): تُعرض كإشارة إلى الأصل لا كمنشور مستقل */
 export const isPureRepost = (p: Post) => !!p.repostOf && !p.body;
 

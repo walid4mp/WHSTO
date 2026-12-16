@@ -1,5 +1,5 @@
 import { memo, useEffect, useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type LayoutChangeEvent, type StyleProp, type TextStyle } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type LayoutChangeEvent, type StyleProp, type TextStyle } from "react-native";
 import { Image } from "expo-image";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { router } from "expo-router";
@@ -9,11 +9,11 @@ import { useI18n } from "../lib/i18n";
 import { errorText } from "../lib/errors";
 import { fmtNum, timeAgo } from "@whsto/i18n";
 import { C, FONT, R, S, glow } from "../lib/theme";
-import { Avatar, Button, Chip, Row, Txt, Verified, useToast } from "./ui";
+import { Avatar, Button, Chip, Row, Sheet, SwitchRow, Txt, Verified, useToast } from "./ui";
 import { Icon } from "./Icon";
 import { Appear, Burst, DoubleTapLike, Pop, Pressy } from "./motion";
 import { haptic } from "../lib/motion";
-import { isPureRepost, usePostMenu } from "./PostMenu";
+import { hasSavableMedia, isPureRepost, usePostMenu } from "./PostMenu";
 
 export type Post = Record<string, any>;
 type MediaItem = { id: string; kind: string; status: string; urls: Record<string, string>; width?: number | null; height?: number | null; alt?: string | null };
@@ -180,31 +180,34 @@ export function EditPost({ post, onClose, onSaved }: { post: Post; onClose: () =
   const { t, rtl } = useI18n();
   const [body, setBody] = useState<string>(post.body ?? "");
   const [visibility, setVisibility] = useState<string>(post.visibility ?? "public");
+  const [allowComments, setAllowComments] = useState(post.allowComments !== false);
+  const [allowDownload, setAllowDownload] = useState(post.allowDownload !== false);
+  // مفتاح التنزيل يظهر فقط حين يوجد ما يُنزَّل (صورة أو مقطع جاهز)
+  const savable = hasSavableMedia(post);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const save = async () => {
     setBusy(true); setErr(null);
-    try { const r = await api<{ post: Post }>(`/posts/${post.postId ?? post.id}`, { method: "PATCH", body: { body, visibility } }); onSaved(r.post); }
+    try { const r = await api<{ post: Post }>(`/posts/${post.postId ?? post.id}`, { method: "PATCH", body: { body, visibility, allowComments, ...(savable ? { allowDownload } : {}) } }); onSaved(r.post); }
     catch (e) { setErr(errorText(e, t)); } finally { setBusy(false); }
   };
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={{ flex: 1, backgroundColor: C.overlay }} onPress={onClose} />
-      <View style={{ backgroundColor: C.surface, borderTopLeftRadius: R.xl, borderTopRightRadius: R.xl, padding: S(2), gap: S(1.5), direction: rtl ? "rtl" : "ltr", borderWidth: 1, borderColor: C.border }}>
-        <Txt variant="title">{t("postMenu.edit")}</Txt>
-        <TextInput value={body} onChangeText={setBody} multiline maxLength={5000} autoFocus accessibilityLabel={t("postMenu.edit")}
-          style={{ minHeight: 120, maxHeight: 260, borderRadius: R.md, borderWidth: 1, borderColor: C.border, backgroundColor: C.surface2, color: C.text, padding: S(1.5), fontFamily: FONT.regular, fontSize: 16, textAlign: rtl ? "right" : "left", textAlignVertical: "top" }} />
-        <Txt variant="label">{t("postMenu.audience")}</Txt>
-        <Row gap={1} style={{ flexWrap: "wrap" }}>
-          {(["public", "followers", "friends", "private"] as const).map((v) => <Chip key={v} label={t(`feed.${v}`)} active={visibility === v} onPress={() => setVisibility(v)} />)}
-        </Row>
-        {err && <Txt style={{ color: C.danger }}>{err}</Txt>}
-        <Row gap={1}>
-          <Button kind="ghost" title={t("common.cancel")} onPress={onClose} style={{ flex: 1 }} />
-          <Button title={t("common.save")} loading={busy} disabled={busy} onPress={save} style={{ flex: 1 }} />
-        </Row>
-      </View>
-    </Modal>
+    <Sheet onClose={onClose} title={t("postMenu.edit")}>
+      <TextInput value={body} onChangeText={setBody} multiline maxLength={5000} autoFocus accessibilityLabel={t("postMenu.edit")}
+        style={{ minHeight: 120, maxHeight: 260, borderRadius: R.md, borderWidth: 1, borderColor: C.border, backgroundColor: C.surface2, color: C.text, padding: S(1.5), fontFamily: FONT.regular, fontSize: 16, textAlign: rtl ? "right" : "left", textAlignVertical: "top" }} />
+      <Txt variant="label">{t("postMenu.audience")}</Txt>
+      <Row gap={1} style={{ flexWrap: "wrap" }}>
+        {(["public", "followers", "friends", "private"] as const).map((v) => <Chip key={v} label={t(`feed.${v}`)} active={visibility === v} onPress={() => setVisibility(v)} />)}
+      </Row>
+      <Txt variant="label">{t("postMenu.postSettings")}</Txt>
+      <SwitchRow label={t("postMenu.allowComments")} value={allowComments} onChange={setAllowComments} />
+      {savable && <SwitchRow label={t("postMenu.allowDownload")} hint={t("postMenu.allowDownloadHint")} value={allowDownload} onChange={setAllowDownload} />}
+      {err && <Txt style={{ color: C.danger }}>{err}</Txt>}
+      <Row gap={1}>
+        <Button kind="ghost" title={t("common.cancel")} onPress={onClose} style={{ flex: 1 }} />
+        <Button title={t("common.save")} loading={busy} disabled={busy} onPress={save} style={{ flex: 1 }} />
+      </Row>
+    </Sheet>
   );
 }
 
@@ -217,10 +220,12 @@ type CardProps = {
   showPinned?: boolean;
   /** تُستدعى حين يتغير إعادة نشر المشاهد لهذا المنشور */
   onRepostChange?: (on: boolean) => void;
+  /** بعد حفظ «تعديل المنشور» (مثلاً لتحديث خانة التعليق في صفحة المنشور) */
+  onEdited?: (p: Post) => void;
 };
 
 /** إعادة نشر خالصة: ترويسة واضحة باسم من أعاد النشر، ثم المنشور الأصلي بمؤلفه وإحصاءاته وأزراره الحقيقية */
-function RepostCard({ post, onRemoved, onAuthorHidden, showPinned }: CardProps) {
+function RepostCard({ post, onRemoved, onAuthorHidden, showPinned, onEdited }: CardProps) {
   const styles = useStyles();
   const { t } = useI18n();
   const { user } = useAuth();
@@ -251,13 +256,13 @@ function RepostCard({ post, onRemoved, onAuthorHidden, showPinned }: CardProps) 
     <View>
       {header}
       {/* إلغاء إعادة النشر من البطاقة يحذف هذا الصف من القائمة أيضاً (الخادم يحذف صف إعادة النشر نفسه) */}
-      <PostBody post={orig} showPinned={showPinned} onAuthorHidden={onAuthorHidden} onRemoved={() => onRemoved?.(post.id)}
+      <PostBody post={orig} showPinned={showPinned} onAuthorHidden={onAuthorHidden} onEdited={onEdited} onRemoved={() => onRemoved?.(post.id)}
         onRepostChange={(on) => { if (!on && mine) onRemoved?.(post.id); }} />
     </View>
   );
 }
 
-function PostBody({ post: initial, onRemoved, onAuthorHidden, showPinned, onRepostChange }: CardProps) {
+function PostBody({ post: initial, onRemoved, onAuthorHidden, showPinned, onRepostChange, onEdited }: CardProps) {
   const styles = useStyles();
   const { t } = useI18n();
   const { user } = useAuth();
@@ -348,7 +353,7 @@ function PostBody({ post: initial, onRemoved, onAuthorHidden, showPinned, onRepo
         </Appear>
       )}
       {menu.node}
-      {editing && <EditPost post={post} onClose={() => setEditing(false)} onSaved={(p) => { setEditing(false); setPost({ ...post, body: p.body, visibility: p.visibility }); toast(t("postMenu.updated")); }} />}
+      {editing && <EditPost post={post} onClose={() => setEditing(false)} onSaved={(p) => { setEditing(false); setPost({ ...post, body: p.body, visibility: p.visibility, allowComments: p.allowComments, allowDownload: p.allowDownload }); onEdited?.(p); toast(t("postMenu.updated")); }} />}
     </View>
   );
 }
