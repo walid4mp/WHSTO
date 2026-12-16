@@ -81,7 +81,9 @@ export default function Register() {
           <Field label={t("auth.password")} value={f.password} onChangeText={set("password")} error={errs.password} hint={t("auth.passwordHint")} secureTextEntry autoComplete="new-password" textContentType="newPassword" />
           <Field label={t("auth.birthDate")} value={f.birthDate} onChangeText={set("birthDate")} error={errs.birthDate} hint={`${t("mobile.birthFormat")} — ${t("auth.ageHint")}`} placeholder="2000-01-31" keyboardType="numbers-and-punctuation" maxLength={10} autoComplete="birthdate-full" />
           <Row gap={1.5} style={{ alignItems: "flex-start" }}>
-            <Switch value={f.acceptTerms} onValueChange={set("acceptTerms")} trackColor={{ true: C.purple, false: C.surface2 }} thumbColor={C.text} {...({ activeThumbColor: C.text } as object)} accessibilityLabel={t("auth.acceptTerms")} />
+            <View style={Platform.OS === "web" ? { direction: "ltr" } : undefined}>
+              <Switch value={f.acceptTerms} onValueChange={set("acceptTerms")} trackColor={{ true: C.purple, false: C.surface2 }} thumbColor={C.text} {...({ activeThumbColor: C.text } as object)} accessibilityLabel={t("auth.acceptTerms")} />
+            </View>
             <View style={{ flex: 1, gap: S(0.5) }}>
               <Txt variant="small">{t("auth.acceptTerms")}</Txt>
               <Row gap={2} style={{ flexWrap: "wrap", rowGap: S(0.5) }}>

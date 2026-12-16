@@ -80,6 +80,7 @@ function RootNav() {
         <Stack.Screen name="c/[id]/index" />
         <Stack.Screen name="c/[id]/[channelId]" />
         <Stack.Screen name="invite/[code]" />
+        <Stack.Screen name="saved" />
       </Stack.Protected>
     </Stack>
     </CallProvider>
