@@ -753,12 +753,24 @@ export const gifts = pgTable("gifts", {
   diamondsValue: integer("diamonds_value").notNull(),
   iconUrl: text("icon_url").notNull(),
   animationUrl: text("animation_url"),
+  /** صيغة الحركة: svga (سينمائية) أو none (أيقونة متحركة بسيطة) */
+  animFormat: varchar("anim_format", { length: 8 }).notNull().default("none"),
+  soundUrl: text("sound_url"),
+  /** الهدايا الكبيرة تُعرض بملء الشاشة لكل الحاضرين */
+  fullscreen: boolean("fullscreen").notNull().default(false),
+  durationMs: integer("duration_ms"),
   rarity: varchar("rarity", { length: 12 }).notNull().default("common"),
   active: boolean("active").notNull().default(true),
   sort: integer("sort").notNull().default(0),
   availableFrom: ts("available_from"),
   availableUntil: ts("available_until"),
+  /** مصدر الأصول وحالة ترخيصها (whsto = أصلية؛ غيرها يحتاج تأكيد ترخيص قبل التفعيل) */
+  source: varchar("source", { length: 24 }).notNull().default("whsto"),
+  licenseNote: text("license_note"),
+  /** حذف ناعم: الهدايا المرتبطة بمعاملات لا تُحذف نهائياً */
+  archivedAt: ts("archived_at"),
   createdAt: createdAt(),
+  updatedAt: updatedAt(),
 }, (t) => [uniqueIndex("gift_slug_uq").on(t.slug), check("gift_price_ck", sql`${t.priceCoins} > 0`)]);
 
 export const giftTransactions = pgTable("gift_transactions", {

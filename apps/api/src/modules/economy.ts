@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { readGiftAsset } from "../lib/gift-assets.js";
 import { z } from "zod";
 import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { canViewStorySql } from "../lib/stories.js";
@@ -9,12 +10,18 @@ import { parse, idParam } from "../lib/validate.js";
 import { badRequest, forbidden, notFound } from "../lib/errors.js";
 import { applyTx, coinsToDiamonds, creditPayment, getWallet, refundPayment } from "../lib/wallet.js";
 import { getStripe, verifyStripeEvent, verifyGooglePurchase, verifyAppleTransaction, verifyAppleJws } from "../lib/payments.js";
-import { isBlockedEither, userCard, addXp } from "../lib/social.js";
+import { isBlockedEither, userCard, addXp, canViewPostSql } from "../lib/social.js";
 import { notify } from "../lib/notify.js";
-import { emitToRoom } from "../lib/realtime.js";
+import { emitToRoom, emitToUser } from "../lib/realtime.js";
 import { audit } from "../lib/audit.js";
 
 const G = schema.gifts, GT = schema.giftTransactions, PK = schema.rechargePackages, PAY = schema.payments;
+
+/** ما يحتاجه العميل لعرض الهدية سينمائياً (يُرسل في الأحداث اللحظية والرسائل) */
+export const giftFx = (g: typeof G.$inferSelect) => ({
+  id: g.id, slug: g.slug, name: g.name, iconUrl: g.iconUrl, animationUrl: g.animationUrl, animFormat: g.animFormat, soundUrl: g.soundUrl,
+  fullscreen: g.fullscreen, durationMs: g.durationMs, rarity: g.rarity, priceCoins: g.priceCoins,
+});
 
 export default async function economyRoutes(app: FastifyInstance) {
   // ── المحفظة ──
@@ -172,12 +179,19 @@ export default async function economyRoutes(app: FastifyInstance) {
   });
 
   // ── الهدايا ──
+  /** أصول الهدايا المرفوعة من الإدارة — عامة لأن الهدية تُعرض لكل المشاهدين، وأسماؤها عشوائية ثابتة */
+  app.get("/gift-assets/:name", async (req, reply) => {
+    const { name } = req.params as { name: string };
+    const a = await readGiftAsset(name);
+    reply.header("cache-control", "public, max-age=31536000, immutable").type(a.type);
+    return reply.send(a.body);
+  });
   app.get("/gifts", async (req) => {
     const { category } = parse(z.object({ category: z.string().max(24).optional() }), req.query);
     const now = new Date();
-    const rows = await db.select().from(G).where(and(eq(G.active, true), category ? eq(G.category, category) : undefined,
+    const rows = await db.select().from(G).where(and(eq(G.active, true), isNull(G.archivedAt), category ? eq(G.category, category) : undefined,
       or(isNull(G.availableFrom), lte(G.availableFrom, now)), or(isNull(G.availableUntil), gte(G.availableUntil, now)))).orderBy(G.sort, G.priceCoins);
-    return { items: rows.map(({ diamondsValue, ...g }) => g) };
+    return { items: rows.map(({ diamondsValue, licenseNote, source, archivedAt, createdAt, updatedAt, ...g }) => g) };
   });
 
   app.post("/gifts/send", { preHandler: requireVerified, config: { rateLimit: { max: 120, timeWindow: "1 minute" } } }, async (req) => {
@@ -191,7 +205,7 @@ export default async function economyRoutes(app: FastifyInstance) {
     if (b.receiverId === uid) throw badRequest("cannot_gift_self");
     if (await isBlockedEither(uid, b.receiverId)) throw forbidden("blocked");
     const now = new Date();
-    const [gift] = await db.select().from(G).where(and(eq(G.id, b.giftId), eq(G.active, true)));
+    const [gift] = await db.select().from(G).where(and(eq(G.id, b.giftId), eq(G.active, true), isNull(G.archivedAt)));
     if (!gift || (gift.availableFrom && gift.availableFrom > now) || (gift.availableUntil && gift.availableUntil < now)) throw notFound("gift_unavailable");
     const [recv] = await db.select({ status: schema.users.status }).from(schema.users).where(eq(schema.users.id, b.receiverId));
     if (!recv || recv.status !== "active") throw notFound("receiver_not_found");
@@ -200,6 +214,19 @@ export default async function economyRoutes(app: FastifyInstance) {
       const [st] = await db.select({ authorId: schema.stories.authorId }).from(schema.stories)
         .where(and(eq(schema.stories.id, b.storyId), isNull(schema.stories.deletedAt), gt(schema.stories.expiresAt, now), canViewStorySql(uid)));
       if (!st || st.authorId !== b.receiverId) throw badRequest("invalid_story");
+    }
+    if (b.conversationId) {
+      // هدية داخل محادثة خاصة أو جماعية: الطرفان عضوان نشطان فيها
+      const CM = schema.conversationMembers;
+      const active = async (userId: string) => (await db.select({ x: sql`1` }).from(CM).where(and(eq(CM.conversationId, b.conversationId!), eq(CM.userId, userId), isNull(CM.leftAt))))[0];
+      if (!(await active(uid))) throw forbidden("not_a_member");
+      if (!(await active(b.receiverId))) throw badRequest("receiver_not_in_conversation");
+    }
+    if (b.postId) {
+      // هدية على منشور: المرسل يرى المنشور، والمستلم صاحبه
+      const P = schema.posts;
+      const [post] = await db.select({ authorId: P.authorId }).from(P).where(and(eq(P.id, b.postId), eq(P.status, "published"), isNull(P.deletedAt), canViewPostSql(uid)));
+      if (!post || post.authorId !== b.receiverId) throw badRequest("invalid_post");
     }
     if (b.liveId) {
       const [l] = await db.select().from(schema.liveStreams).where(eq(schema.liveStreams.id, b.liveId));
@@ -240,11 +267,19 @@ export default async function economyRoutes(app: FastifyInstance) {
       if (b.liveId) await tx.update(schema.liveStreams).set({ giftCoins: sql`${schema.liveStreams.giftCoins} + ${coins}` }).where(eq(schema.liveStreams.id, b.liveId));
       if (b.voiceRoomId) await tx.update(schema.voiceRooms).set({ giftCoins: sql`${schema.voiceRooms.giftCoins} + ${coins}` }).where(eq(schema.voiceRooms.id, b.voiceRoomId));
       await addXp(uid, Math.min(Math.floor(coins / 10), 500), "gift_sent", gtx.id, tx);
+      // المستلم يكسب نقاط خبرة أيضاً (نظام المستويات موحّد للطرفين)
+      if (coins >= 20) await addXp(b.receiverId, Math.min(Math.floor(coins / 20), 250), "gift_received", gtx.id, tx);
       return { gtx, replay: false };
+    }).catch(async (e) => {
+      // طلبان متزامنان بالمفتاح نفسه: الثاني يصطدم بالقيد الفريد بعد التزام الأول، فنعيده كإعادة إرسال بلا خصم
+      if ((e as { code?: string; cause?: { code?: string } }).code !== "23505" && (e as { cause?: { code?: string } }).cause?.code !== "23505") throw e;
+      const [prev] = await db.select().from(GT).where(and(eq(GT.senderId, uid), eq(GT.idempotencyKey, b.idempotencyKey)));
+      if (!prev) throw e;
+      return { gtx: prev, replay: true };
     });
     if (!result.replay) {
-      const [sender] = await db.select(userCard).from(schema.users).where(eq(schema.users.id, uid));
-      const payload = { id: result.gtx.id, gift: { id: gift.id, slug: gift.slug, name: gift.name, iconUrl: gift.iconUrl, animationUrl: gift.animationUrl, rarity: gift.rarity }, quantity: b.quantity, coins, sender, receiverId: b.receiverId };
+      const [[sender], [receiver]] = await Promise.all([db.select(userCard).from(schema.users).where(eq(schema.users.id, uid)), db.select(userCard).from(schema.users).where(eq(schema.users.id, b.receiverId))]);
+      const payload = { id: result.gtx.id, gift: giftFx(gift), quantity: b.quantity, coins, sender, receiver, receiverId: b.receiverId, createdAt: result.gtx.createdAt };
       if (b.liveId) emitToRoom(`live:${b.liveId}`, "live:gift", payload);
       if (b.voiceRoomId) emitToRoom(`voice:${b.voiceRoomId}`, "voice:gift", payload);
       if (b.gameRoomId) {
@@ -253,6 +288,18 @@ export default async function economyRoutes(app: FastifyInstance) {
         emitToRoom(`groom:${b.gameRoomId}`, "groom:gift", { ...payload, messageId: m.id });
         emitToRoom(`groom:${b.gameRoomId}`, "groom:message", { ...m, user: sender });
       }
+      if (b.conversationId) {
+        // تُحفظ الهدية رسالةً في المحادثة فتظهر للطرفين وتُزامَن عبر الأجهزة (مفتاح العميل يمنع تكرارها)
+        const { sendMessage } = await import("./messages.js");
+        await sendMessage(b.conversationId, uid, { kind: "gift", clientId: `gift:${result.gtx.id}`, meta: { giftTxId: result.gtx.id, gift: giftFx(gift), quantity: b.quantity, coins, receiverId: b.receiverId } })
+          .catch((e) => {
+            // الخصم تمّ بالفعل؛ إن تعذّر حفظ الرسالة يصل التأثير للمستلم مباشرة على الأقل
+            req.log.warn({ err: (e as Error).message, gtx: result.gtx.id }, "gift_message_failed");
+            emitToUser(b.receiverId, "gift:received", { ...payload, conversationId: b.conversationId });
+          });
+      }
+      // خارج البث والغرف: يصل التأثير للمستلم أينما كان داخل التطبيق
+      if (!b.liveId && !b.voiceRoomId && !b.gameRoomId && !b.conversationId) emitToUser(b.receiverId, "gift:received", { ...payload, postId: b.postId ?? null, storyId: b.storyId ?? null });
       await notify({ userId: b.receiverId, type: "gift_received", actorId: uid, entityType: b.liveId ? "live" : b.voiceRoomId ? "voice_room" : b.gameRoomId ? "game_room" : b.postId ? "post" : b.storyId ? "story" : "user", entityId: b.liveId ?? b.voiceRoomId ?? b.gameRoomId ?? b.postId ?? b.storyId ?? uid, data: { giftSlug: gift.slug, quantity: b.quantity, diamonds } });
     }
     const w = await getWallet(uid);
@@ -263,7 +310,8 @@ export default async function economyRoutes(app: FastifyInstance) {
     const { direction } = parse(z.object({ direction: z.enum(["sent", "received"]).default("received") }), req.query);
     const uid = me(req).id;
     const other = direction === "sent" ? GT.receiverId : GT.senderId;
-    const rows = await db.select({ id: GT.id, quantity: GT.quantity, coins: GT.coinsSpent, diamonds: GT.diamondsCredited, liveId: GT.liveId, createdAt: GT.createdAt, gift: { id: G.id, slug: G.slug, name: G.name, iconUrl: G.iconUrl }, user: userCard })
+    const rows = await db.select({ id: GT.id, quantity: GT.quantity, coins: GT.coinsSpent, diamonds: GT.diamondsCredited, liveId: GT.liveId, createdAt: GT.createdAt, gift: { id: G.id, slug: G.slug, name: G.name, iconUrl: G.iconUrl, animationUrl: G.animationUrl, animFormat: G.animFormat, rarity: G.rarity }, user: userCard,
+      voiceRoomId: GT.voiceRoomId, gameRoomId: GT.gameRoomId, conversationId: GT.conversationId, postId: GT.postId, storyId: GT.storyId })
       .from(GT).innerJoin(G, eq(G.id, GT.giftId)).innerJoin(schema.users, eq(schema.users.id, other))
       .where(eq(direction === "sent" ? GT.senderId : GT.receiverId, uid)).orderBy(desc(GT.createdAt)).limit(100);
     return { items: rows.map((r) => direction === "sent" ? { ...r, diamonds: undefined } : r) };

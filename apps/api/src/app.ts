@@ -3,6 +3,9 @@ import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import multipart from "@fastify/multipart";
+import fastifyStatic from "@fastify/static";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Redis } from "ioredis";
 import { config } from "./config.js";
 import { AppError } from "./lib/errors.js";
@@ -68,6 +71,12 @@ export async function buildApp(opts: { logger?: boolean } = {}): Promise<Fastify
     };
     svcCache = { at: Date.now(), body };
     return body;
+  });
+  // أصول الهدايا المدمجة (SVGA وأيقونات): ثابتة الاسم، تُخزَّن مؤقتاً أسبوعاً مع ETag
+  await app.register(fastifyStatic, {
+    root: path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../static"), prefix: "/static/", decorateReply: false,
+    maxAge: "7d", etag: true, lastModified: true,
+    setHeaders: (res, file) => { if (file.endsWith(".svga")) res.raw.setHeader("Content-Type", "application/octet-stream"); },
   });
   for (const m of modules) await app.register(m, { prefix: "/v1" });
   return app;
