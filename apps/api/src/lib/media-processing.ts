@@ -72,7 +72,12 @@ export async function processMedia(id: string) {
   try {
     // قرص Render مؤقت: إن أُعيد تشغيل الخادم قبل انتهاء المعالجة يضيع الملف الأصلي، فنطلب من المستخدم إعادة الرفع
     if (!(await fileExists(abs(m.storageKey)))) throw new Error("media_lost: original file is gone (server restarted before processing finished)");
-    if (m.kind === "image") {
+    const animPurpose = m.purpose === "avatar_anim" || m.purpose === "profile_bg";
+    if (m.kind === "image" && animPurpose) {
+      await finish(...(await animatedImage(m, dir)));
+    } else if (m.kind === "video" && m.purpose === "avatar_anim") {
+      await finish(...(await animatedAvatarFromVideo(m, dir)));
+    } else if (m.kind === "image") {
       const src = abs(m.storageKey);
       const meta = await sharp(src).metadata();
       const variants: Record<string, string> = {};
@@ -128,4 +133,60 @@ export async function processMedia(id: string) {
 
 export async function removeMediaFiles(storageKey: string) {
   await removeStoredDir(storageKey.replace(/\/[^/]+$/, ""));
+}
+
+/* ───────── الزينة المتحركة: صورة شخصية متحركة وخلفية متحركة ─────────
+ * المخرج webp متحرك بحجم صغير (320 للصورة الشخصية، 720 للخلفية) + نسخة ثابتة للأداء وتقليل الحركة. */
+const AVATAR_SIZE = 320, BG_WIDTH = 720, MAX_ANIM_BYTES = 2.5 * 1024 * 1024, MAX_AVATAR_MS = 8000, MAX_FRAMES = 240;
+
+/** مربع القص لإطار w×h من نسب (cx, cy, cs) */
+export function cropBox(w: number, h: number, o?: { cx?: number; cy?: number; cs?: number } | null) {
+  const side = Math.max(1, Math.round(Math.min(w, h) * Math.min(1, Math.max(0.2, o?.cs ?? 1))));
+  const left = Math.round(Math.min(w - side, Math.max(0, (o?.cx ?? 0.5) * w - side / 2)));
+  const top = Math.round(Math.min(h - side, Math.max(0, (o?.cy ?? 0.5) * h - side / 2)));
+  return { left, top, width: side, height: side };
+}
+
+async function animatedImage(m: typeof M.$inferSelect, dir: string): Promise<[Record<string, string>, Partial<typeof M.$inferInsert>]> {
+  const src = abs(m.storageKey);
+  const meta = await sharp(src, { animated: true }).metadata();
+  const pages = meta.pages ?? 1;
+  if (pages < 2) throw new Error("not_animated: the image has a single frame");
+  if (pages > MAX_FRAMES) throw new Error("animation_too_long");
+  const fw = meta.width ?? 0, fh = meta.pageHeight ?? meta.height ?? 0;
+  const totalMs = (meta.delay ?? []).reduce((a, b) => a + (b || 100), 0);
+  const avatar = m.purpose === "avatar_anim";
+  if (avatar && totalMs > MAX_AVATAR_MS) throw new Error("animation_too_long");
+  const box = avatar ? cropBox(fw, fh, m.processOpts) : null;
+  const encode = async (size: number, quality: number) => {
+    let img = sharp(src, { animated: true, limitInputPixels: 1e9 });
+    if (box) img = img.extract(box).resize(size, size); else img = img.resize({ width: size, withoutEnlargement: true });
+    return img.webp({ quality, effort: 4, loop: 0 }).toBuffer();
+  };
+  let buf = await encode(avatar ? AVATAR_SIZE : BG_WIDTH, 72);
+  if (buf.length > MAX_ANIM_BYTES) buf = await encode(avatar ? 240 : 540, 55);
+  if (buf.length > MAX_ANIM_BYTES) throw new Error("animation_too_large");
+  const anim = `${dir}/anim.webp`, still = `${dir}/still.webp`;
+  await fsp.writeFile(abs(anim), buf);
+  let first = sharp(src); // الإطار الأول
+  first = box ? first.extract(box).resize(AVATAR_SIZE, AVATAR_SIZE) : first.resize({ width: BG_WIDTH, withoutEnlargement: true });
+  await first.webp({ quality: 80 }).toFile(abs(still));
+  return [{ anim, still }, { width: box ? AVATAR_SIZE : fw, height: box ? AVATAR_SIZE : fh, durationMs: totalMs }];
+}
+
+async function animatedAvatarFromVideo(m: typeof M.$inferSelect, dir: string): Promise<[Record<string, string>, Partial<typeof M.$inferInsert>]> {
+  const src = abs(m.storageKey);
+  const probe = await ffprobe(src);
+  const v = (probe.streams as ProbeStream[]).find((s) => s.codec_type === "video");
+  if (!v) throw new Error("no_video_stream");
+  const { width: w = 0, height: h = 0 } = displaySize(v);
+  const b = cropBox(w, h, m.processOpts);
+  const anim = `${dir}/anim.webp`, still = `${dir}/still.webp`;
+  const vf = (size: number, fps: number) => `crop=${b.width}:${b.height}:${b.left}:${b.top},scale=${size}:${size},fps=${fps}`;
+  const enc = (size: number, fps: number, q: number) => run("ffmpeg", ["-y", "-t", String(MAX_AVATAR_MS / 1000), "-i", src, "-an", "-vf", vf(size, fps), "-c:v", "libwebp_anim", "-lossless", "0", "-q:v", String(q), "-loop", "0", "-preset", "picture", abs(anim)], 3 * 60_000);
+  await enc(AVATAR_SIZE, 15, 65);
+  if ((await fsp.stat(abs(anim))).size > MAX_ANIM_BYTES) await enc(240, 12, 50);
+  if ((await fsp.stat(abs(anim))).size > MAX_ANIM_BYTES) throw new Error("animation_too_large");
+  await run("ffmpeg", ["-y", "-i", src, "-frames:v", "1", "-vf", `crop=${b.width}:${b.height}:${b.left}:${b.top},scale=${AVATAR_SIZE}:${AVATAR_SIZE}`, abs(still)]);
+  return [{ anim, still }, { width: AVATAR_SIZE, height: AVATAR_SIZE, durationMs: Math.min(MAX_AVATAR_MS, Math.round(Number(probe.format.duration ?? 0) * 1000)) }];
 }

@@ -92,6 +92,34 @@
       "when": 1797360355421,
       "tag": "0012_reels_share_pins",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797413169488,
+      "tag": "0013_stories_phase4",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797413650593,
+      "tag": "0014_stories_music",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1797427948102,
+      "tag": "0015_profile_perks",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797565439538,
+      "tag": "0016_gifts_cinematic",
+      "breakpoints": true
     }
   ]
 }

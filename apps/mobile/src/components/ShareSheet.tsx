@@ -30,7 +30,7 @@ function useDebounced<T>(v: T, ms: number) {
  * مشاركة منشور داخل WHSTO: اختيار عدة أصدقاء أو مجموعات، بحث، تعليق اختياري، ثم إرسال واحد.
  * الخادم يتحقق من حق المرسل في رؤية المنشور ومن الحظر لكل مستلم، ومفتاح العملية يمنع التكرار عند إعادة المحاولة.
  */
-export function ShareSheet({ postId, onClose, onShared }: { postId: string; onClose: () => void; onShared?: () => void }) {
+export function ShareSheet({ postId, storyId, onClose, onShared }: { postId?: string; storyId?: string; onClose: () => void; onShared?: () => void }) {
   const { t } = useI18n();
   const toast = useToast();
   const [q, setQ] = useState("");
@@ -43,6 +43,8 @@ export function ShareSheet({ postId, onClose, onShared }: { postId: string; onCl
   // مفتاح واحد لكل نافذة مشاركة: إعادة الإرسال بعد خطأ شبكة لا تكرر الرسالة عند من وصلته
   const clientKey = useMemo(() => uuid().replace(/-/g, "").slice(0, 24), []);
   const link = `${WEB_URL}/post/${postId}`;
+  // القصة تُرسل داخل المحادثات فقط (لا رابط عام لها)، والخادم يتحقق من سماح صاحبها بالمشاركة
+  const sendPath = storyId ? `/stories/${storyId}/send` : `/posts/${postId}/send`;
 
   const convTargets = useMemo<Target[]>(() => (convs.data?.items ?? []).map((c) => {
     // محادثة «love» ثنائية مثل المباشرة (الطرف الآخر)، والمجموعة وحدها تُعرض كمجموعة
@@ -70,7 +72,7 @@ export function ShareSheet({ postId, onClose, onShared }: { postId: string; onCl
     if (!sel.length || busy) return;
     setBusy(true);
     try {
-      const r = await api<{ sent: number; results: SendResult[] }>(`/posts/${postId}/send`, {
+      const r = await api<{ sent: number; results: SendResult[] }>(sendPath, {
         body: { userIds: sel.filter((x) => x.kind === "user").map((x) => x.id), conversationIds: sel.filter((x) => x.kind === "conv").map((x) => x.id), body: comment.trim() || undefined, clientKey },
       });
       const failed = sel.filter((x) => r.results.some((res) => !res.ok && (x.kind === "user" ? res.userId === x.id : res.conversationId === x.id)));
@@ -135,14 +137,14 @@ export function ShareSheet({ postId, onClose, onShared }: { postId: string; onCl
       </ScrollView>
       {sel.length > 0 && <Field placeholder={t("share.comment")} value={comment} onChangeText={setComment} maxLength={1000} accessibilityLabel={t("share.comment")} />}
       <Button title={t("share.send", { n: sel.length })} icon="send" onPress={send} loading={busy} disabled={!sel.length || busy} />
-      <Row gap={1}>
+      {!storyId && <Row gap={1}>
         <Pressy onPress={copy} accessibilityRole="button" style={{ flex: 1, flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", minHeight: 48, borderRadius: R.md, backgroundColor: C.surface2 }}>
           <Icon name="link" size={18} color={C.text} /><Txt style={{ fontFamily: FONT.semibold }}>{t("postMenu.copyLink")}</Txt>
         </Pressy>
         <Pressy onPress={other} accessibilityRole="button" style={{ flex: 1, flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", minHeight: 48, borderRadius: R.md, backgroundColor: C.surface2 }}>
           <Icon name="share" size={18} color={C.text} /><Txt style={{ fontFamily: FONT.semibold }} numberOfLines={1}>{t("share.other")}</Txt>
         </Pressy>
-      </Row>
+      </Row>}
     </Sheet>
   );
 }

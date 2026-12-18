@@ -11,6 +11,7 @@ import { requireVerified, me, optionalAuth } from "../lib/auth.js";
 import { AppError, badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
 import { config } from "../config.js";
 import { abs, ensureDir, ffprobe, mimeOf, openStored, verifyMediaSig, publicMediaUrl, signedMediaUrl } from "../lib/storage.js";
+import { activePerks, summarize } from "../lib/profile-perks.js";
 import { enqueueMedia } from "../lib/media-processing.js";
 import { parse } from "../lib/validate.js";
 import { hasPermission } from "../lib/rbac.js";
@@ -44,24 +45,36 @@ export function mediaView(m: typeof M.$inferSelect) {
   const urls: Record<string, string> = {};
   for (const k of Object.keys(m.variants ?? {})) urls[k] = url(k);
   // سبب الفشل للعميل: تعذّر الحفظ في الخادم (ليس ذنب الملف) أو ملف لم تمكن معالجته
-  const failReason = m.status === "failed" ? (m.error?.startsWith("storage:") ? "storage_unavailable" : m.error?.startsWith("media_lost") ? "media_lost" : "media_failed") : undefined;
+  const failReason = m.status === "failed" ? (m.error?.startsWith("storage:") ? "storage_unavailable" : m.error?.startsWith("media_lost") ? "media_lost" : m.error?.startsWith("not_animated") ? "not_animated" : m.error?.startsWith("animation_too_long") ? "animation_too_long" : "media_failed") : undefined;
   return { id: m.id, kind: m.kind, status: m.status, mime: m.mime, width: m.width, height: m.height, durationMs: m.durationMs, urls, ...(failReason ? { failReason } : {}) };
 }
 
 /** حدود الرفع المعلنة للتطبيق والموقع (حتى يرفضا الملف المخالف قبل إرساله) */
-export const MAX_VIDEO_SEC = { post: 15 * 60, reel: 180, story: 60, message: 15 * 60 } as const;
+export const MAX_VIDEO_SEC = { post: 15 * 60, reel: 180, story: 60, message: 15 * 60, story_music: 10 * 60, avatar_anim: 6, profile_bg: 15 } as const;
 const maxSecFor = (purpose: string) => MAX_VIDEO_SEC[purpose as keyof typeof MAX_VIDEO_SEC] ?? 15 * 60;
 
 export default async function mediaRoutes(app: FastifyInstance) {
   app.get("/media/limits", async () => ({ maxUploadMb: config.MAX_UPLOAD_MB, maxVideoSec: MAX_VIDEO_SEC }));
 
   app.post("/media", { preHandler: requireVerified, config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (req) => {
-    const q = parse(z.object({ private: z.enum(["true", "false"]).default("false"), purpose: z.enum(["post", "reel", "message", "story", "avatar", "verification", "love", "ad", "community", "sticker"]).default("post") }), req.query);
+    const q = parse(z.object({
+      private: z.enum(["true", "false"]).default("false"),
+      purpose: z.enum(["post", "reel", "message", "story", "avatar", "verification", "love", "ad", "community", "sticker", "story_music", "avatar_anim", "profile_bg"]).default("post"),
+      // قص الصورة المتحركة (نسب من 0 إلى 1): مركز المربع وطول ضلعه نسبةً إلى الضلع الأقصر
+      cx: z.coerce.number().min(0).max(1).optional(), cy: z.coerce.number().min(0).max(1).optional(), cs: z.coerce.number().min(0.2).max(1).optional(),
+    }), req.query);
     const t0 = Date.now();
     const reject = (code: string, status = 400, details?: Record<string, unknown>) => {
       req.log.warn({ purpose: q.purpose, code }, "media_upload_rejected");
       return new AppError(status, code, undefined, details);
     };
+    // الزينة المتحركة يمنحها المدير فقط: نرفض الرفع قبل أن نستهلك المعالجة
+    let perkSum: ReturnType<typeof summarize> | null = null;
+    if (q.purpose === "avatar_anim" || q.purpose === "profile_bg") {
+      perkSum = summarize(await activePerks(me(req).id));
+      if (q.purpose === "avatar_anim" && !perkSum.animatedAvatar) throw reject("perk_required", 403, { perk: "animated_avatar" });
+      if (q.purpose === "profile_bg" && !perkSum.backgroundKinds.some((k) => k === "video" || k === "animated_image")) throw reject("perk_required", 403, { perk: "animated_background" });
+    }
     const file = await req.file();
     if (!file) throw reject("no_file");
     const id = crypto.randomUUID();
@@ -87,6 +100,13 @@ export default async function mediaRoutes(app: FastifyInstance) {
     const allowDocs = q.purpose === "verification" || q.purpose === "message";
     if (!t || (t.kind === "document" && !allowDocs)) { await cleanup(); throw reject("unsupported_file_type"); }
     if (q.purpose === "reel" && t.kind !== "video") { await cleanup(); throw reject("video_post_requires_one_video"); }
+    // موسيقى القصة: ملف صوتي فقط
+    if (q.purpose === "story_music" && t.kind !== "audio") { await cleanup(); throw reject("audio_required"); }
+    if (q.purpose === "avatar_anim" || q.purpose === "profile_bg") {
+      const animImg = t.kind === "image" && (t.mime === "image/gif" || t.mime === "image/webp");
+      if (t.kind !== "video" && !animImg) { await cleanup(); throw reject("animated_media_required"); }
+      if (q.purpose === "profile_bg" && !perkSum!.backgroundKinds.includes(t.kind === "video" ? "video" : "animated_image")) { await cleanup(); throw reject("background_kind_not_allowed", 403, { kind: t.kind === "video" ? "video" : "animated_image" }); }
+    }
     const key = `${dir}/original.${t.ext}`;
     await fsp.rename(abs(tmpKey), abs(key));
     let durationMs: number | undefined;
@@ -108,6 +128,7 @@ export default async function mediaRoutes(app: FastifyInstance) {
     const isPrivate = q.private === "true" || ["verification", "love", "message"].includes(q.purpose);
     const [row] = await db.insert(M).values({
       id, ownerId: me(req).id, kind: t.kind === "document" ? "document" : t.kind, mime: t.mime, size, storageKey: key, isPrivate, durationMs, purpose: q.purpose,
+      processOpts: q.purpose === "avatar_anim" ? { cx: q.cx ?? 0.5, cy: q.cy ?? 0.5, cs: q.cs ?? 1 } : null,
     }).returning();
     req.log.info({ mediaId: id, kind: row.kind, sizeKb: Math.round(size / 1024), purpose: q.purpose, ms: Date.now() - t0 }, "media_uploaded");
     enqueueMedia(row.id, row.kind);

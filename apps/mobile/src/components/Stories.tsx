@@ -10,8 +10,8 @@ import { Avatar, Skeleton, Txt } from "./ui";
 import { Icon } from "./Icon";
 import { Appear, Pressy } from "./motion";
 
-export type Story = Record<string, any> & { id: string; type: "image" | "video" | "text"; seen: boolean; createdAt: string };
-export type StoryGroup = { author: { id: string; username: string; displayName: string; avatarUrl: string | null; verifiedType?: string | null }; stories: Story[]; hasUnseen: boolean; isSelf: boolean };
+import type { StoryGroup } from "./stories/model";
+export type { StoryGroup };
 
 /** آخر نسخة من شريط القصص — يقرؤها العارض حتى ينتقل بين الحسابات بنفس الترتيب */
 let cache: StoryGroup[] = [];
@@ -56,7 +56,7 @@ export function StoriesRow() {
     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ direction: rtl ? "rtl" : "ltr", flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: S(1.5), paddingVertical: S(1), gap: S(0.5) }}>
       {bubble("me", t("stories.yours"), () => (mine ? router.push(`/story/${mine.author.id}`) : router.push("/story-new")), (
         <View>
-          <Avatar uri={user?.avatarUrl} name={user?.displayName} size={64} ring={mine ? (mine.hasUnseen ? "story" : "seen") : undefined} />
+          <Avatar uri={user?.avatarUrl} name={user?.displayName} size={64} ring={mine ? "vip" : undefined} />
           <Pressable onPress={() => router.push("/story-new")} accessibilityRole="button" accessibilityLabel={t("stories.add")} hitSlop={8} style={{ position: "absolute", bottom: -2, end: -2 }}>
             <LinearGradient colors={G.primary} style={{ width: 24, height: 24, borderRadius: 12, alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: C.bg }}>
               <Icon name="plus" size={14} color="#fff" />
@@ -67,6 +67,10 @@ export function StoriesRow() {
       {groups === null
         ? [0, 1, 2, 3].map((i) => <View key={i} style={{ alignItems: "center", width: 74, gap: 6 }}><Skeleton width={64} height={64} radius={32} /><Skeleton width={48} height={10} /></View>)
         : others.map((g, i) => bubble(g.author.id, g.author.displayName, () => router.push(`/story/${g.author.id}`), <Avatar uri={g.author.avatarUrl} name={g.author.displayName} size={64} ring={g.hasUnseen ? "story" : "seen"} />, i + 1))}
+      {/* أرشيف القصص والأصدقاء المقرّبون في آخر الشريط */}
+      {groups !== null && bubble("archive", t("stories.openArchive"), () => router.push("/stories/archive"), (
+        <View style={{ width: 64, height: 64, borderRadius: 32, borderWidth: 2, borderStyle: "dashed", borderColor: C.border, alignItems: "center", justifyContent: "center" }}><Icon name="clock" size={24} color={C.muted} /></View>
+      ), others.length + 1)}
     </ScrollView>
   );
 }

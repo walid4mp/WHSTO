@@ -49,7 +49,7 @@ function uniqueViolation(e: unknown): string | null {
 export function publicSelf(u: typeof U.$inferSelect) {
   return {
     id: u.id, username: u.username, displayName: u.displayName, email: u.email, phone: u.phone,
-    bio: u.bio, avatarUrl: u.avatarUrl, coverUrl: u.coverUrl, website: u.website, locale: u.locale,
+    bio: u.bio, avatarUrl: u.avatarUrl, coverUrl: u.coverUrl, website: u.website, location: u.location, showProfileViews: u.showProfileViews, locale: u.locale,
     emailVerified: !!u.emailVerifiedAt, phoneVerified: !!u.phoneVerifiedAt, totpEnabled: u.totpEnabled,
     isPrivate: u.isPrivate, verifiedType: u.verifiedType, adminRole: u.adminRole, isVip: u.isVip,
     xp: u.xp, level: u.level, followerCount: u.followerCount, followingCount: u.followingCount,

@@ -7,6 +7,7 @@ import { useUploads, type UpItem } from "../lib/uploads";
 import { Icon } from "./Icon";
 import { Avatar } from "./ui";
 import type { Post } from "./Post";
+import { Toggle } from "./PostMenu";
 
 /** للتوافق مع الشاشات التي تستورده من هنا */
 export { waitReady } from "../lib/uploads";
@@ -39,6 +40,10 @@ export default function Composer({ onPosted, reel }: { onPosted: (p: Post) => vo
   const [poll, setPoll] = useState<string[] | null>(null);
   const [question, setQuestion] = useState("");
   const [visibility, setVis] = useState("public");
+  // إعدادات المنشور: تبقى كما اختارها المستخدم للمنشورات التالية في الجلسة
+  const [opts, setOpts] = useState(false);
+  const [allowComments, setAllowComments] = useState(true);
+  const [allowDownload, setAllowDownload] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const file = useRef<HTMLInputElement>(null);
@@ -68,7 +73,7 @@ export default function Composer({ onPosted, reel }: { onPosted: (p: Post) => vo
     submitting.current = true;
     setBusy(t("feed.publishing"));
     try {
-      const r = await api<{ post: Post }>("/posts", { body: { type, body, visibility, clientKey: draftKey.current, mediaIds: ready.map((m) => m.media!.id), ...(poll ? { poll: { question, options: poll.filter((o) => o.trim()) } } : {}) } });
+      const r = await api<{ post: Post }>("/posts", { body: { type, body, visibility, allowComments, allowDownload, clientKey: draftKey.current, mediaIds: ready.map((m) => m.media!.id), ...(poll ? { poll: { question, options: poll.filter((o) => o.trim()) } } : {}) } });
       setBody(""); up.reset(); setPoll(null); setQuestion("");
       draftKey.current = crypto.randomUUID();
       onPosted(r.post);
@@ -89,6 +94,12 @@ export default function Composer({ onPosted, reel }: { onPosted: (p: Post) => vo
       {up.items.length > 0 && <div className="row wrap" style={{ marginTop: 12 }}>{up.items.map((m) => <UploadThumb key={m.key} item={m} onRetry={() => up.retry(m.key)} onRemove={() => up.remove(m.key)} />)}</div>}
       {failMsg && <div className="row wrap" style={{ marginTop: 12, gap: 8 }}><div className="alert alert-error" role="alert" style={{ flex: 1 }}>{failMsg}</div><button type="button" className="btn btn-ghost btn-sm" onClick={up.retryFailed}><Icon name="refresh" size={16} /> {t("upload.retryAll")}</button></div>}
       {reel && <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>{t("upload.videoHint")}</div>}
+      {opts && (
+        <div className="stack-1" style={{ marginTop: 12 }} role="group" aria-label={t("postMenu.postSettings")}>
+          <Toggle label={t("postMenu.allowComments")} checked={allowComments} onChange={setAllowComments} />
+          {(reel || up.items.length > 0) && <Toggle label={t("postMenu.allowDownload")} hint={t("postMenu.allowDownloadHint")} checked={allowDownload} onChange={setAllowDownload} />}
+        </div>
+      )}
       {err && <div className="alert alert-error" style={{ marginTop: 12 }} role="alert">{err}</div>}
       <hr className="divider" />
       <div className="row between">
@@ -96,6 +107,7 @@ export default function Composer({ onPosted, reel }: { onPosted: (p: Post) => vo
           <input ref={file} type="file" hidden accept={reel ? "video/*" : "image/*,video/*"} multiple={!reel} onChange={(e) => pick(e.target.files)} />
           <button className="icon-btn" onClick={() => file.current?.click()} disabled={!!poll} aria-label={t("feed.addMedia")} title={t("feed.addMedia")}><Icon name="image" /></button>
           {!reel && <button className={`icon-btn ${poll ? "active" : ""}`} onClick={() => setPoll(poll ? null : ["", ""])} disabled={up.items.length > 0} aria-label={t("feed.addPoll")} title={t("feed.addPoll")}><Icon name="poll" /></button>}
+          <button type="button" className={`icon-btn ${opts ? "active" : ""}`} onClick={() => setOpts(!opts)} aria-expanded={opts} aria-label={t("postMenu.postSettings")} title={t("postMenu.postSettings")}><Icon name="settings" /></button>
           <select className="select" value={visibility} onChange={(e) => setVis(e.target.value)} aria-label={t("feed.visibility")} style={{ height: 32, width: "auto", padding: "0 8px", fontSize: 13 }}>
             {["public", "followers", "friends", "private"].map((v) => <option key={v} value={v}>{t(`feed.${v}`)}</option>)}
           </select>

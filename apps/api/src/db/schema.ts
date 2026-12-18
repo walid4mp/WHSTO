@@ -5,7 +5,7 @@
 import { sql } from "drizzle-orm";
 import {
   pgTable, pgEnum, uuid, text, varchar, timestamp, boolean, integer, bigint, jsonb,
-  primaryKey, index, uniqueIndex, check, date, smallint,
+  primaryKey, index, uniqueIndex, check, date, smallint, real,
 } from "drizzle-orm/pg-core";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 
@@ -39,6 +39,8 @@ export const messageKind = pgEnum("message_kind", [
   "text", "image", "video", "audio", "file", "sticker", "gif", "system", "gift", "call", "story_reply",
   // مشاركة منشور أو Reel داخل محادثة: meta.postId، وتُعرض المعاينة لكل مستلم حسب صلاحية مشاهدته
   "post_share",
+  // مشاركة قصة داخل محادثة (إن سمح صاحبها): meta.storyId، وتُعرض لكل مستلم حسب صلاحية مشاهدته
+  "story_share",
 ]);
 export const walletCurrency = pgEnum("wallet_currency", ["coins", "promo_coins", "diamonds"]);
 export const txType = pgEnum("tx_type", [
@@ -60,6 +62,10 @@ export const callStatus = pgEnum("call_status", ["ringing", "active", "ended", "
 export const channelType = pgEnum("channel_type", ["text", "voice", "video", "stage", "announcement"]);
 export const roomPurpose = pgEnum("room_purpose", ["general", "gaming", "study", "social", "presentation"]);
 
+/** خلفية الملف الشخصي: نوع مسموح به + إعداد جاهز أو وسيط مرفوع */
+export type ProfileBg = { kind: "gradient" | "light" | "seasonal" | "tier" | "video" | "animated_image"; preset?: string; mediaId?: string; url?: string; poster?: string };
+export const PROFILE_BG_KINDS = ["gradient", "light", "seasonal", "tier", "video", "animated_image"] as const;
+
 // ───────────────────────── Users & Auth ─────────────────────────
 export const users = pgTable("users", {
   id: id(),
@@ -73,6 +79,12 @@ export const users = pgTable("users", {
   avatarUrl: text("avatar_url"),
   coverUrl: text("cover_url"),
   website: varchar("website", { length: 200 }),
+  location: varchar("location", { length: 80 }),
+  // الصورة الشخصية المتحركة (webp متحرك) وخلفية الملف الشخصي: تُعرضان فقط ما دامت صلاحية المدير فعّالة
+  avatarAnimUrl: text("avatar_anim_url"),
+  profileBg: jsonb("profile_bg").$type<ProfileBg | null>(),
+  showProfileViews: boolean("show_profile_views").notNull().default(false),
+  profileViews: integer("profile_views").notNull().default(0),
   locale: varchar("locale", { length: 5 }).notNull().default("ar"),
   birthDate: date("birth_date"),
   status: userStatus("status").notNull().default("active"),
@@ -202,8 +214,32 @@ export const media = pgTable("media", {
   error: text("error"),
   // غرض الرفع (post|reel|story|message|...): يسمح بحذف الملفات المتروكة بأمان؛ فارغ للوسائط القديمة فلا تُمس
   purpose: varchar("purpose", { length: 20 }),
+  // خيارات المعالجة التي يختارها المستخدم قبل الرفع (مثل قص الصورة المتحركة)
+  processOpts: jsonb("process_opts").$type<{ cx?: number; cy?: number; cs?: number } | null>(),
   createdAt: createdAt(),
 }, (t) => [index("media_owner_idx").on(t.ownerId, t.createdAt)]);
+
+// ───────────────────────── Profile perks (منح الإدارة) ─────────────────────────
+/** صلاحيات تمنحها الإدارة لحساب: خلفية متحركة (بأنواع محددة) أو صورة شخصية متحركة، مؤقتة أو دائمة */
+export const profilePerks = pgTable("profile_perks", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  perk: varchar("perk", { length: 24 }).notNull(), // animated_background | animated_avatar
+  kinds: jsonb("kinds").$type<string[]>().notNull().default([]),
+  expiresAt: ts("expires_at"),
+  note: varchar("note", { length: 300 }),
+  grantedBy: uuid("granted_by").references(() => users.id, { onDelete: "set null" }),
+  revokedAt: ts("revoked_at"),
+  revokedBy: uuid("revoked_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+}, (t) => [index("profile_perks_user_idx").on(t.userId, t.perk)]);
+
+/** مشاهدات الملف الشخصي: مشاهدة واحدة لكل زائر في اليوم */
+export const profileViewLog = pgTable("profile_view_log", {
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  viewerId: uuid("viewer_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  day: date("day").notNull(),
+}, (t) => [primaryKey({ columns: [t.userId, t.viewerId, t.day] })]);
 
 // ───────────────────────── Social graph ─────────────────────────
 export const follows = pgTable("follows", {
@@ -429,10 +465,30 @@ export const stories = pgTable("stories", {
   text: varchar("text", { length: 500 }),
   background: varchar("background", { length: 64 }),
   musicTitle: varchar("music_title", { length: 120 }),
+  /** مقطع صوتي يرفعه صاحب القصة ويُشغَّل معها */
+  musicMediaId: uuid("music_media_id").references(() => media.id, { onDelete: "set null" }),
+  /** بداية المقطع الصوتي بالثواني */
+  musicStart: real("music_start").notNull().default(0),
+  /** مستوى صوت الموسيقى وصوت الفيديو (0..1) */
+  musicVolume: real("music_volume").notNull().default(1),
+  videoVolume: real("video_volume").notNull().default(1),
   audience: visibility("audience").notNull().default("followers"),
   customAudience: jsonb("custom_audience").$type<string[]>(),
   stickers: jsonb("stickers").$type<Array<Record<string, unknown>>>().notNull().default([]),
   allowReplies: boolean("allow_replies").notNull().default(true),
+  /** يسمح صاحب القصة بإرسالها إلى المحادثات */
+  allowShare: boolean("allow_share").notNull().default(true),
+  /** أشخاص لا يرون القصة مهما كان الجمهور */
+  hiddenFrom: jsonb("hidden_from").$type<string[]>().notNull().default([]),
+  /** مدة عرض الصورة أو النص بالثواني (الفيديو حسب طوله أو القص) */
+  durationSec: smallint("duration_sec").notNull().default(5),
+  /** نصوص ورموز تعبيرية فوق القصة: مواضع نسبية 0..1 */
+  overlays: jsonb("overlays").$type<Array<Record<string, unknown>>>().notNull().default([]),
+  /** الرسم اليدوي: خطوط بنقاط نسبية 0..1 */
+  drawing: jsonb("drawing").$type<Array<Record<string, unknown>>>().notNull().default([]),
+  videoMuted: boolean("video_muted").notNull().default(false),
+  trimStart: real("trim_start"),
+  trimEnd: real("trim_end"),
   viewCount: integer("view_count").notNull().default(0),
   expiresAt: ts("expires_at").notNull(),
   clientKey: varchar("client_key", { length: 64 }),
@@ -462,8 +518,12 @@ export const storyHighlights = pgTable("story_highlights", {
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   title: varchar("title", { length: 40 }).notNull(),
   coverUrl: text("cover_url"),
+  /** الغلاف: صورة مرفوعة أو إحدى قصص المجموعة */
+  coverMediaId: uuid("cover_media_id").references(() => media.id, { onDelete: "set null" }),
+  coverStoryId: uuid("cover_story_id").references((): AnyPgColumn => stories.id, { onDelete: "set null" }),
+  position: smallint("position").notNull().default(0),
   createdAt: createdAt(),
-});
+}, (t) => [index("highlights_user_idx").on(t.userId, t.position)]);
 export const storyHighlightItems = pgTable("story_highlight_items", {
   highlightId: uuid("highlight_id").notNull().references(() => storyHighlights.id, { onDelete: "cascade" }),
   storyId: uuid("story_id").notNull().references(() => stories.id, { onDelete: "cascade" }),
@@ -693,12 +753,24 @@ export const gifts = pgTable("gifts", {
   diamondsValue: integer("diamonds_value").notNull(),
   iconUrl: text("icon_url").notNull(),
   animationUrl: text("animation_url"),
+  /** صيغة الحركة: svga (سينمائية) أو none (أيقونة متحركة بسيطة) */
+  animFormat: varchar("anim_format", { length: 8 }).notNull().default("none"),
+  soundUrl: text("sound_url"),
+  /** الهدايا الكبيرة تُعرض بملء الشاشة لكل الحاضرين */
+  fullscreen: boolean("fullscreen").notNull().default(false),
+  durationMs: integer("duration_ms"),
   rarity: varchar("rarity", { length: 12 }).notNull().default("common"),
   active: boolean("active").notNull().default(true),
   sort: integer("sort").notNull().default(0),
   availableFrom: ts("available_from"),
   availableUntil: ts("available_until"),
+  /** مصدر الأصول وحالة ترخيصها (whsto = أصلية؛ غيرها يحتاج تأكيد ترخيص قبل التفعيل) */
+  source: varchar("source", { length: 24 }).notNull().default("whsto"),
+  licenseNote: text("license_note"),
+  /** حذف ناعم: الهدايا المرتبطة بمعاملات لا تُحذف نهائياً */
+  archivedAt: ts("archived_at"),
   createdAt: createdAt(),
+  updatedAt: updatedAt(),
 }, (t) => [uniqueIndex("gift_slug_uq").on(t.slug), check("gift_price_ck", sql`${t.priceCoins} > 0`)]);
 
 export const giftTransactions = pgTable("gift_transactions", {
@@ -708,6 +780,7 @@ export const giftTransactions = pgTable("gift_transactions", {
   receiverId: uuid("receiver_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   liveId: uuid("live_id").references(() => liveStreams.id, { onDelete: "set null" }),
   postId: uuid("post_id").references(() => posts.id, { onDelete: "set null" }),
+  storyId: uuid("story_id").references((): AnyPgColumn => stories.id, { onDelete: "set null" }),
   conversationId: uuid("conversation_id").references(() => conversations.id, { onDelete: "set null" }),
   voiceRoomId: uuid("voice_room_id").references(() => voiceRooms.id, { onDelete: "set null" }),
   gameRoomId: uuid("game_room_id").references((): AnyPgColumn => gameRooms.id, { onDelete: "set null" }),

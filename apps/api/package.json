@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/server.ts",
-    "start": "node dist/server.js",
-    "build": "tsc -p tsconfig.json",
+    "start": "node --conditions=whsto-dist dist/server.js",
+    "build": "tsc -p ../../packages/svga/tsconfig.build.json && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/db/migrate.ts",
@@ -40,7 +40,8 @@
     "sharp": "^0.35.6",
     "socket.io": "^4.8.4",
     "stripe": "^23.2.0",
-    "zod": "^4.6.7"
+    "zod": "^4.6.7",
+    "@whsto/svga": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

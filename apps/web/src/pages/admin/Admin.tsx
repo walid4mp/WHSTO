@@ -10,12 +10,14 @@ import { Icon } from "../../components/Icon";
 import { Brand } from "../../components/Layout";
 import { Head, useReason, type Loc, type Perm, type UC } from "./shared";
 import GamesAdmin from "./GamesAdmin";
+import PerksAdmin, { UserPerksPanel } from "./PerksAdmin";
 
 const ROLES = ["super_admin", "admin", "moderator", "support", "finance_manager", "ads_manager", "verification_manager", "content_manager"];
 
 const SECTIONS: Array<{ path: string; key: string; icon: string; perm: Perm }> = [
   { path: "", key: "dashboard", icon: "chart", perm: "dashboard.view" },
   { path: "users", key: "users", icon: "users", perm: "users.view" },
+  { path: "perks", key: "perks", icon: "spark", perm: "users.view" },
   { path: "reports", key: "reports", icon: "alert", perm: "reports.handle" },
   { path: "live", key: "live", icon: "live", perm: "live.monitor" },
   { path: "rtc", key: "rtc", icon: "mic", perm: "live.monitor" },
@@ -54,6 +56,7 @@ export default function Admin() {
         <Routes>
           <Route index element={guard("dashboard.view", <Dashboard />)} />
           <Route path="users" element={guard("users.view", <Users can={can} />)} />
+          <Route path="perks" element={guard("users.view", <PerksAdmin can={can} />)} />
           <Route path="reports" element={guard("reports.handle", <Reports />)} />
           <Route path="live" element={guard("live.monitor", <LiveAdmin can={can} />)} />
           <Route path="rtc" element={guard("live.monitor", <RtcAdmin can={can} />)} />
@@ -159,6 +162,7 @@ function UserDetail({ id, can, onClose }: { id: string; can: (p: Perm) => boolea
           {can("users.roles") && <Field label={t("admin.role")}><select className="input" value={d.user.adminRole ?? ""} onChange={(e) => run(() => api(`/admin/users/${id}/role`, { body: { role: e.target.value || null } }))}><option value="">{t("admin.noRole")}</option>{ROLES.map((r) => <option key={r} value={r}>{t(`admin.roles.${r}`)}</option>)}</select></Field>}
           {d.wallet && <div className="card stack-1"><div className="row between small"><span>{t("wallet.coins")}: <b>{fmtNum(d.wallet.coins, locale)}</b> · {t("wallet.diamonds")}: <b>{fmtNum(d.wallet.diamonds, locale)}</b></span>{d.wallet.frozen && <span className="badge badge-danger">{t("admin.frozen")}</span>}</div>
             {can("finance.manage") && <div className="row"><button className="btn btn-ghost btn-sm" onClick={adjust}>{t("admin.adjust")}</button><button className="btn btn-ghost btn-sm" onClick={() => freeze(!d.wallet!.frozen)}>{d.wallet.frozen ? t("admin.unfreeze") : t("admin.freeze")}</button></div>}</div>}
+          {(can("users.perks") || can("users.view")) && <UserPerksPanel userId={id} can={can} />}
           <div className="small"><b>{t("admin.reports")}</b> ({d.reports.length})</div>
           {d.reports.slice(0, 5).map((r) => <div key={r.id} className="row between xs"><span>{r.reason}</span><span className="faint">{r.status} · {fmtDate(r.createdAt, locale)}</span></div>)}
           <div className="small"><b>{t("settings.sessions")}</b> ({d.sessions.length})</div>

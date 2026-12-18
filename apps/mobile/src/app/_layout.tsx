@@ -59,7 +59,8 @@ function RootNav() {
         <Stack.Screen name="edit-profile" options={{ presentation: "modal" }} />
         <Stack.Screen name="search" />
         <Stack.Screen name="story/[userId]" options={{ animation: "fade", contentStyle: { backgroundColor: "#000" } }} />
-        <Stack.Screen name="story-new" options={{ presentation: "modal" }} />
+        <Stack.Screen name="story-new" options={{ presentation: "fullScreenModal", contentStyle: { backgroundColor: "#000" } }} />
+        <Stack.Screen name="stories/[tab]" />
         <Stack.Screen name="games/index" />
         <Stack.Screen name="games/challenge" options={{ presentation: "modal" }} />
         <Stack.Screen name="games/reflex" />
@@ -80,6 +81,7 @@ function RootNav() {
         <Stack.Screen name="c/[id]/index" />
         <Stack.Screen name="c/[id]/[channelId]" />
         <Stack.Screen name="invite/[code]" />
+        <Stack.Screen name="saved" />
       </Stack.Protected>
     </Stack>
     </CallProvider>

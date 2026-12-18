@@ -36,6 +36,10 @@ export default function PostPage() {
   const [menu, setMenu] = useState<{ c: Cm; mode: "main" | "report" } | null>(null);
   const [sending, setSending] = useState(false);
   const postAuthorId: string | undefined = post.data?.post.author?.id;
+  // ما حفظه صاحب المنشور من «تعديل المنشور» يسري فوراً دون إعادة تحميل الصفحة
+  const [edited, setEdited] = useState<{ id: string; allowComments: boolean } | null>(null);
+  const commentsOff = (edited && edited.id === id ? edited.allowComments : post.data?.post.allowComments) === false;
+  const canComment = !commentsOff || (!!user && postAuthorId === user.id);
 
   /** تطبيق تغيير على تعليق أينما كان (رئيسي أو رد) */
   const patch = (cid: string, fn: (c: Cm) => Cm | null) => {
@@ -101,7 +105,7 @@ export default function PostPage() {
     const canDelete = mine || postAuthorId === user?.id;
     return [
       ...(mine ? [{ label: t("postMenu.editComment"), icon: "edit", onPress: () => { setReplyTo(null); setEditing(c); setText(c.body); } }] : []),
-      { label: t("feed.reply"), icon: "comment", onPress: () => { setEditing(null); setReplyTo(c); } },
+      ...(canComment ? [{ label: t("feed.reply"), icon: "comment", onPress: () => { setEditing(null); setReplyTo(c); } }] : []),
       ...(!mine ? [{ label: t("common.report"), icon: "flag", destructive: true, onPress: () => setTimeout(() => setMenu({ c, mode: "report" }), 0) }] : []),
       ...(canDelete ? [{ label: t("feed.deleteComment"), icon: "trash", destructive: true, onPress: () => remove(c) }] : []),
     ];
@@ -123,7 +127,7 @@ export default function PostPage() {
             <Row gap={2} style={{ flexWrap: "wrap" }}>
               <Txt variant="faint">{timeAgo(c.createdAt, t)}{c.editedAt ? ` · ${t("postMenu.edited")}` : ""}</Txt>
               <Pressable onPress={() => like(c)} hitSlop={8} accessibilityRole="button" accessibilityLabel={t("feed.like")} accessibilityState={{ selected: c.liked }}><Row gap={0.5}><Icon name="heart" size={14} fill={c.liked} color={c.liked ? C.violet : C.faint} /><Txt variant="faint">{fmtNum(c.likeCount, locale)}</Txt></Row></Pressable>
-              <Pressable onPress={() => { setEditing(null); setReplyTo(c); }} hitSlop={8} accessibilityRole="button"><Txt variant="faint">{t("feed.reply")}</Txt></Pressable>
+              {canComment && <Pressable onPress={() => { setEditing(null); setReplyTo(c); }} hitSlop={8} accessibilityRole="button"><Txt variant="faint">{t("feed.reply")}</Txt></Pressable>}
               <Pressable onPress={() => setMenu({ c, mode: "main" })} hitSlop={8} accessibilityRole="button" accessibilityLabel={t("feed.commentOptions")}><Icon name="more" size={16} color={C.faint} /></Pressable>
             </Row>
             {!isReply && (c.replyCount ?? 0) > 0 && (
@@ -148,26 +152,32 @@ export default function PostPage() {
             data={comments.data?.items ?? []}
             keyExtractor={(c) => c.id}
             contentContainerStyle={{ padding: S(2), gap: S(2) }}
-            ListHeaderComponent={post.data ? <View style={{ marginBottom: S(1) }}><PostCard post={post.data.post} showPinned onRemoved={() => router.back()} onAuthorHidden={() => router.back()} /></View> : undefined}
+            ListHeaderComponent={post.data ? <View style={{ marginBottom: S(1) }}><PostCard post={post.data.post} showPinned onRemoved={() => router.back()} onAuthorHidden={() => router.back()} onEdited={(np) => setEdited({ id, allowComments: np.allowComments !== false })} /></View> : undefined}
             ListEmptyComponent={comments.loading ? <Loading /> : comments.error ? <ErrorState error={comments.error} onRetry={comments.reload} /> : <Txt variant="muted" style={{ textAlign: "center", padding: S(2) }}>{t("feed.noComments")}</Txt>}
             renderItem={({ item }) => renderComment(item)}
             keyboardShouldPersistTaps="handled"
           />
         )}
-        {target && (
+        {commentsOff && (
+          <Row style={{ paddingHorizontal: S(2), paddingVertical: S(1.25), borderTopWidth: 1, borderTopColor: C.border, backgroundColor: C.bgElevated }} accessibilityRole="text" accessibilityLiveRegion="polite">
+            <Icon name="lock" size={16} color={C.muted} />
+            <Txt variant="muted" style={{ flex: 1 }}>{t("postMenu.commentsOff")}</Txt>
+          </Row>
+        )}
+        {(canComment || editing) && target && (
           <Row style={{ paddingHorizontal: S(2), paddingTop: S(1) }}>
             <Icon name={editing ? "edit" : "comment"} size={16} color={C.violet} />
             <Txt variant="muted" style={{ flex: 1 }} numberOfLines={1}>{editing ? t("postMenu.editComment") : t("feed.replyingTo", { name: target.author.displayName })}</Txt>
             <IconButton name="x" size={16} label={t("common.cancel")} onPress={() => { if (editing) setText(""); setEditing(null); setReplyTo(null); }} />
           </Row>
         )}
-        <Row style={{ padding: S(1), borderTopWidth: 1, borderTopColor: C.border, backgroundColor: C.bgElevated }}>
+        {(canComment || editing) && <Row style={{ padding: S(1), borderTopWidth: 1, borderTopColor: C.border, backgroundColor: C.bgElevated }}>
           <TextInput value={text} onChangeText={setText} placeholder={t("feed.writeComment")} placeholderTextColor={C.faint} multiline maxLength={2000} accessibilityLabel={t("feed.writeComment")}
             style={{ flex: 1, minWidth: 0, minHeight: 44, maxHeight: 120, color: C.text, fontSize: 16, fontFamily: FONT.regular, backgroundColor: C.surface2, borderRadius: R.lg, paddingHorizontal: S(2), paddingVertical: S(1.25), textAlign: rtl ? "right" : "left" }} />
           {editing
             ? <Button small title={t("common.save")} loading={sending} disabled={!text.trim() || sending} onPress={send} />
             : <IconButton name="send" label={t("common.send")} color={text.trim() && !sending ? C.violet : C.faint} onPress={send} disabled={!text.trim() || sending} />}
-        </Row>
+        </Row>}
       </KeyboardAvoidingView>
       <ActionSheet visible={menu?.mode === "main"} onClose={() => setMenu(null)} title={t("feed.commentOptions")} actions={menu ? actionsFor(menu.c) : []} />
       <ActionSheet visible={menu?.mode === "report"} onClose={() => setMenu(null)} title={t("report.title")} actions={menu ? REPORT_REASONS.map((r) => ({ label: t(`report.reasons.${r}`), onPress: () => report(menu.c, r) })) : []} />

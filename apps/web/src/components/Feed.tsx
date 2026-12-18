@@ -1,13 +1,51 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { api, isTransientError, onReconnected } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { PostCard, type Post } from "./Post";
+import { isPureRepost } from "./PostMenu";
 import { Empty, ErrorState, Loading, Spinner } from "./ui";
+import { Icon } from "./Icon";
+import { stagger } from "./motion";
+
+/** مربع منشور في شبكة (الصور والريلز في الملف الشخصي، والمحفوظات): الصورة أو الغلاف، أو أول النص */
+export function GridCell({ post, index, pinned, onMenu }: { post: Post; index?: number; pinned?: boolean; onMenu?: () => void }) {
+  const { t } = useI18n();
+  const repost = isPureRepost(post);
+  const src: Post = repost ? post.repostOf : post;
+  if (repost && src?.unavailable) {
+    return <div className="grid-cell text appear" style={stagger(index ?? 0)}><Icon name="repost" size={18} /><span className="faint xs">{t("postMenu.origUnavailable")}</span></div>;
+  }
+  const m = src.media?.[0];
+  const thumb: string | undefined = m?.urls?.poster ?? m?.urls?.sm ?? m?.urls?.md;
+  const label = `${repost ? `${t("feed.repost")}: ` : ""}${src.body?.slice(0, 60) || src.poll?.question || t("share.sharedPost")}`;
+  return (
+    <div className="grid-cell appear" style={stagger(index ?? 0)}>
+      <Link to={`/post/${src.postId ?? src.id}`} className="grid-link" aria-label={label}>
+        {thumb ? <img src={thumb} alt="" loading="lazy" /> : <span className="grid-text" dir="auto">{src.body || src.poll?.question || ""}</span>}
+      </Link>
+      {m?.kind === "video" && <span className="grid-ic end" aria-hidden="true"><Icon name="reels" size={16} /></span>}
+      {(src.media?.length ?? 0) > 1 && <span className="grid-ic start" aria-hidden="true"><Icon name="layers" size={16} /></span>}
+      {repost && <span className="grid-tag" aria-hidden="true"><Icon name="repost" size={12} /><span className="ellipsis">{src.author?.displayName}</span></span>}
+      {pinned && <span className="grid-pin" aria-label={t("postMenu.pinned")}><Icon name="pin" size={13} /></span>}
+      {onMenu && <button type="button" className="grid-more" onClick={onMenu} aria-label={t("postMenu.options")}><Icon name="more" size={18} /></button>}
+    </div>
+  );
+}
+
+type FeedProps = {
+  path: string; query?: Record<string, string>; emptyTitle: string; emptySub?: string; emptyIcon?: string; prepend?: Post[];
+  /** شارة «مثبّت» والمنشورات المثبتة (يرسلها الخادم مع الصفحة الأولى من «الكل» في الملف الشخصي) */
+  showPinned?: boolean;
+  /** شبكة مربعات بدل البطاقات (تبويبا الصور والريلز) */
+  grid?: boolean;
+};
 
 /** قائمة منشورات مع ترقيم بالمؤشر وتحميل تلقائي عند التمرير وحالات التحميل/الفراغ/الخطأ */
-export default function Feed({ path, query, emptyTitle, emptySub, prepend }: { path: string; query?: Record<string, string>; emptyTitle: string; emptySub?: string; prepend?: Post[] }) {
+export default function Feed({ path, query, emptyTitle, emptySub, emptyIcon = "inbox", prepend, showPinned, grid }: FeedProps) {
   const { t } = useI18n();
   const [items, setItems] = useState<Post[]>([]);
+  const [pinned, setPinned] = useState<Post[]>([]);
   // الخلاصات الزمنية تُرجع nextCursor، والمرتّبة (الاستكشاف و Reels) تُرجع nextPage
   const [cursor, setCursor] = useState<{ cursor?: string; page?: number } | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "error" | "more">("loading");
@@ -21,13 +59,14 @@ export default function Feed({ path, query, emptyTitle, emptySub, prepend }: { p
   const load = useCallback(async (c: { cursor?: string; page?: number } | null) => {
     setState(c ? "more" : "loading");
     try {
-      const r = await api<{ items: Post[]; nextCursor?: string | null; nextPage?: number | null }>(path, { query: { ...query, cursor: c?.cursor, page: c?.page } });
+      const r = await api<{ items: Post[]; nextCursor?: string | null; nextPage?: number | null; pinned?: Post[] }>(path, { query: { ...query, cursor: c?.cursor, page: c?.page } });
       setBatchStart(c ? count.current : 0);
       setItems((x) => (c ? [...x, ...r.items.filter((i) => !x.some((y) => y.id === i.id))] : r.items));
+      if (!c) setPinned(r.pinned ?? []);
       setCursor(r.nextCursor ? { cursor: r.nextCursor } : r.nextPage != null ? { page: r.nextPage } : null); setState("ready");
     } catch (e) { setError(e); setState("error"); }
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { setItems([]); load(null); }, [load]);
+  useEffect(() => { setItems([]); setPinned([]); load(null); }, [load]);
   // تعثّرت الخلاصة بسبب الشبكة؟ تُعاد تلقائياً حين يعود الاتصال (من حيث توقفت)
   const stalled = state === "error" && isTransientError(error);
   const hasItems = items.length > 0;
@@ -39,14 +78,24 @@ export default function Feed({ path, query, emptyTitle, emptySub, prepend }: { p
     ob.observe(el);
     return () => ob.disconnect();
   }, [cursor, state, load]);
-  const pre = (prepend ?? []).filter((p) => !items.some((i) => i.id === p.id));
+  const remove = useCallback((id: string) => { setItems((x) => x.filter((i) => i.id !== id)); setPinned((x) => x.filter((i) => i.id !== id)); }, []);
+  // حظر أو كتم: تختفي منشورات المؤلف وإعادات نشر منشوراته من القائمة الحالية فوراً
+  const hideAuthor = useCallback((aid: string) => {
+    const keep = (p: Post) => p.author?.id !== aid && p.repostOf?.author?.id !== aid;
+    setItems((x) => x.filter(keep)); setPinned((x) => x.filter(keep));
+  }, []);
+  const shownPinned = showPinned ? pinned : [];
+  const pre = [...(prepend ?? []), ...shownPinned].filter((p) => !items.some((i) => i.id === p.id));
   const all = [...pre, ...items];
+  const pinnedIds = new Set(shownPinned.map((p) => p.id));
   if (state === "loading") return <Loading />;
   if (state === "error" && !items.length) return <ErrorState error={error} onRetry={() => load(null)} />;
-  if (!all.length) return <Empty icon="inbox" title={emptyTitle} sub={emptySub} />;
+  if (!all.length) return <Empty icon={emptyIcon} title={emptyTitle} sub={emptySub} />;
   return (
     <div>
-      {all.map((p, i) => <PostCard key={p.id} post={p} compact appear={Math.max(0, i - pre.length - batchStart)} onRemoved={(id) => setItems((x) => x.filter((i) => i.id !== id))} />)}
+      {grid
+        ? <div className="post-grid">{all.map((p, i) => <GridCell key={p.id} post={p} index={Math.max(0, i - pre.length - batchStart)} pinned={pinnedIds.has(p.id)} />)}</div>
+        : all.map((p, i) => <PostCard key={p.id} post={p} compact showPinned={showPinned} appear={Math.max(0, i - pre.length - batchStart)} onRemoved={remove} onAuthorHidden={hideAuthor} />)}
       <div ref={sentinel} style={{ height: 1 }} />
       {state === "more" && <div className="state"><Spinner /></div>}
       {state === "error" && <ErrorState error={error} onRetry={() => load(cursor)} />}

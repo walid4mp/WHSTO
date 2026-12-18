@@ -498,7 +498,7 @@ function ChatPanel({ ctx }: { ctx: Ctx }) {
   };
   return (
     <div className="stack-1">
-      <div ref={list} className="chat-list" aria-live="polite">
+      <div ref={list} className="room-chat-list" aria-live="polite">
         {state.loading && !items.length ? <Loading lines={2} /> : state.error ? <ErrorState error={state.error} onRetry={load} /> : items.length === 0 ? <p className="small muted" style={{ textAlign: "center" }}>{t("gr.noMessages")}</p> : <>
           {state.more && <button className="btn btn-ghost btn-sm" style={{ justifySelf: "center" }} onClick={earlier}>{t("gr.earlier")}</button>}
           {items.map((m) => (

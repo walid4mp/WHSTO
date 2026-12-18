@@ -34,7 +34,7 @@ describe("حدود الرفع ورسائل الخطأ", () => {
   it("يعلن الحدود للتطبيق والموقع", async () => {
     const r = await api("GET", "/media/limits");
     expect(r.status).toBe(200);
-    expect(r.body).toEqual({ maxUploadMb: 20, maxVideoSec: { post: 900, reel: 180, story: 60, message: 900 } });
+    expect(r.body).toEqual({ maxUploadMb: 20, maxVideoSec: { post: 900, reel: 180, story: 60, message: 900, story_music: 600, avatar_anim: 6, profile_bg: 15 } });
   });
 
   it("الملف الأكبر من الحد يُرفض بـ 413 ورمز file_too_large مع الحد، ولا يبقى منه شيء على القرص", async () => {

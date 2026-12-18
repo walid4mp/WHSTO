@@ -19,6 +19,36 @@ const GIFTS: Array<[string, ReturnType<typeof L>, string, number, string]> = [
   ["comet", L("مذنّب", "Comet", "Comète"), "animated", 499, "epic"],
   ["galaxy", L("مجرّة", "Galaxy", "Galaxie"), "exclusive", 1999, "legendary"],
 ];
+/**
+ * هدايا سينمائية (SVGA) مدمجة في الخادم تحت /static/gifts.
+ * whsto = تصميم أصلي لـ WHSTO (مفعّلة)؛ voltkit = ملفات خارجية لم يُتحقق من ترخيصها التجاري بعد،
+ * فتُضاف معطّلة ويفعّلها المدير من لوحة التحكم بعد تأكيد الترخيص.
+ */
+type FxGift = { slug: string; name: ReturnType<typeof L>; category: string; price: number; rarity: string; fullscreen?: boolean; durationMs: number; source: "whsto" | "voltkit" };
+const FX_GIFTS: FxGift[] = [
+  { slug: "whsto-galaxy", name: L("مجرّة WHSTO", "WHSTO Galaxy", "Galaxie WHSTO"), category: "exclusive", price: 6999, rarity: "legendary", fullscreen: true, durationMs: 4667, source: "whsto" },
+  { slug: "whsto-royal", name: L("WHSTO الملكية", "WHSTO Royal", "WHSTO Royal"), category: "exclusive", price: 9999, rarity: "legendary", fullscreen: true, durationMs: 4667, source: "whsto" },
+  { slug: "whsto-legend", name: L("أسطورة WHSTO", "WHSTO Legend", "Légende WHSTO"), category: "exclusive", price: 29999, rarity: "mythic", fullscreen: true, durationMs: 6167, source: "whsto" },
+  { slug: "vk-prism-butterfly", name: L("فراشة المنشور", "Prism Butterfly", "Papillon prisme"), category: "animated", price: 49, rarity: "rare", durationMs: 3167, source: "voltkit" },
+  { slug: "vk-ice-lotus", name: L("لوتس الياقوت", "Sapphire Lotus", "Lotus saphir"), category: "animated", price: 99, rarity: "rare", durationMs: 3167, source: "voltkit" },
+  { slug: "vk-rose-bloom", name: L("وردة متفتحة", "Blooming Rose", "Rose éclose"), category: "roses", price: 99, rarity: "rare", durationMs: 8000, source: "voltkit" },
+  { slug: "vk-golden-phoenix", name: L("عنقاء ذهبية", "Golden Phoenix", "Phénix doré"), category: "animated", price: 149, rarity: "rare", durationMs: 3167, source: "voltkit" },
+  { slug: "vk-eclipse-crest", name: L("شعار الكسوف", "Eclipse Crest", "Écusson éclipse"), category: "animated", price: 179, rarity: "epic", durationMs: 3167, source: "voltkit" },
+  { slug: "vk-kirin-foal", name: L("مهر الكيرين", "Kirin Foal", "Poulain kirin"), category: "animated", price: 199, rarity: "epic", durationMs: 3167, source: "voltkit" },
+  { slug: "vk-pearl-ring", name: L("حلقة اللؤلؤ", "Pearl Ring", "Anneau de perles"), category: "rare", price: 199, rarity: "rare", durationMs: 4000, source: "voltkit" },
+  { slug: "vk-cosmic-whale", name: L("الحوت الكوني", "Cosmic Whale", "Baleine cosmique"), category: "animated", price: 249, rarity: "epic", durationMs: 3167, source: "voltkit" },
+  { slug: "vk-dream-castle", name: L("قلعة الأحلام", "Dream Castle", "Château de rêve"), category: "animated", price: 299, rarity: "epic", durationMs: 3167, source: "voltkit" },
+  { slug: "vk-fire-ring", name: L("حلقة نار 2027", "2027 Fire Ring", "Anneau de feu 2027"), category: "seasonal", price: 299, rarity: "epic", durationMs: 5533, source: "voltkit" },
+  { slug: "vk-phoenix-blaze", name: L("عنقاء متوهجة", "Blazing Phoenix", "Phénix ardent"), category: "premium", price: 399, rarity: "epic", fullscreen: true, durationMs: 8000, source: "voltkit" },
+  { slug: "vk-phoenix-rise", name: L("صعود العنقاء", "Phoenix Rising", "Envol du phénix"), category: "premium", price: 499, rarity: "epic", fullscreen: true, durationMs: 8000, source: "voltkit" },
+  { slug: "vk-phoenix-flames", name: L("عنقاء اللهب", "Flame Phoenix", "Phénix de flammes"), category: "premium", price: 699, rarity: "epic", fullscreen: true, durationMs: 8000, source: "voltkit" },
+  { slug: "vk-phoenix-queen", name: L("ملكة العنقاء", "Phoenix Queen", "Reine phénix"), category: "premium", price: 1499, rarity: "legendary", fullscreen: true, durationMs: 8000, source: "voltkit" },
+  { slug: "vk-fire-ice-palace", name: L("قصر النار والجليد", "Fire & Ice Palace", "Palais de feu et de glace"), category: "exclusive", price: 2499, rarity: "legendary", fullscreen: true, durationMs: 5000, source: "voltkit" },
+  { slug: "vk-red-dragon", name: L("تنين النار", "Fire Dragon", "Dragon de feu"), category: "exclusive", price: 2999, rarity: "legendary", fullscreen: true, durationMs: 5500, source: "voltkit" },
+  { slug: "vk-golden-throne", name: L("العرش الذهبي", "Golden Throne", "Trône doré"), category: "exclusive", price: 3999, rarity: "legendary", fullscreen: true, durationMs: 6000, source: "voltkit" },
+  { slug: "vk-monkey-king", name: L("الملك القرد", "Monkey King", "Roi singe"), category: "exclusive", price: 4999, rarity: "legendary", fullscreen: true, durationMs: 6000, source: "voltkit" },
+  { slug: "vk-pegasus", name: L("الحصان المجنّح", "Pegasus", "Pégase"), category: "exclusive", price: 5999, rarity: "legendary", fullscreen: true, durationMs: 4500, source: "voltkit" },
+];
 const PACKAGES: Array<[string, number, number, number]> = [
   // sku, coins, bonus, priceCents (أسعار افتراضية قابلة للتعديل من لوحة الإدارة)
   ["coins_70", 70, 0, 99], ["coins_350", 350, 0, 499], ["coins_700", 700, 35, 999],
@@ -66,10 +96,22 @@ const PAGES: Record<string, Record<"ar" | "en" | "fr", [string, string]>> = {
   },
 };
 
-/** يُدخل بيانات الكتالوج الناقصة فقط (لا يعدّل ولا يحذف الموجود)؛ آمن عند كل تشغيل */
-export async function seedCatalog(): Promise<number> {
+/** الهدايا الأساسية والسينمائية (SVGA) — إدخال الناقص فقط */
+export async function seedGifts() {
   for (const [slug, name, category, price, rarity] of GIFTS)
     await db.insert(schema.gifts).values({ slug, name, category, priceCoins: price, diamondsValue: coinsToDiamonds(price, config.DIAMONDS_PER_COIN_PERCENT), iconUrl: `/assets/gifts/${slug}.svg`, rarity, sort: price }).onConflictDoNothing();
+  for (const g of FX_GIFTS)
+    await db.insert(schema.gifts).values({
+      slug: g.slug, name: g.name, category: g.category, priceCoins: g.price, diamondsValue: coinsToDiamonds(g.price, config.DIAMONDS_PER_COIN_PERCENT), rarity: g.rarity, sort: g.price,
+      iconUrl: `/static/gifts/icons/${g.slug}.webp`, animationUrl: `/static/gifts/fx/${g.slug}.svga`, animFormat: "svga", fullscreen: !!g.fullscreen, durationMs: g.durationMs,
+      source: g.source, active: g.source === "whsto",
+      licenseNote: g.source === "voltkit" ? "VoltKit asset — commercial license not verified; enable after confirming the license." : "Original WHSTO design.",
+    }).onConflictDoNothing();
+}
+
+/** يُدخل بيانات الكتالوج الناقصة فقط (لا يعدّل ولا يحذف الموجود)؛ آمن عند كل تشغيل */
+export async function seedCatalog(): Promise<number> {
+  await seedGifts();
   for (const [i, [sku, coins, bonus, cents]] of PACKAGES.entries())
     await db.insert(schema.rechargePackages).values({ sku, coins, bonusCoins: bonus, priceCents: cents, currency: "USD", googleProductId: `whsto.${sku}`, appleProductId: `com.whsto.app.${sku}`, sort: i }).onConflictDoNothing();
   for (const [slug, name, description, icon, xp] of ACHIEVEMENTS) await db.insert(schema.achievements).values({ slug, name, description, icon, xp }).onConflictDoNothing();

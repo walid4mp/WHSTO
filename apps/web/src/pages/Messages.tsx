@@ -6,15 +6,64 @@ import { api } from "../lib/api";
 import { errorText } from "../lib/errors";
 import { timeAgo } from "../lib/format";
 import { getSocket } from "../lib/realtime";
-import { Avatar, Empty, ErrorState, Loading, Modal, Tabs, UserLine, useAsync, useToast } from "../components/ui";
+import { Avatar, Empty, ErrorState, Loading, Modal, Tabs, UserLine, Verified, useAsync, useToast } from "../components/ui";
 import { Icon } from "../components/Icon";
 import { useCalls } from "../components/Calls";
 import { stagger } from "../components/motion";
 import { checkFile, isCancelled, uploadReady } from "../lib/uploads";
+import { convName, lastPreview, type Conv } from "../lib/chat";
+import { StoryThumb } from "../components/stories/Highlights";
+import { StoryViewer, type StoryAuthor } from "../components/stories/StoryViewer";
+import type { StoryData } from "../components/stories/StoryCanvas";
 
-type Conv = { id: string; type: string; title: string | null; avatarUrl: string | null; unread: number; lastMessage: any; members: any[]; lastMessageAt: string | null };
 type Msg = Record<string, any>;
-const convName = (c: { type: string; title: string | null; members: any[] }) => c.title || c.members.map((m) => m.displayName).join("، ") || "—";
+
+/** منشور مُشارك داخل المحادثة: معاينة (صورة، صاحب المنشور، الوصف) تفتح المنشور الأصلي؛ وما لم يعد متاحاً يظهر كذلك */
+/** قصة مُشارَكة أو ردّ على قصة: معاينة صغيرة تفتح القصة إن كانت ما تزال متاحة لك */
+function SharedStoryCard({ st, reply }: { st: Record<string, any> | null | undefined; reply?: boolean }) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const [open, setOpen] = useState<null | { story: StoryData; author: StoryAuthor }>(null);
+  if (!st || st.unavailable) return <div className="shared-post unavailable" data-testid="shared-story"><Icon name="clock" size={18} /><span>{t("stories.unavailable")}</span></div>;
+  const a = st.author;
+  const show = async () => {
+    try { const r = await api<{ story: StoryData; author: StoryAuthor }>(`/stories/${st.id}`); setOpen(r); } catch (e) { toast(errorText(e, t)); }
+  };
+  return (
+    <>
+      <button type="button" className="shared-story" onClick={show} data-testid="shared-story" aria-label={`${reply ? t("stories.repliedToStory") : t("stories.sharedStory")}: ${a?.displayName ?? ""}`}>
+        <StoryThumb story={st as StoryData} size={64} />
+        <span className="stack" style={{ gap: 2, minWidth: 0, textAlign: "start" }}>
+          <span className="xs faint">{reply ? t("stories.repliedToStory") : t("stories.sharedStory")}</span>
+          {a && <span className="row" style={{ gap: 4 }}><Avatar src={a.avatarUrl} name={a.displayName} size={20} /><b className="ellipsis small">{a.displayName}</b></span>}
+        </span>
+      </button>
+      {open && <StoryViewer groups={[{ author: open.author, stories: [open.story], isSelf: false }]} start={0} startStory={0} onClose={() => setOpen(null)} />}
+    </>
+  );
+}
+
+function SharedPostCard({ p }: { p: Record<string, any> | null | undefined }) {
+  const { t } = useI18n();
+  if (!p || p.unavailable) return <div className="shared-post unavailable" data-testid="shared-post"><Icon name="eye" size={18} /><span>{t("share.unavailable")}</span></div>;
+  const m = p.media?.[0];
+  const thumb: string | undefined = m ? m.urls.poster ?? m.urls.md ?? m.urls.sm ?? m.urls.lg : undefined;
+  const a = p.author;
+  return (
+    <Link to={`/post/${p.id}`} className="shared-post" data-testid="shared-post" aria-label={`${t("share.sharedPost")}: ${a?.displayName ?? ""}`}>
+      <span className="row" style={{ gap: 6, padding: 8 }}><Avatar src={a?.avatarUrl} name={a?.displayName} size={28} /><b className="ellipsis">{a?.displayName}</b><Verified type={a?.verifiedType} /></span>
+      {thumb && (
+        <span className={`shared-thumb${m?.kind === "video" ? " video" : ""}`}>
+          <img src={thumb} alt="" loading="lazy" />
+          {m?.kind === "video" && <span className="shared-play" aria-hidden="true"><Icon name="play" size={22} fill /></span>}
+          {(p.mediaCount ?? 0) > 1 && <span className="shared-multi" aria-hidden="true"><Icon name="layers" size={16} /></span>}
+        </span>
+      )}
+      {p.body && <span className="clamp-3 small" style={{ padding: "8px 8px 0" }} dir="auto">{p.body}</span>}
+      <span className="row xs shared-open"><Icon name="share" size={14} />{t("share.open")}</span>
+    </Link>
+  );
+}
 
 function NewChat({ onClose }: { onClose: () => void }) {
   const { t } = useI18n();
@@ -124,6 +173,8 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
               {m.media?.kind === "audio" && <audio src={m.media.urls.m4a ?? Object.values(m.media.urls)[0] as string} controls />}
               {m.media && !["image", "video", "audio"].includes(m.media.kind) && <a href={Object.values(m.media.urls)[0] as string} target="_blank" rel="noopener noreferrer" className="row"><Icon name="download" size={16} /> file</a>}
               {m.sticker && <img src={m.sticker.url} alt="" width={96} height={96} />}
+              {m.kind === "post_share" && <SharedPostCard p={m.post} />}
+              {(m.kind === "story_share" || m.kind === "story_reply") && <SharedStoryCard st={m.story} reply={m.kind === "story_reply"} />}
               {m.body && <span dir="auto">{m.body}</span>}
             </>}
             <div className="meta row">{timeAgo(m.createdAt, t)}{m.editedAt && ` · ${t("messages.edited")}`}{m.mine && !m.deleted && <button onClick={() => del(m)} style={{ background: "none", border: 0, color: "inherit", cursor: "pointer", padding: 0, marginInlineStart: 6 }} aria-label={t("common.delete")}>×</button>}</div>
@@ -177,7 +228,7 @@ export default function Messages() {
             <Link key={c.id} to={`/messages/${c.id}`} className={`chat-item appear ${c.id === id ? "active" : ""}`} style={stagger(i)}>
               <Avatar src={c.avatarUrl ?? c.members[0]?.avatarUrl} name={convName(c)} online={c.members[0]?.online} size={48} />
               <div className="grow"><div className="row between"><b className="ellipsis">{convName(c)}</b>{c.lastMessageAt && <span className="faint xs">{timeAgo(c.lastMessageAt, t)}</span>}</div>
-                <div className="row between"><span className={`small ellipsis ${c.unread ? "" : "muted"}`}>{c.lastMessage?.body ?? (c.lastMessage ? "📎" : "")}</span>{c.unread > 0 && <span className="count" style={{ background: "var(--purple)", borderRadius: 10, padding: "0 6px", fontSize: 11 }}>{c.unread}</span>}</div></div>
+                <div className="row between"><span className={`small ellipsis ${c.unread ? "" : "muted"}`}>{lastPreview(c.lastMessage, t)}</span>{c.unread > 0 && <span className="count" style={{ background: "var(--purple)", borderRadius: 10, padding: "0 6px", fontSize: 11 }}>{c.unread}</span>}</div></div>
             </Link>))}
       </aside>
       {id ? <Thread key={id} id={id} onRead={list.reload} /> : <section className="thread" style={{ display: "grid", placeItems: "center" }}><Empty icon="chat" title={t("messages.pick")} /></section>}

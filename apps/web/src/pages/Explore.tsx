@@ -4,8 +4,6 @@ import { useI18n } from "../lib/i18n";
 import { useAuth } from "../lib/auth";
 import { api } from "../lib/api";
 import Feed from "../components/Feed";
-import Composer from "../components/Composer";
-import type { Post } from "../components/Post";
 import { Async, Empty, Tabs, UserLine, useAsync } from "../components/ui";
 import { Icon } from "../components/Icon";
 
@@ -43,12 +41,4 @@ export function TagPage() {
   const { tag } = useParams();
   const { t } = useI18n();
   return <main className="page"><h1 className="h2" style={{ marginBottom: 16 }}>#{tag}</h1><Feed path={`/hashtags/${encodeURIComponent(tag!)}/posts`} emptyTitle={t("common.empty")} /></main>;
-}
-export function Reels() {
-  const { t } = useI18n();
-  const { user } = useAuth();
-  // نشر ريل من الموقع كما في التطبيق: فيديو واحد حتى 3 دقائق. قائمة الريلز لا تعرض ريلز صاحب الحساب،
-  // لذا يظهر ما نشره للتو في أعلاها (كما في الصفحة الرئيسية)
-  const [mine, setMine] = useState<Post[]>([]);
-  return <main className="page"><div className="page-head"><h1 className="h2">{t("nav.reels")}</h1></div>{user && <Composer reel onPosted={(p) => setMine((m) => [p, ...m])} />}<Feed path="/feed/reels" prepend={mine} emptyTitle={t("feed.emptyDiscover")} /></main>;
 }

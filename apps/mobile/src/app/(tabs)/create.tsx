@@ -8,7 +8,7 @@ import { uuid } from "../../lib/uuid";
 import { UploadTile } from "../../components/UploadTile";
 import { useI18n } from "../../lib/i18n";
 import { errorText } from "../../lib/errors";
-import { Button, Field, IconButton, Notice, Row, Screen, Tabs, Txt, useToast, Header } from "../../components/ui";
+import { Button, Field, IconButton, Notice, Row, Screen, SwitchRow, Tabs, Txt, useToast, Header } from "../../components/ui";
 import { C, R, S } from "../../lib/theme";
 
 type Kind = "post" | "reel" | "poll";
@@ -23,6 +23,9 @@ export default function Create() {
   const reels = useUploads("reel", { max: 1 });
   const up = kind === "reel" ? reels : posts;
   const [visibility, setVisibility] = useState<(typeof VIS)[number]>("public");
+  // إعدادات المنشور: تُرسل مع النشر ويمكن تغييرها لاحقاً من «تعديل المنشور»
+  const [allowComments, setAllowComments] = useState(true);
+  const [allowDownload, setAllowDownload] = useState(true);
   const [question, setQuestion] = useState("");
   const [options, setOptions] = useState(["", ""]);
   const [err, setErr] = useState<string | null>(null);
@@ -75,7 +78,7 @@ export default function Create() {
     submitting.current = true;
     setBusy(true);
     try {
-      const r = await api<{ post: { id: string } }>("/posts", { body: { type, body, visibility, clientKey: draftKey.current, mediaIds: kind === "poll" ? [] : ready.map((m) => m.media!.id), ...(kind === "poll" ? { poll: { question: question.trim(), options: options.map((o) => o.trim()).filter(Boolean) } } : {}) } });
+      const r = await api<{ post: { id: string } }>("/posts", { body: { type, body, visibility, allowComments, allowDownload, clientKey: draftKey.current, mediaIds: kind === "poll" ? [] : ready.map((m) => m.media!.id), ...(kind === "poll" ? { poll: { question: question.trim(), options: options.map((o) => o.trim()).filter(Boolean) } } : {}) } });
       // النجاح يُعلن فقط بعد رد الخادم؛ عند الفشل يبقى النص والملفات كما هي لإعادة المحاولة
       setBody(""); up.reset(); setQuestion(""); setOptions(["", ""]);
       draftKey.current = uuid();
@@ -134,6 +137,11 @@ export default function Create() {
                 </Pressable>
               ))}
             </Row>
+          </View>
+          <View style={{ gap: S(0.5) }}>
+            <Txt variant="muted">{t("postMenu.postSettings")}</Txt>
+            <SwitchRow label={t("postMenu.allowComments")} value={allowComments} onChange={setAllowComments} />
+            {kind !== "poll" && (kind === "reel" || up.items.length > 0) && <SwitchRow label={t("postMenu.allowDownload")} hint={t("postMenu.allowDownloadHint")} value={allowDownload} onChange={setAllowDownload} />}
           </View>
           <Button title={busy ? t("feed.publishing") : up.pending && kind !== "poll" ? t("upload.uploadingFiles") : t("feed.post")} onPress={submit} loading={busy} disabled={busy || (kind !== "poll" && up.pending)} />
         </ScrollView>

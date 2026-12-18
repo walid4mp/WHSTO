@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { storeGiftAsset, validateGiftAsset } from "../lib/gift-assets.js";
 import { z } from "zod";
 import { and, desc, eq, ilike, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { db, schema } from "../db/index.js";
@@ -14,6 +15,7 @@ import { getStripe } from "../lib/payments.js";
 import { invalidateModerationCache } from "../lib/moderation.js";
 import { AI_FEATURES, aiHealth, defaultProvider } from "../lib/ai.js";
 import { mediaView } from "./media.js";
+import { BG_KINDS, PERKS, enforceDecor } from "../lib/profile-perks.js";
 import { endLive } from "./live.js";
 import { endCall } from "./calls.js";
 import { userCard } from "../lib/social.js";
@@ -124,6 +126,60 @@ export default async function adminRoutes(app: FastifyInstance) {
     await db.update(U).set(after).where(eq(U.id, id));
     await adminAudit(req, "user.vip", "user", id, after, before);
     return { ok: true };
+  });
+  /* ───────── صلاحيات الزينة المتحركة: منح وسحب (مؤقت أو دائم) ───────── */
+  const PP = schema.profilePerks;
+  const perkRow = (r: typeof PP.$inferSelect, by?: Map<string, string>) => ({
+    id: r.id, userId: r.userId, perk: r.perk, kinds: r.kinds, expiresAt: r.expiresAt, note: r.note, createdAt: r.createdAt,
+    revokedAt: r.revokedAt, grantedBy: r.grantedBy ? by?.get(r.grantedBy) ?? null : null, revokedBy: r.revokedBy ? by?.get(r.revokedBy) ?? null : null,
+    active: !r.revokedAt && (!r.expiresAt || r.expiresAt > new Date()),
+  });
+  const adminNames = async (rows: Array<typeof PP.$inferSelect>) => {
+    const ids = [...new Set(rows.flatMap((r) => [r.grantedBy, r.revokedBy]).filter((x): x is string => !!x))];
+    const l = ids.length ? await db.select({ id: U.id, username: U.username }).from(U).where(inArray(U.id, ids)) : [];
+    return new Map(l.map((x) => [x.id, x.username]));
+  };
+  app.get("/admin/users/:id/perks", { preHandler: requirePermission("users.view") }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const rows = await db.select().from(PP).where(eq(PP.userId, id)).orderBy(desc(PP.createdAt));
+    const by = await adminNames(rows);
+    const [u] = await db.select({ avatarAnimUrl: U.avatarAnimUrl, profileBg: U.profileBg }).from(U).where(eq(U.id, id));
+    if (!u) throw notFound();
+    return { items: rows.map((r) => perkRow(r, by)), current: u, kinds: BG_KINDS, perks: PERKS };
+  });
+  app.get("/admin/perks", { preHandler: requirePermission("users.view") }, async (req) => {
+    const q = parse(z.object({ active: z.enum(["true", "false"]).default("true") }), req.query);
+    const where = q.active === "true" ? and(isNull(PP.revokedAt), or(isNull(PP.expiresAt), sql`${PP.expiresAt} > now()`)) : undefined;
+    const rows = await db.select({ p: PP, user: userCard }).from(PP).innerJoin(U, eq(U.id, PP.userId)).where(where).orderBy(desc(PP.createdAt)).limit(200);
+    const by = await adminNames(rows.map((r) => r.p));
+    return { items: rows.map((r) => ({ ...perkRow(r.p, by), user: r.user })) };
+  });
+  app.post("/admin/users/:id/perks", { preHandler: requirePermission("users.perks") }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const b = parse(z.object({
+      perk: z.enum(PERKS), kinds: z.array(z.enum(BG_KINDS)).max(BG_KINDS.length).default([]),
+      days: z.number().int().min(1).max(3650).nullable().default(null), note: z.string().trim().max(300).optional(),
+    }), req.body);
+    const [u] = await db.select({ id: U.id }).from(U).where(eq(U.id, id));
+    if (!u) throw notFound();
+    if (b.perk === "animated_background" && !b.kinds.length) throw badRequest("kinds_required");
+    const [row] = await db.insert(PP).values({
+      userId: id, perk: b.perk, kinds: b.perk === "animated_background" ? [...new Set(b.kinds)] : [],
+      expiresAt: b.days ? new Date(Date.now() + b.days * 86400_000) : null, note: b.note, grantedBy: me(req).id,
+    }).returning();
+    await adminAudit(req, "user.perk_grant", "user", id, { perkId: row.id, perk: row.perk, kinds: row.kinds, expiresAt: row.expiresAt });
+    await notify({ userId: id, type: "perk_granted", entityType: "user", entityId: id, data: { perk: row.perk, kinds: row.kinds, expiresAt: row.expiresAt } }).catch(() => {});
+    return { perk: perkRow(row) };
+  });
+  app.delete("/admin/perks/:id", { preHandler: requirePermission("users.perks") }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const [row] = await db.update(PP).set({ revokedAt: new Date(), revokedBy: me(req).id }).where(and(eq(PP.id, id), isNull(PP.revokedAt))).returning();
+    if (!row) throw notFound();
+    // السحب فوري: ما لم يعد مسموحاً يُزال من الملف الشخصي الآن
+    await enforceDecor(row.userId);
+    await adminAudit(req, "user.perk_revoke", "user", row.userId, { perkId: row.id, perk: row.perk });
+    await notify({ userId: row.userId, type: "perk_revoked", entityType: "user", entityId: row.userId, data: { perk: row.perk } }).catch(() => {});
+    return { perk: perkRow(row) };
   });
   app.post("/admin/users/:id/revoke-sessions", { preHandler: requirePermission("users.manage") }, async (req) => {
     const { id } = parse(idParam, req.params);
@@ -260,17 +316,30 @@ export default async function adminRoutes(app: FastifyInstance) {
     await adminAudit(req, "package.update", "package", id, b, before);
     return { package: p };
   });
-  const zGift = z.object({ slug: z.string().regex(/^[a-z0-9_-]{2,48}$/), name: zL, category: z.string().max(24).default("classic"), priceCoins: z.number().int().min(1).max(1_000_000), iconUrl: z.string().max(500), animationUrl: z.string().max(500).nullable().optional(), rarity: z.string().max(16).default("common"), active: z.boolean().default(true), sort: z.number().int().default(0), availableFrom: z.string().datetime().nullable().optional(), availableUntil: z.string().datetime().nullable().optional() });
+  const zGift = z.object({
+    slug: z.string().regex(/^[a-z0-9_-]{2,48}$/), name: zL, category: z.string().max(24).default("classic"), priceCoins: z.number().int().min(1).max(1_000_000),
+    iconUrl: z.string().max(500), animationUrl: z.string().max(500).nullable().optional(), animFormat: z.enum(["svga", "none"]).default("none"),
+    soundUrl: z.string().max(500).nullable().optional(), fullscreen: z.boolean().default(false), durationMs: z.number().int().min(300).max(20_000).nullable().optional(),
+    rarity: z.string().max(16).default("common"), active: z.boolean().default(true), sort: z.number().int().default(0),
+    availableFrom: z.string().datetime().nullable().optional(), availableUntil: z.string().datetime().nullable().optional(),
+    source: z.string().regex(/^[a-z0-9_-]{2,24}$/).default("whsto"), licenseNote: z.string().max(500).nullable().optional(),
+  });
   const giftVals = (b: Partial<z.infer<typeof zGift>>) => ({ ...b, availableFrom: b.availableFrom ? new Date(b.availableFrom) : b.availableFrom === null ? null : undefined, availableUntil: b.availableUntil ? new Date(b.availableUntil) : b.availableUntil === null ? null : undefined });
-  app.get("/admin/gifts", { preHandler: requirePermission("gifts.manage") }, async () => {
-    const rows = await db.select().from(schema.gifts).orderBy(schema.gifts.sort, schema.gifts.priceCoins);
+  /** هدية SVGA تحتاج ملف حركة؛ والتفعيل يتطلب أيقونة */
+  const checkGift = (g: { animFormat?: string; animationUrl?: string | null; iconUrl?: string }) => {
+    if (g.animFormat === "svga" && !g.animationUrl) throw badRequest("animation_required");
+    if (g.iconUrl !== undefined && !g.iconUrl.trim()) throw badRequest("icon_required");
+  };
+  app.get("/admin/gifts", { preHandler: requirePermission("gifts.manage") }, async (req) => {
+    const q = parse(z.object({ archived: z.enum(["true", "false"]).default("false") }), req.query);
+    const rows = await db.select().from(schema.gifts).where(q.archived === "true" ? sql`${schema.gifts.archivedAt} IS NOT NULL` : isNull(schema.gifts.archivedAt)).orderBy(schema.gifts.sort, schema.gifts.priceCoins);
     const usage = (await db.execute(sql`SELECT gift_id AS "giftId", count(*)::int AS sends, coalesce(sum(quantity),0)::int AS quantity, coalesce(sum(coins_spent),0)::bigint AS coins FROM gift_transactions WHERE created_at > now() - interval '30 days' GROUP BY gift_id`)).rows as { giftId: string; sends: number; quantity: number; coins: string | number }[];
     const by = new Map(usage.map((u) => [u.giftId, u]));
     return { items: rows.map((g) => ({ ...g, sends30d: by.get(g.id)?.sends ?? 0, quantity30d: by.get(g.id)?.quantity ?? 0, coins30d: Number(by.get(g.id)?.coins ?? 0) })) };
   });
   app.post("/admin/gifts", { preHandler: requirePermission("gifts.manage") }, async (req) => {
-    const b = parse(zGift, req.body);
-    const [g] = await db.insert(schema.gifts).values({ slug: b.slug, name: b.name, category: b.category, priceCoins: b.priceCoins, iconUrl: b.iconUrl, animationUrl: b.animationUrl ?? null, rarity: b.rarity, active: b.active, sort: b.sort,
+    const b = parse(zGift, req.body); checkGift(b);
+    const [g] = await db.insert(schema.gifts).values({ ...(giftVals(b) as typeof schema.gifts.$inferInsert), animationUrl: b.animationUrl ?? null, soundUrl: b.soundUrl ?? null, durationMs: b.durationMs ?? null, licenseNote: b.licenseNote ?? null,
       availableFrom: b.availableFrom ? new Date(b.availableFrom) : null, availableUntil: b.availableUntil ? new Date(b.availableUntil) : null,
       diamondsValue: coinsToDiamonds(b.priceCoins, config.DIAMONDS_PER_COIN_PERCENT) }).returning();
     await adminAudit(req, "gift.create", "gift", g.id, b);
@@ -281,9 +350,73 @@ export default async function adminRoutes(app: FastifyInstance) {
     const b = parse(zGift.partial(), req.body);
     const [before] = await db.select().from(schema.gifts).where(eq(schema.gifts.id, id));
     if (!before) throw notFound();
-    const [g] = await db.update(schema.gifts).set({ ...giftVals(b), ...(b.priceCoins ? { diamondsValue: coinsToDiamonds(b.priceCoins, config.DIAMONDS_PER_COIN_PERCENT) } : {}) }).where(eq(schema.gifts.id, id)).returning();
+    checkGift({ animFormat: b.animFormat ?? before.animFormat, animationUrl: b.animationUrl !== undefined ? b.animationUrl : before.animationUrl, iconUrl: b.iconUrl });
+    if (b.active && before.archivedAt) throw badRequest("gift_archived");
+    const [g] = await db.update(schema.gifts).set({ ...giftVals(b), updatedAt: new Date(), ...(b.priceCoins ? { diamondsValue: coinsToDiamonds(b.priceCoins, config.DIAMONDS_PER_COIN_PERCENT) } : {}) }).where(eq(schema.gifts.id, id)).returning();
     await adminAudit(req, "gift.update", "gift", id, b, before);
     return { gift: g };
+  });
+  /** حذف هدية: إن ارتبطت بمعاملات تُؤرشف (تختفي من المتجر ويبقى السجل المالي سليماً)، وإلا تُحذف نهائياً */
+  app.delete("/admin/gifts/:id", { preHandler: requirePermission("gifts.manage") }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const [before] = await db.select().from(schema.gifts).where(eq(schema.gifts.id, id));
+    if (!before) throw notFound();
+    const [used] = await db.select({ x: sql`1` }).from(schema.giftTransactions).where(eq(schema.giftTransactions.giftId, id)).limit(1);
+    if (used) await db.update(schema.gifts).set({ archivedAt: new Date(), active: false, updatedAt: new Date() }).where(eq(schema.gifts.id, id));
+    else await db.delete(schema.gifts).where(eq(schema.gifts.id, id));
+    await adminAudit(req, used ? "gift.archive" : "gift.delete", "gift", id, {}, before);
+    return { ok: true, archived: !!used };
+  });
+  app.post("/admin/gifts/:id/restore", { preHandler: requirePermission("gifts.manage") }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const [g] = await db.update(schema.gifts).set({ archivedAt: null, updatedAt: new Date() }).where(eq(schema.gifts.id, id)).returning();
+    if (!g) throw notFound();
+    await adminAudit(req, "gift.restore", "gift", id, {});
+    return { gift: g };
+  });
+  /** ترتيب الهدايا في المتجر حسب القائمة المرسلة */
+  app.put("/admin/gifts/order", { preHandler: requirePermission("gifts.manage") }, async (req) => {
+    const { ids } = parse(z.object({ ids: z.array(z.string().uuid()).min(1).max(500) }), req.body);
+    await db.transaction(async (tx) => { for (const [i, gid] of ids.entries()) await tx.update(schema.gifts).set({ sort: (i + 1) * 10 }).where(eq(schema.gifts.id, gid)); });
+    await adminAudit(req, "gift.reorder", "gift", ids[0], { count: ids.length });
+    return { ok: true };
+  });
+  /** رفع أصل هدية (أيقونة/حركة SVGA/صوت) بعد فحص محتواه الفعلي */
+  app.post("/admin/gifts/assets", { preHandler: requirePermission("gifts.manage"), config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (req) => {
+    const { kind } = parse(z.object({ kind: z.enum(["icon", "animation", "sound"]) }), req.query);
+    const file = await req.file();
+    if (!file) throw badRequest("no_file");
+    const buf = await file.toBuffer();
+    const v = validateGiftAsset(kind, new Uint8Array(buf));
+    const url = await storeGiftAsset(buf, v.ext);
+    await adminAudit(req, "gift.asset_upload", "gift", undefined, { kind, bytes: buf.length, url });
+    return { url, ...v.meta };
+  });
+  /** سجل عمليات الإرسال والاستلام مع السياق */
+  app.get("/admin/gifts/transactions", { preHandler: requirePermission("gifts.manage") }, async (req) => {
+    const q = parse(z.object({ giftId: z.string().uuid().optional(), userId: z.string().uuid().optional(), context: z.enum(["live", "voice", "game", "chat", "post", "story", "profile"]).optional(), cursor: z.string().max(200).optional(), limit: z.coerce.number().int().min(1).max(100).default(50) }), req.query);
+    const GT = schema.giftTransactions, G = schema.gifts, U = schema.users;
+    // شروط السياق ثابتة (لا مدخلات من المستخدم داخلها)
+    const ctx: Record<string, string> = {
+      live: "t.live_id IS NOT NULL", voice: "t.voice_room_id IS NOT NULL", game: "t.game_room_id IS NOT NULL", chat: "t.conversation_id IS NOT NULL",
+      post: "t.post_id IS NOT NULL", story: "t.story_id IS NOT NULL",
+      profile: "t.live_id IS NULL AND t.voice_room_id IS NULL AND t.game_room_id IS NULL AND t.conversation_id IS NULL AND t.post_id IS NULL AND t.story_id IS NULL",
+    };
+    const cur = q.cursor ? decodeCursor(q.cursor) : null;
+    const rows = (await db.execute(sql`
+      SELECT t.id, t.quantity, t.coins_spent::bigint AS coins, t.diamonds_credited::bigint AS diamonds, t.created_at AS "createdAt",
+        t.live_id AS "liveId", t.voice_room_id AS "voiceRoomId", t.game_room_id AS "gameRoomId", t.conversation_id AS "conversationId", t.post_id AS "postId", t.story_id AS "storyId",
+        json_build_object('id', g.id, 'slug', g.slug, 'name', g.name, 'iconUrl', g.icon_url, 'rarity', g.rarity) AS gift,
+        json_build_object('id', s.id, 'username', s.username, 'displayName', s.display_name) AS sender,
+        json_build_object('id', r.id, 'username', r.username, 'displayName', r.display_name) AS receiver
+      FROM ${GT} t JOIN ${G} g ON g.id = t.gift_id JOIN ${U} s ON s.id = t.sender_id JOIN ${U} r ON r.id = t.receiver_id
+      WHERE ${and(q.giftId ? sql`t.gift_id = ${q.giftId}` : undefined, q.userId ? sql`(t.sender_id = ${q.userId} OR t.receiver_id = ${q.userId})` : undefined,
+        q.context ? sql.raw(ctx[q.context]) : undefined,
+        cur ? sql`(t.created_at, t.id) < (${cur.date.toISOString()}::timestamptz, ${cur.id}::uuid)` : undefined) ?? sql`true`}
+      ORDER BY t.created_at DESC, t.id DESC LIMIT ${q.limit + 1}`)).rows as Array<{ id: string; createdAt: string; coins: string; diamonds: string }>;
+    const more = rows.length > q.limit; const items = rows.slice(0, q.limit).map((r) => ({ ...r, coins: Number(r.coins), diamonds: Number(r.diamonds) }));
+    const last = items.at(-1);
+    return { items, nextCursor: more && last ? encodeCursor(new Date(last.createdAt), last.id) : null };
   });
   app.get("/admin/finance/payments", { preHandler: requirePermission("finance.view") }, async (req) => {
     const q = parse(z.object({ status: z.enum(["pending", "succeeded", "failed", "refunded"]).optional(), provider: z.enum(["stripe", "google_play", "apple"]).optional(), userId: z.string().uuid().optional() }), req.query);

@@ -9,14 +9,15 @@ import { checkFile, fileFromAsset, getLimits } from "../lib/media";
 import { useAuth } from "../lib/auth";
 import { useI18n } from "../lib/i18n";
 import { errorText } from "../lib/errors";
-import { Avatar, Button, Field, Header, Notice, Screen, Txt, useToast } from "../components/ui";
+import { Avatar, Button, Field, Header, Notice, Screen, SwitchRow, Txt, useToast } from "../components/ui";
+import { ProfileDecorEditor } from "../components/ProfileDecorEditor";
 import { C, G, R, S } from "../lib/theme";
 
 export default function EditProfile() {
   const { t } = useI18n();
   const { user, reload } = useAuth();
   const toast = useToast();
-  const [f, setF] = useState({ displayName: user?.displayName ?? "", bio: user?.bio ?? "", website: user?.website ?? "" });
+  const [f, setF] = useState({ displayName: user?.displayName ?? "", bio: user?.bio ?? "", website: user?.website ?? "", location: user?.location ?? "", showProfileViews: !!user?.showProfileViews });
   const [avatar, setAvatar] = useState<{ uri: string; mediaId?: string; busy: boolean; p?: number } | null>(null);
   // الغلاف: undefined = بلا تغيير، null = إزالة
   const [cover, setCover] = useState<{ uri: string; mediaId?: string; busy: boolean; p?: number } | null | undefined>(undefined);
@@ -61,7 +62,7 @@ export default function EditProfile() {
     if (f.website && !/^https?:\/\/\S+\.\S+/.test(f.website)) { setErr(t("errors.validation_error")); return; }
     setBusy(true);
     try {
-      await api("/me/profile", { method: "PATCH", body: { displayName: f.displayName.trim(), bio: f.bio, website: f.website || null, ...(avatar?.mediaId ? { avatarMediaId: avatar.mediaId } : {}), ...(cover === null ? { coverMediaId: null } : cover?.mediaId ? { coverMediaId: cover.mediaId } : {}) } });
+      await api("/me/profile", { method: "PATCH", body: { displayName: f.displayName.trim(), bio: f.bio, website: f.website || null, location: f.location.trim() || null, showProfileViews: f.showProfileViews, ...(avatar?.mediaId ? { avatarMediaId: avatar.mediaId } : {}), ...(cover === null ? { coverMediaId: null } : cover?.mediaId ? { coverMediaId: cover.mediaId } : {}) } });
       await reload(); toast(t("common.saved")); router.back();
     } catch (e) { setErr(errorText(e, t)); } finally { setBusy(false); }
   };
@@ -88,6 +89,10 @@ export default function EditProfile() {
         <Field label={t("auth.displayName")} value={f.displayName} onChangeText={(v) => setF({ ...f, displayName: v })} maxLength={64} />
         <Field label={t("profile.bio")} value={f.bio} onChangeText={(v) => setF({ ...f, bio: v })} multiline maxLength={500} style={{ minHeight: 96, textAlignVertical: "top", paddingTop: S(1.5) }} />
         <Field label={t("profile.website")} value={f.website} onChangeText={(v) => setF({ ...f, website: v })} autoCapitalize="none" keyboardType="url" placeholder="https://" />
+        <Field label={t("profile.location")} value={f.location} onChangeText={(v) => setF({ ...f, location: v })} maxLength={80} testID="edit-location" />
+        <SwitchRow label={t("profile.showViews")} value={f.showProfileViews} onChange={(v) => setF({ ...f, showProfileViews: v })} />
+        {/* الزينة المتحركة تُحفظ فوراً عند تطبيقها، وتظهر فقط لمن منحته الإدارة الصلاحية */}
+        {user?.username && <ProfileDecorEditor username={user.username} />}
         <Button title={avatar?.busy || cover?.busy ? t("upload.uploadingFiles") : t("common.save")} onPress={save} loading={busy} disabled={busy || !!avatar?.busy || !!cover?.busy} />
       </ScrollView>
     </Screen>

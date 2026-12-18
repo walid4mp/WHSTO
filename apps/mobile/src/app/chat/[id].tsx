@@ -18,12 +18,44 @@ import { Icon } from "../../components/Icon";
 import { convName } from "../../lib/chat";
 import { useCalls } from "../../components/Calls";
 import { C, R, S } from "../../lib/theme";
+import { StoryThumb } from "../../components/stories/Highlights";
+import { viewerStore } from "../../components/stories/viewerStore";
+import type { StoryAuthor, StoryData } from "../../components/stories/model";
 
-type Msg = { id: string; conversationId: string; kind?: string; post?: SharedPost | null; body: string | null; createdAt: string; editedAt?: string | null; deleted?: boolean; mine?: boolean; sender?: { id: string; displayName: string }; media?: { kind: string; urls: Record<string, string> } | null; sticker?: { url: string } | null; replyTo?: { body: string | null } | null };
+type Msg = { id: string; conversationId: string; kind?: string; post?: SharedPost | null; story?: SharedStory | null; body: string | null; createdAt: string; editedAt?: string | null; deleted?: boolean; mine?: boolean; sender?: { id: string; displayName: string }; media?: { kind: string; urls: Record<string, string> } | null; sticker?: { url: string } | null; replyTo?: { body: string | null } | null };
 
 type SharedPost = { id: string; unavailable?: boolean; type?: string; body?: string; mediaCount?: number; author?: { displayName: string; username: string; avatarUrl: string | null; verifiedType?: string | null }; media?: { kind: string; urls: Record<string, string> }[] };
 
 /** منشور مُشارك داخل المحادثة: معاينة (صورة، صاحب المنشور، الوصف) تفتح المنشور الأصلي؛ وما لم يعد متاحاً يظهر كذلك */
+type SharedStory = StoryData & { unavailable?: boolean; author?: StoryAuthor };
+/** قصة مُشارَكة أو رد على قصة: تُفتح في العارض إن كانت ما تزال متاحة للمستخدم (الخادم يتحقق من الصلاحية) */
+function SharedStoryCard({ st, reply }: { st: SharedStory | null | undefined; reply?: boolean }) {
+  const { t } = useI18n();
+  const toast = useToast();
+  if (!st || st.unavailable) return (
+    <Row gap={1} testID="shared-story" style={{ padding: S(1.25), borderRadius: R.md, backgroundColor: C.surface2, marginBottom: 4 }}>
+      <Icon name="clock" size={18} color={C.muted} /><Txt variant="muted">{t("stories.unavailable")}</Txt>
+    </Row>
+  );
+  const a = st.author;
+  const show = async () => {
+    try {
+      const r = await api<{ story: StoryData; author: StoryAuthor }>(`/stories/${st.id}`);
+      viewerStore.open({ groups: [{ author: r.author, stories: [r.story], isSelf: false }], start: 0, startStory: 0 });
+    } catch (e) { toast(errorText(e, t)); }
+  };
+  return (
+    <Pressable onPress={show} accessibilityRole="button" testID="shared-story" accessibilityLabel={`${reply ? t("stories.repliedToStory") : t("stories.sharedStory")}: ${a?.displayName ?? ""}`}
+      style={{ flexDirection: "row", alignItems: "center", gap: S(1), padding: S(1), borderRadius: R.md, backgroundColor: C.surface2, marginBottom: 4, maxWidth: 260 }}>
+      <StoryThumb story={st} size={56} />
+      <View style={{ flexShrink: 1, gap: 2 }}>
+        <Txt variant="faint">{reply ? t("stories.repliedToStory") : t("stories.sharedStory")}</Txt>
+        {a && <Row gap={0.5}><Avatar uri={a.avatarUrl} name={a.displayName} size={20} /><Txt variant="bold" numberOfLines={1} style={{ flexShrink: 1 }}>{a.displayName}</Txt></Row>}
+      </View>
+    </Pressable>
+  );
+}
+
 function SharedPostCard({ p }: { p: SharedPost | null | undefined }) {
   const { t } = useI18n();
   if (!p || p.unavailable) {
@@ -176,6 +208,7 @@ export default function Chat() {
                     {m.media?.kind === "video" && <View style={{ width: 240, borderRadius: R.md, overflow: "hidden" }}><VideoBlock m={{ id: m.id, kind: "video", status: "ready", urls: m.media.urls }} height={180} /></View>}
                     {m.sticker && <Image source={{ uri: abs(m.sticker.url) }} style={{ width: 96, height: 96 }} />}
                     {m.kind === "post_share" && <SharedPostCard p={m.post} />}
+                    {(m.kind === "story_share" || m.kind === "story_reply") && <SharedStoryCard st={m.story} reply={m.kind === "story_reply"} />}
                     {!!m.body && <Txt>{m.body}</Txt>}
                   </>}
                   <Row gap={1}>

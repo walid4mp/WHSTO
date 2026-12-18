@@ -1,0 +1,6 @@
+{
+  "name": "whsto-gift-tools",
+  "private": true,
+  "description": "Generator for the WHSTO cinematic gift SVGA files (not part of the pnpm workspace)",
+  "dependencies": { "pngjs": "^7.0.0", "protobufjs": "^7.6.6" }
+}

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Linking, Pressable, ScrollView, Switch, View } from "react-native";
+import { Linking, Pressable, ScrollView, View } from "react-native";
 import { router } from "expo-router";
 import Constants from "expo-constants";
 import { NOTIF_PREFS, fmtDate } from "@whsto/i18n";
@@ -10,7 +10,7 @@ import { errorText } from "../lib/errors";
 import { useAsync } from "../lib/useAsync";
 import { WEB_URL } from "../lib/config";
 import { confirmAction } from "../lib/confirm";
-import { Button, Card, ErrorState, Field, Header, Loading, Notice, Row, Screen, Txt, useToast } from "../components/ui";
+import { Button, Card, ErrorState, Field, Header, Loading, Notice, Row, Screen, SwitchRow, Txt, useToast } from "../components/ui";
 import { C, R, S } from "../lib/theme";
 import { useAppearance, type AppearancePref } from "../lib/appearance";
 import { useMotion, type MotionPref } from "../lib/motion";
@@ -22,13 +22,8 @@ type Sess = { id: string; deviceName: string | null; userAgent: string | null; l
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return <View style={{ gap: S(1) }}><Txt variant="muted" accessibilityRole="header">{title}</Txt><Card style={{ padding: 0 }}>{children}</Card></View>;
 }
-function Toggle({ label, value, onChange, hint }: { label: string; value: boolean; onChange: (v: boolean) => void; hint?: string }) {
-  return (
-    <Row style={{ padding: S(1.5), justifyContent: "space-between", minHeight: 56 }} gap={2}>
-      <View style={{ flex: 1 }}><Txt>{label}</Txt>{hint && <Txt variant="faint">{hint}</Txt>}</View>
-      <Switch value={value} onValueChange={onChange} trackColor={{ true: C.purple, false: C.surface2 }} thumbColor={C.text} {...({ activeThumbColor: C.text } as object)} accessibilityLabel={label} />
-    </Row>
-  );
+function Toggle(p: { label: string; value: boolean; onChange: (v: boolean) => void; hint?: string }) {
+  return <SwitchRow {...p} style={{ padding: S(1.5), minHeight: 56 }} />;
 }
 function Choice<T extends string>({ value, options, onChange }: { value: T; options: { key: T; label: string }[]; onChange: (v: T) => void }) {
   return (

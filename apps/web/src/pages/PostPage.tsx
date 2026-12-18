@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import { useI18n } from "../lib/i18n";
 import { useAuth } from "../lib/auth";
 import { api } from "../lib/api";
@@ -17,6 +17,9 @@ export default function PostPage() {
   const { t } = useI18n();
   const { user } = useAuth();
   const toast = useToast();
+  const nav = useNavigate();
+  // حذف المنشور أو حظر/كتم صاحبه من صفحته: نعود (أو إلى الرئيسية إن فُتحت الصفحة مباشرة)
+  const leave = () => (window.history.length > 1 ? nav(-1) : nav("/home", { replace: true }));
   const post = useAsync(() => api<{ post: Post }>(`/posts/${id}`), [id]);
   const comments = useAsync(() => api<{ items: C[] }>(`/posts/${id}/comments`), [id]);
   const [replies, setReplies] = useState<Record<string, C[] | "loading">>({});
@@ -26,6 +29,11 @@ export default function PostPage() {
   const [reporting, setReporting] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const postAuthorId: string | undefined = post.data?.post.author?.id;
+  // صاحب المنشور أوقف التعليقات: الخادم يرفضها من غيره، فلا نعرض لهم مربع التعليق.
+  // تعديل المنشور من قائمته يحدّث هذه الحالة فوراً (دون إعادة تحميل البطاقة وما تغيّر فيها)
+  const [edited, setEdited] = useState<{ id?: string; allowComments: boolean } | null>(null);
+  const commentsOff = (edited && edited.id === id ? edited.allowComments : post.data?.post.allowComments) === false;
+  const canComment = !!user && (!commentsOff || postAuthorId === user.id);
 
   const patch = (cid: string, fn: (c: C) => C | null) => {
     comments.setData((d) => (d ? { items: d.items.map((x) => (x.id === cid ? fn(x) : x)).filter(Boolean) as C[] } : d));
@@ -90,7 +98,7 @@ export default function PostPage() {
           ) : <div className="post-body" dir="auto" style={{ margin: "8px 0" }}><RichText text={c.body} /></div>}
           <div className="row wrap">
             <button className={`btn btn-sm ${c.liked ? "btn-primary" : ""}`} onClick={() => like(c)} aria-pressed={c.liked}>♥ {c.likeCount}</button>
-            {user && <button className="btn btn-sm" onClick={() => setReplyTo(c)}>{t("feed.reply")}</button>}
+            {canComment && <button className="btn btn-sm" onClick={() => setReplyTo(c)}>{t("feed.reply")}</button>}
             {mine && editing?.id !== c.id && <button className="btn btn-sm" onClick={() => setEditing({ id: c.id, body: c.body })}>{t("common.edit")}</button>}
             {(mine || postAuthorId === user?.id) && <button className="btn btn-sm btn-danger" onClick={() => del(c)}>{t("common.delete")}</button>}
             {user && !mine && <button className="btn btn-sm btn-ghost" onClick={() => setReporting(reporting === c.id ? null : c.id)} aria-expanded={reporting === c.id}>{t("common.report")}</button>}
@@ -113,9 +121,10 @@ export default function PostPage() {
 
   return (
     <main className="page">
-      <Async s={post}>{(d) => <PostCard post={d.post} />}</Async>
+      <Async s={post}>{(d) => <PostCard post={d.post} showPinned onRemoved={leave} onAuthorHidden={leave} onEdited={(np) => setEdited({ id, allowComments: np.allowComments !== false })} />}</Async>
       <h2 className="h3" style={{ margin: "24px 0 12px" }}>{t("feed.comments")}</h2>
-      {user && post.data?.post.allowComments !== false && <div className="card" style={{ marginBottom: 16 }}>
+      {commentsOff && <div className="alert" role="status" style={{ marginBottom: 16 }}>{t("postMenu.commentsOff")}</div>}
+      {canComment && <div className="card" style={{ marginBottom: 16 }}>
         {replyTo && <div className="row between small muted" style={{ marginBottom: 8 }}>{t("feed.replyingTo", { name: replyTo.author.displayName })}<button className="btn btn-sm" onClick={() => setReplyTo(null)}>{t("common.cancel")}</button></div>}
         <div className="row"><input className="input" placeholder={t("feed.writeComment")} value={body} maxLength={2000} onChange={(e) => setBody(e.target.value)} onKeyDown={(e) => e.key === "Enter" && body.trim() && send()} dir="auto" /><button className="btn btn-primary" disabled={!body.trim() || busy} onClick={send}>{t("common.send")}</button></div>
       </div>}
