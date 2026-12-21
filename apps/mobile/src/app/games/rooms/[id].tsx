@@ -21,7 +21,7 @@ import { useRtc } from "../../../lib/useRtc";
 import { MOD_PERMS, loadGames, useLocalized, useNow, type Card as UserCard, type MatchView, type ModPerm, type RoomFor, type RoomMember, type RoomMessage, type RoomSettings, type RoomSnapshot } from "../../../lib/games";
 import { C, F, FONT, R, S } from "../../../lib/theme";
 import { ActionSheet, Avatar, Button, Card, Chip, Empty, ErrorState, Field, Header, IconButton, Loading, Notice, Row, Screen, Sheet, Txt, useToast, type SheetAction } from "../../../components/ui";
-import { FloatUp } from "../../../components/motion";
+import { FloatUp, useFx, type GiftEvent } from "../../../components/motion";
 import { Icon } from "../../../components/Icon";
 import { GiftPicker, giftIcon, type Gift } from "../../../components/Gifts";
 import { ActionBar, MatchBoard, useMatch } from "../../../components/games/MatchBoard";
@@ -308,6 +308,7 @@ function Floater({ item }: { item: Floating }) {
 function EffectsBar({ ctx }: { ctx: Ctx }) {
   const { t } = useI18n();
   const toast = useToast();
+  const fx = useFx();
   const [items, setItems] = useState<Floating[]>([]);
   useEffect(() => {
     const so = getSocket();
@@ -318,11 +319,12 @@ function EffectsBar({ ctx }: { ctx: Ctx }) {
       timers.push(setTimeout(() => setItems((x) => x.filter((i) => i.key !== key)), 2600));
     };
     const onEmoji = (p: { emoji: string }) => add({ emoji: p.emoji });
-    const onGift = (p: { gift: { iconUrl: string }; quantity: number; sender: UserCard }) => add({ icon: p.gift.iconUrl, label: `${p.sender?.displayName ?? ""} ×${p.quantity}` });
+    // الهدية: أيقونة عائمة فوق اللوحة + المسرح المركزي (حركة SVGA وشريط المرسل) لكل الحاضرين
+    const onGift = (p: GiftEvent & { sender: UserCard }) => { add({ icon: p.gift.iconUrl, label: `${p.sender?.displayName ?? ""} ×${p.quantity}` }); fx.play(p); };
     so?.on("groom:emoji", onEmoji);
     so?.on("groom:gift", onGift);
     return () => { so?.off("groom:emoji", onEmoji); so?.off("groom:gift", onGift); timers.forEach(clearTimeout); };
-  }, [ctx.data.room.id]);
+  }, [ctx.data.room.id, fx]);
   const send = async (emoji: string) => { try { await api(`/game-rooms/${ctx.data.room.id}/emoji`, { body: { emoji } }); } catch (e) { toast(errorText(e, t)); } };
   return (
     <View style={{ zIndex: 5 }}>

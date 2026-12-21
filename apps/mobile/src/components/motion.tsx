@@ -9,6 +9,7 @@ import { C, FONT, currentMode, hexA } from "../lib/theme";
 import { DUR, EASE, SPRING, haptic, useMotion } from "../lib/motion";
 import { useI18n } from "../lib/i18n";
 import { Icon } from "./Icon";
+import { GiftStageProvider, type GiftFx } from "./gifts/GiftStage";
 
 /**
  * مكوّنات الحركة الموحّدة في التطبيق. كلها:
@@ -305,7 +306,7 @@ export function DoubleTapLike({ onDoubleTap, children, style, enabled = true, la
 }
 
 /* ───────────── تأثير إرسال/استقبال هدية (طبقة عامة فوق كل الشاشات) ───────────── */
-export type GiftFx = { icon?: string; emoji?: string; title?: string };
+export type { GiftFx } from "./gifts/GiftStage";
 function GiftSplash({ fx, onDone }: { fx: GiftFx; onDone: () => void }) {
   const { reduced } = useMotion();
   const glowId = useSvgId("gift");
@@ -351,19 +352,8 @@ function GiftSplash({ fx, onDone }: { fx: GiftFx; onDone: () => void }) {
     </View>
   );
 }
-const FxCtx = createContext<{ gift: (fx: GiftFx) => void }>({ gift: () => {} });
-/** طابور تأثيرات الهدايا: واحدة تلو الأخرى، وبحد أقصى 4 منتظرة حتى لا تغرق الشاشة في البث المزدحم */
+/** مسرح الهدايا المركزي (SVGA + أشرطة + طابور) — التأثير البسيط أعلاه يبقى للهدايا بلا حركة ولوضع الحركة المخففة */
 export function FxProvider({ children }: { children: ReactNode }) {
-  const [queue, setQueue] = useState<(GiftFx & { k: number })[]>([]);
-  const n = useRef(0);
-  const gift = useCallback((fx: GiftFx) => setQueue((q) => (q.length >= 4 ? q : [...q, { ...fx, k: ++n.current }])), []);
-  const value = useMemo(() => ({ gift }), [gift]);
-  const cur = queue[0];
-  return (
-    <FxCtx.Provider value={value}>
-      {children}
-      {cur && <GiftSplash key={cur.k} fx={cur} onDone={() => setQueue((q) => q.slice(1))} />}
-    </FxCtx.Provider>
-  );
+  return <GiftStageProvider Splash={GiftSplash}>{children}</GiftStageProvider>;
 }
-export const useFx = () => useContext(FxCtx);
+export { useFx, type GiftEvent, type GiftInfo } from "./gifts/GiftStage";

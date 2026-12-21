@@ -13,6 +13,7 @@ import { confirmAction } from "../lib/confirm";
 import { WEB_URL } from "../lib/config";
 import { fmtNum } from "@whsto/i18n";
 import { HighlightsRow } from "./stories/Highlights";
+import { GiftPicker } from "./Gifts";
 import { ActionSheet, Avatar, Button, Empty, ErrorState, IconButton, Loading, Row, Tabs, Txt, Verified, VipBadge, useToast, type SheetAction } from "./ui";
 import { Icon } from "./Icon";
 import { Appear, Aurora, Pressy } from "./motion";
@@ -56,6 +57,7 @@ export function ProfileView({ username, header }: { username: string; header?: R
   useEffect(() => { void loadPosts(null); }, [loadPosts]);
   const removeItem = (id: string) => setPosts((x) => ({ ...x, items: x.items.filter((i) => i.id !== id) }));
   const [busy, setBusy] = useState(false);
+  const [giftOpen, setGiftOpen] = useState(false);
   // إن تعذّر تحميل صورة الغلاف نعرض تدرّج الهوية بدل مساحة رمادية فارغة
   const [failedCover, setFailedCover] = useState<string | null>(null);
   // عمق الغلاف (Parallax): يتحرك الغلاف بنصف سرعة التمرير ويتكبّر عند السحب للأسفل؛ يتوقف عند تقليل الحركة
@@ -146,6 +148,7 @@ export function ProfileView({ username, header }: { username: string; header?: R
                 title={p.following ? t("common.following") : p.followRequested ? t("common.requested") : t("common.follow")}
                 onPress={() => act(() => api(`/users/${p.id}/follow`, { method: p.following || p.followRequested ? "DELETE" : "POST" }))} />
               <Button small kind="secondary" icon="chat" title={t("profile.message")} style={{ flex: 1 }} onPress={message} />
+              {user && <Button testID="profile-gift" small kind="secondary" icon="gift" title={t("gifts.send")} accessibilityLabel={t("gifts.send")} onPress={() => setGiftOpen(true)} />}
             </Row>
             {p.friendStatus === "none" && <Button small kind="ghost" icon="users" title={t("profile.addFriend")} onPress={() => act(() => api(`/friends/${p.id}/request`, { method: "POST" }))} />}
             {p.friendStatus === "request_received" && <Button small kind="blue" title={t("games.accept")} onPress={() => act(() => api(`/friends/${p.id}/accept`, { method: "POST" }))} />}
@@ -156,6 +159,7 @@ export function ProfileView({ username, header }: { username: string; header?: R
         {p.canSeeContent && <View style={{ marginHorizontal: -S(2) }}><HighlightsRow author={{ id: p.id, username: p.username, displayName: p.displayName, avatarUrl: p.avatarUrl ?? null, verifiedType: p.verifiedType }} isSelf={self} /></View>}
         {p.canSeeContent && <View style={{ marginHorizontal: -S(2) }}><Tabs scroll value={tab} onChange={setTab} items={[{ key: "all", label: t("profile.tabAll") }, { key: "media", label: t("profile.tabMedia"), icon: "image" }, { key: "reel", label: t("profile.tabReels"), icon: "reels" }, { key: "reposts", label: t("profile.tabReposts"), icon: "repost" }, { key: "text", label: t("profile.tabText"), icon: "text" }]} /></View>}
       </View>
+      {giftOpen && <GiftPicker receiverId={p.id} receiverName={p.displayName} onClose={() => setGiftOpen(false)} />}
       <ActionSheet visible={menu === "main"} onClose={() => setMenu(null)} title={t("profile.options")} actions={menuActions} />
       <ActionSheet visible={menu === "report"} onClose={() => setMenu(null)} title={t("report.title")} actions={REPORT_REASONS.map((r) => ({ label: t(`report.reasons.${r}`), onPress: () => act(() => api("/reports", { body: { targetType: "user", targetId: p.id, reason: r } }), t("report.sent")) }))} />
     </View>

@@ -1,4 +1,5 @@
 import { memo, useEffect, useState } from "react";
+import { GiftPicker } from "./Gifts";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type LayoutChangeEvent, type StyleProp, type TextStyle } from "react-native";
 import { Image } from "expo-image";
 import { useVideoPlayer, VideoView } from "expo-video";
@@ -268,6 +269,7 @@ function PostBody({ post: initial, onRemoved, onAuthorHidden, showPinned, onRepo
   const { user } = useAuth();
   const toast = useToast();
   const [post, setPost] = useState<Post>(initial);
+  const [giftOpen, setGiftOpen] = useState(false);
   const [prevInitial, setPrevInitial] = useState(initial);
   if (prevInitial !== initial) { setPrevInitial(initial); setPost(initial); }
   const realId: string = post.postId ?? post.id;
@@ -335,6 +337,7 @@ function PostBody({ post: initial, onRemoved, onAuthorHidden, showPinned, onRepo
           <Action icon="repost" count={post.counts.reposts} on={post.viewer?.reposted} onPress={repost} label={t("feed.repost")} />
           <Action icon="eye" count={post.counts.views} label={t("feed.views")} />
           <Action icon="bookmark" on={post.viewer?.bookmarked} fill={post.viewer?.bookmarked} onPress={save} label={t("feed.save")} />
+          {user && a.id && user.id !== a.id && !sp && <Action icon="gift" onPress={() => setGiftOpen(true)} label={t("gifts.send")} />}
           <Action icon="share" count={post.counts.shares || undefined} onPress={menu.openShare} label={t("common.share")} />
         </Row>
       )}
@@ -353,6 +356,7 @@ function PostBody({ post: initial, onRemoved, onAuthorHidden, showPinned, onRepo
         </Appear>
       )}
       {menu.node}
+      {giftOpen && a.id && <GiftPicker receiverId={a.id} receiverName={a.displayName} postId={realId} onClose={() => setGiftOpen(false)} />}
       {editing && <EditPost post={post} onClose={() => setEditing(false)} onSaved={(p) => { setEditing(false); setPost({ ...post, body: p.body, visibility: p.visibility, allowComments: p.allowComments, allowDownload: p.allowDownload }); onEdited?.(p); toast(t("postMenu.updated")); }} />}
     </View>
   );

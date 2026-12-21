@@ -13,7 +13,7 @@ import { useAsync } from "../../lib/useAsync";
 import { useRtc } from "../../lib/useRtc";
 import { C, R, S, glow, hexA } from "../../lib/theme";
 import { ActionSheet, Avatar, Button, Card, Chip, Empty, ErrorState, Field, Header, IconButton, Loading, Notice, Row, Screen, Sheet, Txt, useToast, type SheetAction } from "../../components/ui";
-import { FloatUp, useFx } from "../../components/motion";
+import { FloatUp, useFx, type GiftEvent } from "../../components/motion";
 import { Icon } from "../../components/Icon";
 import { GiftPicker, giftIcon } from "../../components/Gifts";
 import { REACTIONS, ROOM_GAMES, RoomForm, type Card as UserCard, type Member, type RoomDetail, type RoomMe, type Snap } from "../../components/rooms";
@@ -21,7 +21,7 @@ import { GamePanel } from "../games/[id]";
 
 type Loc = { ar: string; en: string; fr: string };
 type Float = { k: number; emoji: string; x: number };
-type GiftEvt = { id: string; quantity: number; sender: UserCard; receiverId: string; gift: { iconUrl: string; name: Loc } };
+type GiftEvt = { id: string; quantity: number; sender: UserCard; receiverId: string; receiver?: { id: string; displayName: string } | null; gift: { iconUrl: string; name: Loc } };
 type Rtc = { url: string; token: string };
 
 /** شاشة الغرفة الصوتية: نفس سلوك الويب (المقاعد، رفع اليد، الإشراف، الهدايا، الألعاب) مع صوت LiveKit أصلي */
@@ -121,7 +121,8 @@ export default function RoomScreen() {
     const onGift = (p: GiftEvt & { roomId?: string }) => {
       const to = nameOf(p.receiverId);
       setGiftFeed((x) => [...x.slice(-3), { id: p.id, icon: p.gift.iconUrl, text: to ? `${p.sender.displayName} → ${to} · ${L(p.gift.name)} ×${p.quantity}` : `${p.sender.displayName} · ${L(p.gift.name)} ×${p.quantity}` }]);
-      fx.gift({ icon: giftIcon(p.gift.iconUrl), title: to ? `${p.sender.displayName} → ${to} ×${p.quantity}` : `${p.sender.displayName} · ${L(p.gift.name)} ×${p.quantity}` });
+      // المسرح المركزي: حركة SVGA + شريط المرسل/المستلم (الحدث نفسه لا يُعرض مرتين للمرسل)
+      fx.play({ ...(p as unknown as GiftEvent), receiver: p.receiver ?? (to ? { id: p.receiverId ?? "", displayName: to } : undefined) });
       setTimeout(() => setGiftFeed((x) => x.filter((g) => g.id !== p.id)), 6000);
     };
     // بعد انقطاع الاتصال: إعادة الاشتراك وتأكيد الحضور

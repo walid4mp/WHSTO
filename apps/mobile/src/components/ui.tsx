@@ -59,10 +59,10 @@ export function Button({ title, kind = "primary", loading, icon, style, small, d
   );
 }
 
-export function IconButton({ name, onPress, label, color, size = 22, fill, badge, filled, disabled }: { name: string; onPress?: () => void; label: string; color?: string; size?: number; fill?: boolean; badge?: number; filled?: boolean; disabled?: boolean }) {
+export function IconButton({ name, onPress, label, color, size = 22, fill, badge, filled, disabled, testID }: { name: string; onPress?: () => void; label: string; color?: string; size?: number; fill?: boolean; badge?: number; filled?: boolean; disabled?: boolean; testID?: string }) {
   const { rtl } = useI18n();
   return (
-    <Pressy onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }} hitSlop={6} scaleTo={0.86}
+    <Pressy testID={testID} onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }} hitSlop={6} scaleTo={0.86}
       pressedBg={[filled ? C.surface2 : hexA(C.surface3, 0), C.surface3]}
       style={[{ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", opacity: disabled ? 0.4 : 1 }, filled && { backgroundColor: C.surface2, borderWidth: 1, borderColor: C.border }]}>
       <Icon name={name} size={size} color={color ?? C.text} fill={fill} flip={rtl && (name === "arrow" || name === "send")} />
