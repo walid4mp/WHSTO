@@ -195,6 +195,11 @@ describe("الهدايا السينمائية: لوحة الإدارة", () => {
     expect(c.body.gift.diamondsValue).toBeGreaterThan(0);
     const e = await api("PATCH", `/admin/gifts/${id}`, { token: admin.token, body: { priceCoins: 800, soundUrl: "/v1/gift-assets/x.mp3" } });
     expect(e.body.gift.priceCoins).toBe(800);
+    // التعديل الجزئي لا يغيّر بقية الحقول (لا تفعيل ولا فقدان للحركة)
+    expect(e.body.gift).toMatchObject({ animFormat: "svga", fullscreen: true, rarity: "epic", category: "premium", sort: 5, active: true });
+    const off = await gift(10, { active: false, source: "voltkit", rarity: "legendary" });
+    const e2 = await api("PATCH", `/admin/gifts/${off.id}`, { token: admin.token, body: { priceCoins: 20 } });
+    expect(e2.body.gift).toMatchObject({ active: false, source: "voltkit", rarity: "legendary", animFormat: "svga", fullscreen: true });
     const g2 = await gift(10);
     expect((await api("PUT", "/admin/gifts/order", { token: admin.token, body: { ids: [g2.id, id] } })).status).toBe(200);
     const [r1] = await db.select().from(schema.gifts).where(eq(schema.gifts.id, id));

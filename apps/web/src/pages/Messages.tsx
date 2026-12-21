@@ -9,7 +9,10 @@ import { getSocket } from "../lib/realtime";
 import { Avatar, Empty, ErrorState, Loading, Modal, Tabs, UserLine, Verified, useAsync, useToast } from "../components/ui";
 import { Icon } from "../components/Icon";
 import { useCalls } from "../components/Calls";
-import { stagger } from "../components/motion";
+import { stagger, useFx, type GiftEvent } from "../components/motion";
+import GiftPicker from "../components/Gifts";
+import { giftAsset } from "../lib/svga";
+import { useLocalized } from "../lib/i18n";
 import { checkFile, isCancelled, uploadReady } from "../lib/uploads";
 import { convName, lastPreview, type Conv } from "../lib/chat";
 import { StoryThumb } from "../components/stories/Highlights";
@@ -17,6 +20,31 @@ import { StoryViewer, type StoryAuthor } from "../components/stories/StoryViewer
 import type { StoryData } from "../components/stories/StoryCanvas";
 
 type Msg = Record<string, any>;
+
+/** رسالة هدية داخل المحادثة؛ النقر يعيد تشغيل التأثير */
+function giftEventOf(m: Msg, members: Array<{ id: string; displayName: string; avatarUrl?: string | null }>, replay = false): GiftEvent | null {
+  const meta = m.meta;
+  if (!meta?.gift) return null;
+  const receiver = members.find((u) => u.id === meta.receiverId);
+  return { id: replay ? `replay:${crypto.randomUUID()}` : String(meta.giftTxId ?? m.id), gift: meta.gift, quantity: Number(meta.quantity ?? 1), coins: Number(meta.coins ?? 0), sender: m.sender, receiver: receiver ? { id: receiver.id, displayName: receiver.displayName, avatarUrl: receiver.avatarUrl } : undefined, receiverId: meta.receiverId };
+}
+function GiftBubble({ m, members, onReplay }: { m: Msg; members: Array<{ id: string; displayName: string }>; onReplay: () => void }) {
+  const { t } = useI18n();
+  const L = useLocalized();
+  const g = m.meta?.gift;
+  if (!g) return <span>{t("messages.preview.gift")}</span>;
+  const to = members.find((u) => u.id === m.meta.receiverId)?.displayName;
+  return (
+    <button type="button" className={`gift-msg r-${g.rarity ?? "common"}`} onClick={onReplay} title={t("gifts.replay")} data-testid="gift-msg">
+      <img src={giftAsset(g.iconUrl) ?? ""} alt="" width={64} height={64} />
+      <span className="stack-1" style={{ gap: 2 }}>
+        <b dir="auto">{L(g.name)} ×{Number(m.meta.quantity ?? 1)}</b>
+        {to && <span className="xs" dir="auto">{t("gifts.to", { name: to })}</span>}
+        <span className="xs row"><Icon name="play" size={12} /> {t("gifts.replay")}</span>
+      </span>
+    </button>
+  );
+}
 
 /** منشور مُشارك داخل المحادثة: معاينة (صورة، صاحب المنشور، الوصف) تفتح المنشور الأصلي؛ وما لم يعد متاحاً يظهر كذلك */
 /** قصة مُشارَكة أو ردّ على قصة: معاينة صغيرة تفتح القصة إن كانت ما تزال متاحة لك */
@@ -99,6 +127,10 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
   const body = useRef<HTMLDivElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const lastTyping = useRef(0);
+  const fx = useFx();
+  const [giftOpen, setGiftOpen] = useState(false);
+  const [giftTo, setGiftTo] = useState<{ id: string; displayName: string } | null>(null);
+  const membersRef = useRef<any[]>([]);
 
   const load = async (c: string | null) => {
     try {
@@ -110,7 +142,7 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
   useEffect(() => { setState("loading"); setMsgs([]); load(null); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const s = getSocket();
-    const onMsg = (m: Msg) => { if (m.conversationId !== id) return; setMsgs((x) => (x.some((y) => y.id === m.id) ? x : [...x, { ...m, mine: m.sender?.id === user?.id }])); setTimeout(() => body.current?.scrollTo({ top: 1e9, behavior: "smooth" }), 0); if (m.sender?.id !== user?.id) api(`/conversations/${id}/read`, { method: "POST" }).catch(() => {}); };
+    const onMsg = (m: Msg) => { if (m.conversationId !== id) return; if (m.kind === "gift") { const ev = giftEventOf(m, membersRef.current); if (ev) fx.play(ev); } setMsgs((x) => (x.some((y) => y.id === m.id) ? x : [...x, { ...m, mine: m.sender?.id === user?.id }])); setTimeout(() => body.current?.scrollTo({ top: 1e9, behavior: "smooth" }), 0); if (m.sender?.id !== user?.id) api(`/conversations/${id}/read`, { method: "POST" }).catch(() => {}); };
     const onTyping = (p: { conversationId: string; typing: boolean }) => { if (p.conversationId === id) { setTyping(p.typing); if (p.typing) setTimeout(() => setTyping(false), 4000); } };
     const onUpd = (m: Msg) => setMsgs((x) => x.map((y) => (y.id === m.id ? { ...y, ...m, mine: y.mine } : y)));
     const onDel = (m: Msg) => setMsgs((x) => x.map((y) => (y.id === m.id ? { ...y, deleted: true, body: null, media: null } : y)));
@@ -154,6 +186,8 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
   const del = async (m: Msg) => { try { await api(`/messages/${m.id}`, { method: "DELETE", query: { for: "everyone" } }); setMsgs((x) => x.map((y) => (y.id === m.id ? { ...y, deleted: true, body: null, media: null } : y))); } catch (e) { toast(errorText(e, t)); } };
   const c = conv.data?.conversation;
   const others = c?.members?.filter((m: any) => m.id !== user?.id) ?? [];
+  membersRef.current = c?.members ?? [];
+  const openGift = () => { if (others.length === 1) setGiftTo(others[0]); else setGiftOpen(true); };
   return (
     <section className="thread">
       <header className="thread-head">
@@ -175,7 +209,8 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
               {m.sticker && <img src={m.sticker.url} alt="" width={96} height={96} />}
               {m.kind === "post_share" && <SharedPostCard p={m.post} />}
               {(m.kind === "story_share" || m.kind === "story_reply") && <SharedStoryCard st={m.story} reply={m.kind === "story_reply"} />}
-              {m.body && <span dir="auto">{m.body}</span>}
+              {m.kind === "gift" && <GiftBubble m={m} members={c?.members ?? []} onReplay={() => { const ev = giftEventOf(m, c?.members ?? [], true); if (ev) fx.play(ev); }} />}
+              {m.body && m.kind !== "gift" && <span dir="auto">{m.body}</span>}
             </>}
             <div className="meta row">{timeAgo(m.createdAt, t)}{m.editedAt && ` · ${t("messages.edited")}`}{m.mine && !m.deleted && <button onClick={() => del(m)} style={{ background: "none", border: 0, color: "inherit", cursor: "pointer", padding: 0, marginInlineStart: 6 }} aria-label={t("common.delete")}>×</button>}</div>
           </div>))}
@@ -198,10 +233,19 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
         <div className="composer">
           <input ref={file} type="file" hidden onChange={(e) => { void sendFile(e.target.files?.[0]); e.target.value = ""; }} />
           <button className="icon-btn" onClick={() => file.current?.click()} disabled={!!upl && upl.state !== "error"} aria-label={t("feed.addMedia")}><Icon name="image" /></button>
+          {others.length > 0 && <button className="icon-btn" onClick={openGift} aria-label={t("gifts.send")} title={t("gifts.send")} data-testid="chat-gift"><Icon name="gift" /></button>}
           <textarea className="textarea" rows={1} placeholder={t("messages.typeMessage")} value={text} maxLength={4000} onChange={(e) => onType(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && text.trim()) { e.preventDefault(); send(); } }} dir="auto" aria-label={t("messages.typeMessage")} />
           <button className="btn btn-primary" style={{ width: 44, padding: 0 }} disabled={!text.trim()} onClick={() => send()} aria-label={t("common.send")}><Icon name="send" size={18} /></button>
         </div>
       </div>
+      {giftOpen && (
+        <Modal title={t("gifts.send")} onClose={() => setGiftOpen(false)}>
+          <div className="stack-1">
+            {others.map((u: any) => <button key={u.id} className="row-2 card" style={{ padding: 8 }} onClick={() => { setGiftOpen(false); setGiftTo(u); }}><Avatar src={u.avatarUrl} name={u.displayName} size={36} /><b className="ellipsis">{u.displayName}</b></button>)}
+          </div>
+        </Modal>
+      )}
+      {giftTo && <GiftPicker receiverId={giftTo.id} receiverName={giftTo.displayName} conversationId={id} onClose={() => setGiftTo(null)} />}
     </section>
   );
 }

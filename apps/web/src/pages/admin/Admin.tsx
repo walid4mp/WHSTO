@@ -8,9 +8,10 @@ import { fmtDate, fmtMoney, fmtNum } from "../../lib/format";
 import { Async, Empty, ErrorState, Field, Loading, Modal, Tabs, UserLine, useAsync, useToast } from "../../components/ui";
 import { Icon } from "../../components/Icon";
 import { Brand } from "../../components/Layout";
-import { Head, useReason, type Loc, type Perm, type UC } from "./shared";
+import { Head, useReason, type Perm, type UC } from "./shared";
 import GamesAdmin from "./GamesAdmin";
 import PerksAdmin, { UserPerksPanel } from "./PerksAdmin";
+import GiftsAdmin from "./GiftsAdmin";
 
 const ROLES = ["super_admin", "admin", "moderator", "support", "finance_manager", "ads_manager", "verification_manager", "content_manager"];
 
@@ -275,75 +276,6 @@ function RtcAdmin({ can }: { can: (p: Perm) => boolean }) {
   );
 }
 
-const RARITIES = ["common", "rare", "epic", "legendary"];
-type AGift = { id: string; slug: string; name: Loc; category: string; priceCoins: number; diamondsValue: number; iconUrl: string; rarity: string; active: boolean; sort: number; sends30d: number; quantity30d: number; coins30d: number };
-/** كتالوج الهدايا: الأسعار والتفعيل والإضافة، مع استخدام كل هدية في آخر 30 يوماً */
-function GiftsAdmin() {
-  const { t, locale } = useI18n();
-  const L = useLocalized();
-  const toast = useToast();
-  const s = useAsync(() => api<{ items: AGift[] }>("/admin/gifts"), []);
-  const [edit, setEdit] = useState<AGift | "new" | null>(null);
-  const toggle = async (g: AGift) => { try { await api(`/admin/gifts/${g.id}`, { method: "PATCH", body: { active: !g.active } }); s.reload(); } catch (x) { toast(errorText(x, t)); } };
-  return (
-    <>
-      <Head title={t("admin.gifts")}><button className="btn btn-primary btn-sm" onClick={() => setEdit("new")}><Icon name="plus" size={16} /> {t("admin.giftNew")}</button></Head>
-      <Async s={s}>{(d) => d.items.length === 0 ? <Empty icon="gift" title={t("common.empty")} /> : (
-        <div className="table-wrap"><table className="table"><thead><tr><th>{t("admin.gifts")}</th><th>{t("admin.priceCoins")}</th><th>{t("admin.rarity")}</th><th>{t("admin.sends30")}</th><th>{t("common.status")}</th><th /></tr></thead>
-          <tbody>{d.items.map((g) => (
-            <tr key={g.id}>
-              <td><div className="row-2"><img src={g.iconUrl} alt="" width={32} height={32} /><div><b>{L(g.name)}</b><div className="xs faint">{g.slug}</div></div></div></td>
-              <td>{fmtNum(g.priceCoins, locale)}</td>
-              <td className="small">{RARITIES.includes(g.rarity) ? t(`admin.rarities.${g.rarity}`) : g.rarity}</td>
-              <td className="small">{fmtNum(g.sends30d, locale)} · <Icon name="coin" size={13} /> {fmtNum(g.coins30d, locale)}</td>
-              <td>{g.active ? <span className="badge badge-success">{t("admin.activeTag")}</span> : <span className="badge">{t("admin.inactive")}</span>}</td>
-              <td><div className="row"><button className="btn btn-ghost btn-sm" onClick={() => setEdit(g)}>{t("common.edit")}</button><button className="btn btn-sm" onClick={() => toggle(g)}>{g.active ? t("admin.deactivate") : t("admin.activate")}</button></div></td>
-            </tr>
-          ))}</tbody></table></div>
-      )}</Async>
-      {edit && <GiftForm gift={edit === "new" ? null : edit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); s.reload(); }} />}
-    </>
-  );
-}
-
-function GiftForm({ gift, onClose, onSaved }: { gift: AGift | null; onClose: () => void; onSaved: () => void }) {
-  const { t } = useI18n();
-  const [f, setF] = useState({ slug: gift?.slug ?? "", ar: gift?.name.ar ?? "", en: gift?.name.en ?? "", fr: gift?.name.fr ?? "", priceCoins: String(gift?.priceCoins ?? 10), iconUrl: gift?.iconUrl ?? "/assets/gifts/", rarity: gift?.rarity ?? "common", sort: String(gift?.sort ?? 0) });
-  const [err, setErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF((x) => ({ ...x, [k]: e.target.value }));
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const priceCoins = Number(f.priceCoins), sort = Number(f.sort);
-    if (!f.ar.trim() || !f.en.trim() || !f.fr.trim() || !f.iconUrl.trim() || !(priceCoins >= 1) || (!gift && !/^[a-z0-9_-]{2,48}$/.test(f.slug))) return setErr(t("common.required"));
-    setBusy(true); setErr(null);
-    const body = { name: { ar: f.ar.trim(), en: f.en.trim(), fr: f.fr.trim() }, priceCoins, iconUrl: f.iconUrl.trim(), rarity: f.rarity, sort: Number.isFinite(sort) ? sort : 0 };
-    try {
-      if (gift) await api(`/admin/gifts/${gift.id}`, { method: "PATCH", body });
-      else await api("/admin/gifts", { body: { ...body, slug: f.slug, active: false } }); // تُنشأ معطّلة حتى يراجعها المشرف ويفعّلها
-      onSaved();
-    } catch (x) { setErr(errorText(x, t)); setBusy(false); }
-  };
-  return (
-    <Modal title={gift ? t("common.edit") : t("admin.giftNew")} onClose={onClose}>
-      <form className="stack" onSubmit={submit}>
-        {!gift && <Field label={t("admin.slug")}><input className="input" dir="ltr" value={f.slug} onChange={set("slug")} maxLength={48} autoFocus /></Field>}
-        <div className="grid-3">
-          <Field label="العربية"><input className="input" value={f.ar} onChange={set("ar")} maxLength={40} /></Field>
-          <Field label="English"><input className="input" dir="ltr" value={f.en} onChange={set("en")} maxLength={40} /></Field>
-          <Field label="Français"><input className="input" dir="ltr" value={f.fr} onChange={set("fr")} maxLength={40} /></Field>
-        </div>
-        <div className="grid-3">
-          <Field label={t("admin.priceCoins")}><input className="input" type="number" min={1} value={f.priceCoins} onChange={set("priceCoins")} /></Field>
-          <Field label={t("admin.rarity")}><select className="input" value={f.rarity} onChange={set("rarity")}>{RARITIES.map((r) => <option key={r} value={r}>{t(`admin.rarities.${r}`)}</option>)}</select></Field>
-          <Field label={t("admin.sortOrder")}><input className="input" type="number" value={f.sort} onChange={set("sort")} /></Field>
-        </div>
-        <Field label={t("admin.iconUrl")} error={err}><input className="input" dir="ltr" value={f.iconUrl} onChange={set("iconUrl")} maxLength={500} /></Field>
-        <button className="btn btn-primary btn-block" disabled={busy}>{busy ? t("common.loading") : t("common.save")}</button>
-      </form>
-    </Modal>
-  );
-}
 
 function Finance({ can }: { can: (p: Perm) => boolean }) {
   const { t, locale } = useI18n();

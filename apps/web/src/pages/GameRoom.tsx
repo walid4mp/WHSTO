@@ -16,6 +16,8 @@ import { MOD_PERMS, loadGames, type Card, type MatchView, type ModPerm, type Roo
 import { Async, Avatar, Empty, ErrorState, Field, Loading, Modal, Tabs, useAsync, useToast } from "../components/ui";
 import { Icon } from "../components/Icon";
 import GiftPicker, { type Gift } from "../components/Gifts";
+import { useFx, type GiftEvent } from "../components/motion";
+import { giftAsset } from "../lib/svga";
 import { MatchBoard, useMatch } from "../components/games/MatchBoard";
 import { Countdown, JoinByCode, RoomSettingsFields, UserSearch } from "../components/games/RoomBits";
 
@@ -285,6 +287,7 @@ function SubstituteModal({ ctx, seat, v, onClose }: { ctx: Ctx; seat: number; v:
 function EffectsLayer({ ctx }: { ctx: Ctx }) {
   const { t } = useI18n();
   const toast = useToast();
+  const fx = useFx();
   const [items, setItems] = useState<Array<{ key: number; emoji?: string; icon?: string; x: number; label?: string }>>([]);
   useEffect(() => {
     const so = getSocket();
@@ -294,7 +297,8 @@ function EffectsLayer({ ctx }: { ctx: Ctx }) {
       window.setTimeout(() => setItems((x) => x.filter((i) => i.key !== key)), 2600);
     };
     const onEmoji = (p: { emoji: string }) => add({ emoji: p.emoji });
-    const onGift = (p: { gift: { iconUrl: string; name: { ar: string } }; quantity: number; sender: Card }) => add({ icon: p.gift.iconUrl, label: `${p.sender?.displayName ?? ""} ×${p.quantity}` });
+    // الهدية تمر بالمسرح المركزي (حركة SVGA + شريط المرسل/المستلم) مثل البث والغرف الصوتية
+    const onGift = (p: GiftEvent) => fx.play(p);
     so?.on("groom:emoji", onEmoji);
     so?.on("groom:gift", onGift);
     return () => { so?.off("groom:emoji", onEmoji); so?.off("groom:gift", onGift); };
@@ -492,7 +496,7 @@ function ChatPanel({ ctx }: { ctx: Ctx }) {
     if (m.kind === "emoji") return <span style={{ fontSize: 28 }}>{m.body}</span>;
     if (m.kind === "gift") {
       const g = gifts.get(m.body ?? "");
-      return <span className="row-2">{g && <img src={g.iconUrl} alt="" width={28} height={28} />}<span>{t("gr.giftMsg", { gift: g ? L(g.name) : m.body ?? "", n: Number(m.data.quantity ?? 1), to: ctx.names.get(String(m.data.receiverId)) ?? "…" })}</span></span>;
+      return <span className="row-2">{g && <img src={giftAsset(g.iconUrl) ?? ""} alt="" width={28} height={28} />}<span>{t("gr.giftMsg", { gift: g ? L(g.name) : m.body ?? "", n: Number(m.data.quantity ?? 1), to: ctx.names.get(String(m.data.receiverId)) ?? "…" })}</span></span>;
     }
     return <span style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{m.body}</span>;
   };

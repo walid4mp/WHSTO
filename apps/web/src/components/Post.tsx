@@ -10,6 +10,7 @@ import { Avatar, Verified, useToast } from "./ui";
 import { Burst, stagger, useAppearOnce, useDoubleTap } from "./motion";
 import { isReduced } from "../lib/motion";
 import { isPureRepost, usePostMenu } from "./PostMenu";
+import GiftPicker from "./Gifts";
 
 export type Post = Record<string, any>;
 type MediaItem = { id: string; kind: string; status: string; urls: Record<string, string>; width?: number | null; height?: number | null; alt?: string | null };
@@ -202,6 +203,7 @@ function PostBody({ post: initial, onRemoved, onAuthorHidden, showPinned, onRepo
   // قفزة أيقونة الإجراء عند تبديله، وانفجار جزيئات عند الإعجاب
   const [pops, setPops] = useState<Record<string, { k: number; on: boolean }>>({});
   const [burst, setBurst] = useState(0);
+  const [gifting, setGifting] = useState(false);
   const bump = (name: string, on: boolean) => setPops((p) => ({ ...p, [name]: { k: (p[name]?.k ?? 0) + 1, on } }));
   const popIcon = (name: string, icon: ReactNode) => { const p = pops[name]; return <span key={p?.k ?? 0} className={p ? (p.on ? "pop-in" : "pop-out") : undefined} style={{ display: "inline-grid" }}>{icon}</span>; };
 
@@ -274,7 +276,9 @@ function PostBody({ post: initial, onRemoved, onAuthorHidden, showPinned, onRepo
         <span className="act" aria-label={t("feed.views")}><Icon name="eye" size={20} />{fmtNum(post.counts.views, locale)}</span>
         <button className={`act ${post.viewer?.bookmarked ? "on" : ""}`} onClick={save} aria-pressed={!!post.viewer?.bookmarked} aria-label={t("feed.save")}>{popIcon("save", <Icon name="bookmark" fill={post.viewer?.bookmarked} size={20} />)}</button>
         <button className="act" onClick={menu.openShare} aria-label={t("common.share")} aria-haspopup="dialog"><Icon name="share" size={20} />{shares > 0 && fmtNum(shares, locale)}</button>
+        {user && a.id && user.id !== a.id && !post.advertiser && <button className="act" onClick={() => setGifting(true)} aria-label={t("gifts.send")} title={t("gifts.send")} data-testid="post-gift"><Icon name="gift" size={20} /></button>}
       </footer>}
+      {gifting && <GiftPicker receiverId={a.id} receiverName={a.displayName} postId={realId} onClose={() => setGifting(false)} />}
       {menu.node}
     </article>
   );

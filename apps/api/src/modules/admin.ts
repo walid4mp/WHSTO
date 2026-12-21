@@ -347,7 +347,9 @@ export default async function adminRoutes(app: FastifyInstance) {
   });
   app.patch("/admin/gifts/:id", { preHandler: requirePermission("gifts.manage") }, async (req) => {
     const { id } = parse(idParam, req.params);
-    const b = parse(zGift.partial(), req.body);
+    // الحقول غير المرسلة تبقى كما هي: لا نطبّق القيم الافتراضية في التعديل الجزئي (وإلا فُعّلت الهدية أو فقدت حركتها)
+    const sent = new Set(Object.keys((req.body ?? {}) as object));
+    const b = Object.fromEntries(Object.entries(parse(zGift.partial(), req.body)).filter(([k]) => sent.has(k))) as Partial<z.infer<typeof zGift>>;
     const [before] = await db.select().from(schema.gifts).where(eq(schema.gifts.id, id));
     if (!before) throw notFound();
     checkGift({ animFormat: b.animFormat ?? before.animFormat, animationUrl: b.animationUrl !== undefined ? b.animationUrl : before.animationUrl, iconUrl: b.iconUrl });

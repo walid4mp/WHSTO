@@ -81,6 +81,7 @@ export const ICON_PATHS: Record<string, string> = {
   info: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 8h.01",
   arrow: "M15 18l-6-6 6-6",
   download: "M12 3v12M7 10l5 5 5-5M4 19h16",
+  upload: "M12 16V4M7 9l5-5 5 5M4 20h16",
   trash: "M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14",
   play: "M7 4l13 8-13 8z",
   pause: "M7 4h3v16H7zM14 4h3v16h-3z",

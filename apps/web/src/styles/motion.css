@@ -234,3 +234,39 @@
 :root[data-motion="reduced"] .reel-side-btn:active .like-ic, :root[data-motion="reduced"] .reel-side-btn:active > svg { transform: none; }
 :root[data-motion="reduced"] :is(.grid-link img, .gallery-dots i, .reel-progress i) { transition: none; }
 :root[data-motion="reduced"] .grid-link:hover img { transform: none; filter: none; }
+
+/* ───────────── مسرح الهدايا السينمائي ───────────── */
+.gift-stage { position: fixed; inset: 0; z-index: 95; display: grid; place-items: center; pointer-events: none; }
+.gift-stage .gift-canvas { width: min(72vmin, 460px); height: min(72vmin, 460px); }
+.gift-stage.full { background: radial-gradient(ellipse at center, rgba(14,8,28,.35), rgba(8,4,18,.78)); animation: gstage-in 260ms var(--ease-out) both; }
+.gift-stage.full .gift-canvas { width: min(100vw, 100vh * 0.5714); height: min(100vh, 175vw); }
+.gift-stage.r-mythic.full { background: radial-gradient(ellipse at center, rgba(60,20,90,.45), rgba(6,2,14,.88)); }
+.gift-stage-tools { position: absolute; inset-block-start: max(16px, env(safe-area-inset-top)); inset-inline-end: 16px; display: flex; gap: 8px; pointer-events: auto; }
+.gift-stage-tools .icon-btn, .gift-stage-tools .chip { background: rgba(18,12,30,.72); color: #fff; border: 1px solid rgba(255,255,255,.18); }
+@keyframes gstage-in { from { opacity: 0; } }
+.gift-banners { position: fixed; z-index: 96; inset-inline-start: 12px; inset-block-start: 30%; display: grid; gap: 8px; pointer-events: none; max-width: min(360px, calc(100vw - 24px)); }
+.gift-banner { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; border-radius: var(--r-full); color: #fff;
+  background: linear-gradient(90deg, rgba(118,82,214,.92), rgba(40,22,72,.82)); border: 1px solid rgba(255,255,255,.16); box-shadow: 0 8px 24px rgba(0,0,0,.28); animation: gb-in 360ms var(--ease-out) both; }
+[dir="rtl"] .gift-banner { background: linear-gradient(270deg, rgba(118,82,214,.92), rgba(40,22,72,.82)); }
+.gift-banner .gb-text { display: grid; min-width: 0; line-height: 1.2; }
+.gift-banner .gb-icon { object-fit: contain; filter: drop-shadow(0 2px 6px rgba(0,0,0,.4)); }
+.gift-banner .gb-count { font-weight: 900; font-size: 22px; color: #FFE3A0; font-style: italic; text-shadow: 0 2px 0 rgba(0,0,0,.35); animation: gb-pop 300ms var(--ease-out) both; }
+.gift-banner.rare { border-color: rgba(245,184,61,.75); }
+.gift-banner.r-legendary { background: linear-gradient(90deg, rgba(196,134,24,.95), rgba(72,34,10,.85)); }
+.gift-banner.r-mythic { background: linear-gradient(90deg, rgba(170,40,160,.95), rgba(40,10,70,.88)); box-shadow: 0 0 22px rgba(220,90,255,.45); }
+@keyframes gb-in { from { opacity: 0; transform: translateX(calc(var(--dir, 1) * -40px)); } }
+[dir="rtl"] .gift-banners { --dir: -1; }
+@keyframes gb-pop { 0% { transform: scale(1.8); opacity: 0; } 60% { transform: scale(.9); opacity: 1; } }
+:root[data-motion="reduced"] .gift-banner, :root[data-motion="reduced"] .gift-banner .gb-count, :root[data-motion="reduced"] .gift-stage.full { animation: none; }
+.gift-cats { flex-wrap: nowrap; overflow-x: auto; gap: 6px; padding-bottom: 2px; scrollbar-width: none; }
+.gift-tile { position: relative; }
+.gift-tile.r-legendary { border-color: rgba(245,184,61,.6); }
+.gift-tile.r-mythic { border-color: rgba(206,90,255,.7); box-shadow: 0 0 14px rgba(206,90,255,.25); }
+.gift-rarity { position: absolute; inset-block-start: 4px; inset-inline-end: 4px; font-size: 10px; font-weight: 800; padding: 1px 6px; border-radius: var(--r-full); background: #6A44C9; color: #fff; }
+.gift-rarity.r-legendary { background: linear-gradient(90deg, #E0A526, #B9721A); }
+.gift-rarity.r-mythic { background: linear-gradient(90deg, #C43BCB, #6A2BD9); }
+.gift-preview { display: grid; place-items: center; height: 200px; border-radius: var(--r-lg); background: radial-gradient(closest-side, rgba(118,82,214,.28), transparent); }
+.gift-preview canvas { width: 200px; height: 200px; }
+.gift-msg { display: flex; align-items: center; gap: 10px; background: linear-gradient(135deg, rgba(118,82,214,.25), rgba(245,184,61,.18)); border: 1px solid rgba(245,184,61,.45); border-radius: 14px; padding: 8px 12px 8px 8px; color: inherit; cursor: pointer; text-align: start; }
+.gift-msg img { object-fit: contain; }
+.gift-msg.r-mythic { border-color: rgba(206,90,255,.7); }
