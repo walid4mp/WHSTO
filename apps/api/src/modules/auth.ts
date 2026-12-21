@@ -52,7 +52,7 @@ export function publicSelf(u: typeof U.$inferSelect) {
     bio: u.bio, avatarUrl: u.avatarUrl, coverUrl: u.coverUrl, website: u.website, location: u.location, showProfileViews: u.showProfileViews, locale: u.locale,
     emailVerified: !!u.emailVerifiedAt, phoneVerified: !!u.phoneVerifiedAt, totpEnabled: u.totpEnabled,
     isPrivate: u.isPrivate, verifiedType: u.verifiedType, adminRole: u.adminRole, isVip: u.isVip,
-    xp: u.xp, level: u.level, followerCount: u.followerCount, followingCount: u.followingCount,
+    xp: u.xp, level: u.level, followerCount: u.followerCount + (u.followerBoost ?? 0), followingCount: u.followingCount,
     postCount: u.postCount, birthDate: u.birthDate, createdAt: u.createdAt, hasPassword: !!u.passwordHash,
   };
 }

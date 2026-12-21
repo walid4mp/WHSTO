@@ -117,7 +117,10 @@ export async function processMedia(id: string) {
       const probe = await ffprobe(src);
       const out = `${dir}/audio.m4a`;
       await run("ffmpeg", ["-y", "-i", src, "-vn", "-c:a", "aac", "-b:a", "96k", abs(out)]);
-      await finish({ audio: out }, { durationMs: Math.round(Number(probe.format.duration ?? 0) * 1000) });
+      // تسجيلات المتصفح (webm من MediaRecorder) بلا مدة في الترويسة: نقيس الملف الناتج بدلها
+      let sec = Number(probe.format.duration);
+      if (!Number.isFinite(sec) || sec <= 0) sec = Number((await ffprobe(abs(out))).format.duration);
+      await finish({ audio: out }, { durationMs: Number.isFinite(sec) && sec > 0 ? Math.round(sec * 1000) : null });
     } else {
       await finish({ file: m.storageKey });
     }

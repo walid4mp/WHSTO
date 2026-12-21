@@ -13,12 +13,14 @@ export const PERMISSIONS = [
   "promotions.review", "ads.view", "ads.manage", "ads.review",
   "ai.view", "ai.manage",
   "site.manage", "flags.manage", "audit.view", "announcements.manage",
+  "stats.adjust",
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
 const ROLE_PERMS: Record<string, readonly Permission[]> = {
   super_admin: PERMISSIONS,
-  admin: PERMISSIONS.filter((p) => p !== "users.roles"),
+  // تعديل الأرقام المعروضة (مشاهدات/متابعون) للمدير العام وحده
+  admin: PERMISSIONS.filter((p) => p !== "users.roles" && p !== "stats.adjust"),
   moderator: ["dashboard.view", "users.view", "users.ban", "content.view", "content.moderate", "reports.handle", "live.monitor", "live.moderate", "games.monitor", "games.manage"],
   support: ["dashboard.view", "users.view", "content.view", "reports.handle", "finance.view", "verification.view"],
   finance_manager: ["dashboard.view", "users.view", "finance.view", "finance.manage", "finance.refund", "payouts.manage", "gifts.manage", "audit.view"],

@@ -45,7 +45,7 @@ export async function hydratePosts(rows: PostRow[], viewerId: string | null, ext
         options: opts.filter((o) => o.postId === r.id).sort((a, b) => a.position - b.position).map((o) => ({ id: o.id, text: o.text, votes: o.voteCount })),
         myVotes: myVotes.filter((v) => v.postId === r.id).map((v) => v.optionId),
       } : null,
-      counts: { likes: r.likeCount, comments: r.commentCount, reposts: r.repostCount, saves: r.saveCount, shares: r.shareCount, views: r.viewCount },
+      counts: { likes: r.likeCount, comments: r.commentCount, reposts: r.repostCount, saves: r.saveCount, shares: r.shareCount, views: r.viewCount + (r.viewBoost ?? 0) },
       viewer: { reaction: myReacts.find((x) => x.targetId === r.id)?.type ?? null, bookmarked: myMarks.some((x) => x.postId === r.id), reposted: myReposts.some((x) => x.id === r.id), follow: myFollows.find((f) => f.id === r.authorId)?.status ?? null },
       allowComments: r.allowComments, allowDownload: r.allowDownload, audioTitle: r.audioTitle, captionsVtt: r.captionsVtt,
       location: r.location, isSensitive: r.isSensitive, communityId: r.communityId,

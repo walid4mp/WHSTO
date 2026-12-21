@@ -120,6 +120,13 @@
       "when": 1797565439538,
       "tag": "0016_gifts_cinematic",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797864017180,
+      "tag": "0017_messaging_boosts",
+      "breakpoints": true
     }
   ]
 }

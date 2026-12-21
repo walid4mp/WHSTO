@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { MESSAGE_TONES, RINGTONES } from "../lib/tones.js";
 import { z } from "zod";
 import { and, desc, eq, gt, ilike, inArray, lt, ne, notInArray, or, sql } from "drizzle-orm";
 import { db, schema } from "../db/index.js";
@@ -57,7 +58,7 @@ async function profileView(u: typeof U.$inferSelect, viewerId: string | null) {
     profileViews: own || u.showProfileViews ? u.profileViews : null,
     ...(own ? { showProfileViews: u.showProfileViews, perks: perkSum } : {}),
     website: u.website, verifiedType: u.verifiedType, isVip: u.isVip, isPrivate: u.isPrivate, level: u.level, xp: u.xp,
-    followerCount: u.followerCount, followingCount: u.followingCount, postCount: u.postCount, createdAt: u.createdAt,
+    followerCount: u.followerCount + (u.followerBoost ?? 0), followingCount: u.followingCount, postCount: u.postCount, createdAt: u.createdAt,
     online: settings?.showOnline !== false ? isOnline(u.id) : null,
     lastSeenAt: settings?.showLastSeen !== false ? u.lastSeenAt : null,
     relationship: partner ? { partner, since: love!.since } : null,
@@ -202,6 +203,7 @@ export default async function userRoutes(app: FastifyInstance) {
       messagesFrom: z.enum(["everyone", "following", "friends", "none"]), personalization: z.boolean(),
       sensitiveContentFilter: z.boolean(), shareFriendActivity: z.boolean(), adPersonalization: z.boolean(),
       notificationPrefs: z.record(z.string(), z.boolean()), interests: z.array(z.string().max(32)).max(30),
+      ringtone: z.enum(RINGTONES), messageTone: z.enum(MESSAGE_TONES), vibrate: z.boolean(),
     }).partial(), req.body);
     const [s] = await db.update(schema.userSettings).set({ ...b, updatedAt: new Date() }).where(eq(schema.userSettings.userId, me(req).id)).returning();
     return { settings: s };

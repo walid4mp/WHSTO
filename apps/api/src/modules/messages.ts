@@ -1,3 +1,4 @@
+import { MESSAGE_TONES } from "../lib/tones.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { and, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
@@ -132,6 +133,11 @@ export async function sendMessage(conversationId: string, senderId: string, inpu
     const [m] = await db.select().from(schema.media).where(eq(schema.media.id, input.mediaId));
     if (!m || (m.ownerId !== senderId && !input.forwardedFromId)) throw badRequest("invalid_media");
     if (m.status === "failed") throw badRequest("media_failed");
+    // الرسالة الصوتية يجب أن تحمل ملفاً صوتياً فعلاً؛ ومدتها من الخادم لا من العميل
+    if (input.meta?.voice) {
+      if (m.kind !== "audio") throw badRequest("audio_required");
+      input = { ...input, meta: { ...input.meta, durationMs: m.durationMs ?? 0 } };
+    }
   }
   if (input.stickerId) {
     const [st] = await db.select({ packId: schema.stickers.packId, premium: schema.stickerPacks.isPremium }).from(schema.stickers).innerJoin(schema.stickerPacks, eq(schema.stickerPacks.id, schema.stickers.packId)).where(eq(schema.stickers.id, input.stickerId));
@@ -160,12 +166,15 @@ export async function sendMessage(conversationId: string, senderId: string, inpu
   await db.update(CV).set({ lastMessageAt: now }).where(eq(CV.id, conversationId));
   await db.update(CM).set({ archived: false }).where(and(eq(CM.conversationId, conversationId), ne(CM.userId, senderId), eq(CM.archived, true)));
   await db.update(CM).set({ lastReadAt: now }).where(and(eq(CM.conversationId, conversationId), eq(CM.userId, senderId)));
+  // تنبيه المستلم: كتم المحادثة ونغمتها الخاصة لكل عضو (ليشغّل العميل النغمة الصحيحة أو يصمت)
+  const prefs = await db.select({ userId: CM.userId, muted: CM.mutedUntil, tone: CM.tone }).from(CM).where(eq(CM.conversationId, conversationId));
   for (const uid of members) {
     const [h] = await hydrateMessages([msg], uid);
-    emitToUser(uid, "message:new", h);
+    const p = prefs.find((x) => x.userId === uid);
+    const muted = !!p?.muted && p.muted > now;
+    emitToUser(uid, "message:new", uid === senderId ? h : { ...h, alert: { muted, tone: p?.tone ?? null } });
     if (uid !== senderId && !isOnline(uid)) {
-      const [mm] = await db.select({ muted: CM.mutedUntil }).from(CM).where(and(eq(CM.conversationId, conversationId), eq(CM.userId, uid)));
-      if (!mm?.muted || mm.muted < now) await notify({ userId: uid, type: "message", actorId: senderId, entityType: "conversation", entityId: conversationId, data: { preview: kind === "text" ? input.body?.slice(0, 80) : kind } });
+      if (!muted) await notify({ userId: uid, type: "message", actorId: senderId, entityType: "conversation", entityId: conversationId, data: { preview: kind === "text" ? input.body?.slice(0, 80) : kind } });
     }
   }
   return (await hydrateMessages([msg], senderId))[0];
@@ -239,7 +248,7 @@ export default async function messageRoutes(app: FastifyInstance) {
       SELECT c.id, c.type, c.title, c.avatar_url AS "avatarUrl", c.theme, c.last_message_at AS "lastMessageAt", c.disappearing_seconds AS "disappearingSeconds",
         cm.pinned, cm.archived, cm.muted_until AS "mutedUntil", cm.is_request AS "isRequest",
         (SELECT count(*)::int FROM messages m WHERE m.conversation_id = c.id AND m.sender_id <> ${uid} AND m.deleted_at IS NULL AND m.created_at > coalesce(cm.last_read_at, 'epoch')) AS unread,
-        (SELECT json_build_object('id', m.id, 'kind', m.kind, 'body', CASE WHEN m.deleted_at IS NULL THEN left(m.body, 120) END, 'senderId', m.sender_id, 'createdAt', m.created_at)
+        (SELECT json_build_object('id', m.id, 'kind', m.kind, 'body', CASE WHEN m.deleted_at IS NULL THEN left(m.body, 120) END, 'senderId', m.sender_id, 'createdAt', m.created_at, 'deleted', m.deleted_at IS NOT NULL, 'voice', coalesce((m.meta->>'voice')::boolean, false), 'durationMs', (m.meta->>'durationMs')::int)
           FROM messages m WHERE m.conversation_id = c.id AND NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.message_id = m.id AND h.user_id = ${uid}) ORDER BY m.created_at DESC LIMIT 1) AS "lastMessage",
         (SELECT json_agg(json_build_object('id', u.id, 'username', u.username, 'displayName', u.display_name, 'avatarUrl', u.avatar_url, 'verifiedType', u.verified_type))
           FROM conversation_members om JOIN users u ON u.id = om.user_id WHERE om.conversation_id = c.id AND om.user_id <> ${uid} AND om.left_at IS NULL) AS members
@@ -258,7 +267,13 @@ export default async function messageRoutes(app: FastifyInstance) {
     const members = await db.select({ ...userCard, role: CM.role, lastReadAt: CM.lastReadAt }).from(CM).innerJoin(schema.users, eq(schema.users.id, CM.userId)).where(and(eq(CM.conversationId, id), isNull(CM.leftAt)));
     // إيصالات القراءة تحترم إعدادات الخصوصية
     const settings = await db.select({ userId: schema.userSettings.userId, rr: schema.userSettings.readReceipts }).from(schema.userSettings).where(inArray(schema.userSettings.userId, members.map((m) => m.id)));
-    return { conversation: { ...c, directKey: undefined, me: mine, members: members.map((m) => ({ ...m, online: isOnline(m.id), lastReadAt: settings.find((s) => s.userId === m.id)?.rr === false ? null : m.lastReadAt })) } };
+    // خلفية صورة خاصة: رابط موقّع مؤقت لصاحبها فقط
+    let backgroundUrl: string | null = null;
+    if (mine.background?.startsWith("media:")) {
+      const [bm] = await db.select().from(schema.media).where(eq(schema.media.id, mine.background.slice(6)));
+      if (bm?.status === "ready") { const v = mediaView(bm); backgroundUrl = v.urls.lg ?? v.urls.md ?? Object.values(v.urls)[0] ?? null; }
+    }
+    return { conversation: { ...c, directKey: undefined, me: { ...mine, backgroundUrl }, members: members.map((m) => ({ ...m, online: isOnline(m.id), lastReadAt: settings.find((s) => s.userId === m.id)?.rr === false ? null : m.lastReadAt })) } };
   });
 
   app.patch("/conversations/:id", { preHandler: requireAuth }, async (req) => {
@@ -276,8 +291,17 @@ export default async function messageRoutes(app: FastifyInstance) {
 
   app.patch("/conversations/:id/me", { preHandler: requireAuth }, async (req) => {
     const { id } = parse(idParam, req.params);
-    const b = parse(z.object({ archived: z.boolean(), pinned: z.boolean(), mutedUntil: z.string().datetime().nullable(), acceptRequest: z.literal(true) }).partial(), req.body);
+    const b = parse(z.object({
+      archived: z.boolean(), pinned: z.boolean(), mutedUntil: z.string().datetime().nullable(), acceptRequest: z.literal(true),
+      // خلفية خاصة بك لهذه المحادثة: معرف جاهز (preset:/color:/gradient:) أو صورة مرفوعة من وسائطك
+      background: z.string().max(300).regex(/^(preset|color|gradient|anim):[a-z0-9#,_-]{1,120}$|^media:[0-9a-f-]{36}$/).nullable(),
+      tone: z.enum(MESSAGE_TONES).nullable(),
+    }).partial(), req.body);
     await requireMember(id, me(req).id);
+    if (b.background?.startsWith("media:")) {
+      const [m] = await db.select({ o: schema.media.ownerId, k: schema.media.kind }).from(schema.media).where(eq(schema.media.id, b.background.slice(6)));
+      if (!m || m.o !== me(req).id || m.k !== "image") throw badRequest("invalid_media");
+    }
     const { acceptRequest, mutedUntil, ...rest } = b;
     await db.update(CM).set({ ...rest, ...(mutedUntil !== undefined ? { mutedUntil: mutedUntil ? new Date(mutedUntil) : null } : {}), ...(acceptRequest ? { isRequest: false } : {}) })
       .where(and(eq(CM.conversationId, id), eq(CM.userId, me(req).id)));
@@ -346,12 +370,19 @@ export default async function messageRoutes(app: FastifyInstance) {
       kind: z.enum(["text", "image", "video", "audio", "file", "sticker", "gif"]).optional(), body: z.string().max(4000).optional(),
       mediaId: z.string().uuid().optional(), stickerId: z.string().uuid().optional(), replyToId: z.string().uuid().optional(),
       clientId: z.string().max(64).optional(), gifUrl: z.string().url().max(500).optional(),
+      /** رسالة صوتية: موجة مختصرة (حتى 64 قيمة 0..100) لعرضها دون تحميل الملف */
+      waveform: z.array(z.number().int().min(0).max(100)).max(64).optional(),
     }), req.body);
     if (b.kind === "gif") {
       if (!b.gifUrl || !/^https:\/\/(media\d?\.giphy\.com|media\.tenor\.com)\//.test(b.gifUrl)) throw badRequest("invalid_gif");
       return { message: await sendMessage(id, me(req).id, { kind: "gif", meta: { gifUrl: b.gifUrl }, clientId: b.clientId, replyToId: b.replyToId }) };
     }
-    return { message: await sendMessage(id, me(req).id, b) };
+    const { waveform, ...rest } = b;
+    if (waveform) {
+      if (b.kind !== "audio" || !b.mediaId) throw badRequest("invalid_voice");
+      return { message: await sendMessage(id, me(req).id, { ...rest, meta: { voice: true, waveform } }) };
+    }
+    return { message: await sendMessage(id, me(req).id, rest) };
   });
 
   app.post("/conversations/:id/read", { preHandler: requireAuth }, async (req) => {
@@ -404,7 +435,7 @@ export default async function messageRoutes(app: FastifyInstance) {
     const m = await ownMessage(id, me(req).id);
     if (m.deletedAt || m.kind === "system") throw badRequest("cannot_forward");
     const out = [];
-    for (const c of conversationIds) out.push(await sendMessage(c, me(req).id, { kind: m.kind, body: m.body ?? undefined, mediaId: m.mediaId ?? undefined, stickerId: m.stickerId ?? undefined, forwardedFromId: m.id, meta: m.kind === "gif" || m.kind === "post_share" ? m.meta : {} }));
+    for (const c of conversationIds) out.push(await sendMessage(c, me(req).id, { kind: m.kind, body: m.body ?? undefined, mediaId: m.mediaId ?? undefined, stickerId: m.stickerId ?? undefined, forwardedFromId: m.id, meta: m.kind === "gif" || m.kind === "post_share" ? m.meta : (m.meta as { voice?: boolean } | null)?.voice ? { voice: true, waveform: (m.meta as { waveform?: number[] }).waveform ?? [] } : {} }));
     return { messages: out };
   });
   app.post("/messages/:id/react", { preHandler: requireVerified }, async (req) => {

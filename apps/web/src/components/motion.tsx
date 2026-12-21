@@ -1,5 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { isReduced, useMotion } from "../lib/motion";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useMotion } from "../lib/motion";
 
 /**
  * عناصر الحركة المشتركة للموقع — مقابل apps/mobile/src/components/motion.tsx.
@@ -56,39 +56,8 @@ export function useDoubleTap(onDouble: (e: React.PointerEvent) => void, enabled 
   }, [onDouble, enabled]);
 }
 
-/* ───────────── تأثير الهدايا (طبقة عامة فوق الصفحات) ───────────── */
-export type GiftFx = { icon?: string; emoji?: string; title?: string };
-function GiftSplash({ fx, onDone }: { fx: GiftFx; onDone: () => void }) {
-  // نفس توقيت التطبيق: 2150ms، أو 1850ms تلاشياً بسيطاً عند الحركة المخففة
-  useEffect(() => { const t = setTimeout(onDone, isReduced() ? 1850 : 2150); return () => clearTimeout(t); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  return (
-    <div className="gift-splash" data-testid="gift-splash" aria-hidden="true">
-      <div className="gs-body">
-        <div className="gs-stage">
-          <Burst trigger={1} color="var(--gold)" count={12} size={7} radius={104} />
-          {fx.icon ? <img src={fx.icon} alt="" /> : <span className="gs-emoji">{fx.emoji ?? "🎁"}</span>}
-        </div>
-        {fx.title && <div className="gs-title" dir="auto">{fx.title}</div>}
-      </div>
-    </div>
-  );
-}
-const FxCtx = createContext<{ gift: (fx: GiftFx) => void }>({ gift: () => {} });
-/** طابور تأثيرات الهدايا: واحدة تلو الأخرى، وبحد أقصى 4 منتظرة حتى لا تغرق الشاشة في البث المزدحم */
-export function FxProvider({ children }: { children: ReactNode }) {
-  const [queue, setQueue] = useState<Array<GiftFx & { k: number }>>([]);
-  const n = useRef(0);
-  const gift = useCallback((fx: GiftFx) => setQueue((q) => (q.length >= 4 ? q : [...q, { ...fx, k: ++n.current }])), []);
-  const value = useMemo(() => ({ gift }), [gift]);
-  const cur = queue[0];
-  return (
-    <FxCtx.Provider value={value}>
-      {children}
-      {cur && <GiftSplash key={cur.k} fx={cur} onDone={() => setQueue((q) => q.slice(1))} />}
-    </FxCtx.Provider>
-  );
-}
-export const useFx = () => useContext(FxCtx);
+/* ───────────── تأثير الهدايا: المسرح المركزي في components/gifts/GiftStage ───────────── */
+export { FxProvider, useFx, type GiftFx, type GiftEvent, type GiftInfo } from "./gifts/GiftStage";
 
 /**
  * Parallax للغلاف في المتصفحات التي لا تدعم animation-timeline (مثل Firefox):

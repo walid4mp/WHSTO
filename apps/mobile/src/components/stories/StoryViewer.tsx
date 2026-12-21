@@ -314,7 +314,7 @@ export function StoryViewer({ groups: initial, start, startStory, onClose, onCha
       {panel === "settings" && <StorySettingsSheet story={s} onClose={() => setPanel(null)} onSaved={(p) => { setGroups((gs) => gs.map((x, i) => (i === gi ? { ...x, stories: x.stories.map((y) => (y.id === s.id ? { ...y, ...p } : y)) } : x))); onChanged?.(); }} />}
       {panel === "highlight" && <AddToHighlight storyId={s.id} onClose={() => setPanel(null)} />}
       {panel === "share" && <ShareSheet storyId={s.id} onClose={() => setPanel(null)} />}
-      {panel === "gift" && <GiftPicker receiverId={g.author.id} storyId={s.id} onClose={() => setPanel(null)} />}
+      {panel === "gift" && <GiftPicker receiverId={g.author.id} receiverName={g.author.displayName} storyId={s.id} onClose={() => setPanel(null)} />}
       {typeof panel === "object" && panel !== null && <QuestionSheet storyId={s.id} index={panel.question} prompt={(s.stickers?.[panel.question] as { prompt?: string })?.prompt ?? ""} onClose={() => setPanel(null)} />}
     </View>
   );

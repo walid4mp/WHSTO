@@ -16,7 +16,7 @@ import { useAsync } from "../../lib/useAsync";
 import { useRtc, type RtcPeer } from "../../lib/useRtc";
 import { C, FONT, G, R, S } from "../../lib/theme";
 import { ActionSheet, Avatar, Button, Empty, ErrorState, Field, Gradient, Loading, Row, Sheet, Txt, useToast, type SheetAction } from "../../components/ui";
-import { FloatUp, useFx } from "../../components/motion";
+import { FloatUp, useFx, type GiftEvent } from "../../components/motion";
 import { Icon } from "../../components/Icon";
 import { GiftPicker, giftIcon } from "../../components/Gifts";
 import { RoundBtn } from "../../components/Calls";
@@ -122,7 +122,7 @@ export default function LiveScreen() {
     const onG = (p: GiftEvt) => {
       setGiftFeed((x) => [...x.slice(-3), { id: p.id, icon: p.gift.iconUrl, text: `${p.sender.displayName} · ${L(p.gift.name)} ×${p.quantity}` }]);
       // تأثير الهدية الكبير وسط الشاشة لكل الحاضرين (يصل الحدث للمرسل أيضاً فلا يُعرض مرتين)
-      fx.gift({ icon: giftIcon(p.gift.iconUrl), title: `${p.sender.displayName} · ${L(p.gift.name)} ×${p.quantity}` });
+      fx.play(p as unknown as GiftEvent);
       setTimeout(() => setGiftFeed((x) => x.filter((g) => g.id !== p.id)), 6000);
     };
     // تغيّر الأدوار: دعوة ضيف، إنهاء ظهوره (الخادم يقطع اتصاله كناشر فيعود مشاهداً)، تعيين مشرف، حظر
@@ -344,7 +344,7 @@ export default function LiveScreen() {
         </KeyboardAvoidingView>
       )}
 
-      {sheet === "gift" && <GiftPicker receiverId={live.hostId} liveId={live.id} onClose={() => setSheet(null)} />}
+      {sheet === "gift" && <GiftPicker receiverId={live.hostId} receiverName={live.host?.displayName} liveId={live.id} onClose={() => setSheet(null)} />}
       {sheet === "viewers" && <ViewersSheet people={people} onClose={() => setSheet(null)} onPick={(v) => { setSheet(null); setTimeout(() => setTarget(v), Platform.OS === "ios" ? 350 : 0); }} roleLabel={(r) => (r === "invited" ? t("live.guestInvited") : roleLabel(r))} />}
       {sheet === "invite" && <InviteSheet onClose={() => setSheet(null)} onInvite={(uid) => member(uid, "invite_private", t("live.inviteSent"))} />}
       <ActionSheet visible={!!target} onClose={() => setTarget(null)} title={target?.displayName} actions={viewerActions} />

@@ -1,5 +1,11 @@
 /** أيقونات خطية أصلية لـ WHSTO (‏24×24، سماكة 1.8) — مشتركة بين الويب والجوال */
 export const ICON_PATHS: Record<string, string> = {
+  copy: "M9 9h11v11H9zM5 15H4V4h11v1",
+  reply: "M10 7L4 12l6 5M4 12h10a6 6 0 0 1 6 6v1",
+  forward: "M14 7l6 5-6 5M20 12H10a6 6 0 0 0-6 6v1",
+  archive: "M3 4h18v4H3zM5 8v12h14V8M10 12h4",
+  "bell-off": "M3 3l18 18M17 17H4l2-3V10a6 6 0 0 1 .7-2.8M9.5 4.5A6 6 0 0 1 18 10v4M10 20a2 2 0 0 0 4 0",
+  "check-double": "M2 12l5 5L17 7M12 16l1 1L23 7",
   refresh: "M20 11a8 8 0 0 0-14.6-4.5M4 4v4h4M4 13a8 8 0 0 0 14.6 4.5M20 20v-4h-4",
   edit: "M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16zM13.5 6.5l4 4",
   pin: "M9 4h6l-1 5 4 4H6l4-4zM12 13v8",
@@ -81,6 +87,7 @@ export const ICON_PATHS: Record<string, string> = {
   info: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 8h.01",
   arrow: "M15 18l-6-6 6-6",
   download: "M12 3v12M7 10l5 5 5-5M4 19h16",
+  upload: "M12 16V4M7 9l5-5 5 5M4 20h16",
   trash: "M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14",
   play: "M7 4l13 8-13 8z",
   pause: "M7 4h3v16H7zM14 4h3v16h-3z",

@@ -13,6 +13,7 @@ import { checkFile, uploadReady } from "../lib/uploads";
 import { Aurora, stagger, useParallaxFallback } from "../components/motion";
 import { AnimatedAvatar, ProfileBackground, type ProfileBg } from "../components/ProfileDecor";
 import { ProfileDecorEditor } from "../components/ProfileDecorEditor";
+import GiftPicker from "../components/Gifts";
 
 type P = Record<string, any>;
 type Tab = "all" | "media" | "reel" | "reposts" | "text";
@@ -92,6 +93,7 @@ export default function Profile() {
   const [edit, setEdit] = useState(false);
   const [tab, setTab] = useState<Tab>("all");
   const [reporting, setReporting] = useState(false);
+  const [gifting, setGifting] = useState(false);
   if (s.loading && !s.data) return <main className="page"><Loading lines={2} /></main>;
   if (s.error) return <main className="page">{s.error instanceof ApiError && s.error.status === 404 ? <Empty icon="user" title={t("profile.notFound")} /> : <ErrorState error={s.error} onRetry={s.reload} />}</main>;
   const p = s.data!.profile;
@@ -113,6 +115,7 @@ export default function Profile() {
                 <button className={`btn ${p.following || p.followRequested ? "btn-ghost" : "btn-primary"}`} onClick={() => act(() => api(`/users/${p.id}/follow`, { method: p.following || p.followRequested ? "DELETE" : "POST" }))}>
                   {p.following ? t("common.following") : p.followRequested ? t("common.requested") : t("common.follow")}</button>
                 <button className="btn btn-ghost" onClick={message}><Icon name="chat" size={18} />{t("profile.message")}</button>
+                <button className="btn btn-ghost" onClick={() => (user ? setGifting(true) : nav("/login"))} aria-label={t("gifts.send")} title={t("gifts.send")} data-testid="profile-gift"><Icon name="gift" size={18} /></button>
                 {p.friendStatus === "none" && <button className="btn btn-ghost" onClick={() => act(() => api(`/friends/${p.id}/request`, { method: "POST" }))}>{t("profile.addFriend")}</button>}
                 {p.friendStatus === "request_received" && <button className="btn btn-blue" onClick={() => act(() => api(`/friends/${p.id}/accept`, { method: "POST" }))}>{t("games.accept")}</button>}
                 {p.friendStatus === "request_sent" && <span className="badge">{t("profile.friendRequested")}</span>}
@@ -150,6 +153,7 @@ export default function Profile() {
       {edit && <EditProfile p={p} onClose={() => setEdit(false)} onSaved={s.reload} />}
       {reporting && <ActionSheet title={t("report.title")} onClose={() => setReporting(false)}
         actions={USER_REPORT_REASONS.map((r) => ({ label: t(`report.reasons.${r}`), onSelect: () => { void api("/reports", { body: { targetType: "user", targetId: p.id, reason: r } }).then(() => toast(t("report.sent")), (e) => toast(errorText(e, t))); } }))} />}
+      {gifting && <GiftPicker receiverId={p.id} receiverName={p.displayName} onClose={() => setGifting(false)} />}
     </main>
   );
 }

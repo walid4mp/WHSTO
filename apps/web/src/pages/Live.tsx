@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { giftAsset } from "../lib/svga";
+import type { GiftEvent } from "../components/gifts/GiftStage";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -133,9 +135,9 @@ export function LiveWatch() {
     const onE = () => { setEnded(true); setRtc(null); };
     const onA = (p: { text: string | null }) => setAnnouncement(p.text);
     const onG = (p: { id: string; quantity: number; sender: Host; gift: { iconUrl: string; name: { ar: string; en: string; fr: string } } }) => {
-      setGiftFeed((x) => [...x.slice(-4), { id: p.id, icon: p.gift.iconUrl, text: `${p.sender.displayName} · ${L(p.gift.name)} ×${p.quantity}` }]);
+      setGiftFeed((x) => [...x.slice(-4), { id: p.id, icon: giftAsset(p.gift.iconUrl) ?? "", text: `${p.sender.displayName} · ${L(p.gift.name)} ×${p.quantity}` }]);
       setTimeout(() => setGiftFeed((x) => x.filter((g) => g.id !== p.id)), 6000);
-      fx.gift({ icon: p.gift.iconUrl, title: `${p.sender.displayName} · ${L(p.gift.name)} ×${p.quantity}` });
+      fx.play(p as unknown as GiftEvent);
     };
     // تغيّر الأدوار: دعوة ضيف، إنهاء ظهوره، تعيين مشرف، حظر
     const onM = (p: { userId: string; role: string }) => {

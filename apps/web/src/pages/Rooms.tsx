@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { giftAsset } from "../lib/svga";
+import type { GiftEvent } from "../components/gifts/GiftStage";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -177,9 +179,9 @@ export function RoomView() {
     };
     const onGift = (p: { id: string; quantity: number; sender: Card; receiverId: string; gift: { iconUrl: string; name: { ar: string; en: string; fr: string } } }) => {
       const to = nameOf(p.receiverId);
-      setGiftFeed((x) => [...x.slice(-4), { id: p.id, icon: p.gift.iconUrl, text: to ? `${p.sender.displayName} → ${to} · ${L(p.gift.name)} ×${p.quantity}` : `${p.sender.displayName} · ${L(p.gift.name)} ×${p.quantity}` }]);
+      setGiftFeed((x) => [...x.slice(-4), { id: p.id, icon: giftAsset(p.gift.iconUrl) ?? "", text: to ? `${p.sender.displayName} → ${to} · ${L(p.gift.name)} ×${p.quantity}` : `${p.sender.displayName} · ${L(p.gift.name)} ×${p.quantity}` }]);
       setTimeout(() => setGiftFeed((x) => x.filter((g) => g.id !== p.id)), 6000);
-      fx.gift({ icon: p.gift.iconUrl, title: to ? `${p.sender.displayName} → ${to} ×${p.quantity}` : `${p.sender.displayName} · ${L(p.gift.name)} ×${p.quantity}` });
+      fx.play(p as unknown as GiftEvent);
     };
     // بعد انقطاع الاتصال: إعادة الاشتراك وتأكيد الحضور
     const onReconnect = () => { so.emit("voice:subscribe", { roomId: id }); if (joinedRef.current) join(); };

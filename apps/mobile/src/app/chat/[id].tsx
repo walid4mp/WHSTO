@@ -19,10 +19,40 @@ import { convName } from "../../lib/chat";
 import { useCalls } from "../../components/Calls";
 import { C, R, S } from "../../lib/theme";
 import { StoryThumb } from "../../components/stories/Highlights";
+import { GiftPicker } from "../../components/Gifts";
+import { useFx, type GiftEvent } from "../../components/motion";
+import { giftAsset } from "../../lib/svga";
+import { Sheet } from "../../components/ui";
 import { viewerStore } from "../../components/stories/viewerStore";
 import type { StoryAuthor, StoryData } from "../../components/stories/model";
 
-type Msg = { id: string; conversationId: string; kind?: string; post?: SharedPost | null; story?: SharedStory | null; body: string | null; createdAt: string; editedAt?: string | null; deleted?: boolean; mine?: boolean; sender?: { id: string; displayName: string }; media?: { kind: string; urls: Record<string, string> } | null; sticker?: { url: string } | null; replyTo?: { body: string | null } | null };
+type Msg = { id: string; conversationId: string; kind?: string; post?: SharedPost | null; story?: SharedStory | null; body: string | null; createdAt: string; editedAt?: string | null; deleted?: boolean; mine?: boolean; media?: { kind: string; urls: Record<string, string> } | null; sticker?: { url: string } | null; replyTo?: { body: string | null } | null; meta?: Record<string, any> | null; sender?: { id: string; displayName: string; avatarUrl?: string | null } };
+
+type Member = { id: string; displayName: string; avatarUrl?: string | null };
+/** رسالة هدية → حدث للمسرح المركزي (المعرّف = رقم معاملة الهدية، فلا تُعرض مرتين) */
+function giftEventOf(m: Msg, members: Member[], replay = false): GiftEvent | null {
+  const meta = m.meta;
+  if (!meta?.gift) return null;
+  const receiver = members.find((u) => u.id === meta.receiverId);
+  const sender = members.find((u) => u.id === m.sender?.id) ?? m.sender;
+  return { id: replay ? `replay:${uuid()}` : String(meta.giftTxId ?? m.id), gift: meta.gift, quantity: Number(meta.quantity ?? 1), coins: Number(meta.coins ?? 0), sender: sender ? { id: sender.id, displayName: sender.displayName, avatarUrl: sender.avatarUrl } : undefined, receiver: receiver ? { id: receiver.id, displayName: receiver.displayName, avatarUrl: receiver.avatarUrl } : undefined, receiverId: meta.receiverId };
+}
+function GiftBubble({ m, members, onReplay }: { m: Msg; members: Member[]; onReplay: () => void }) {
+  const { t, locale } = useI18n();
+  const g = m.meta?.gift;
+  if (!g) return <Txt>{t("messages.preview.gift")}</Txt>;
+  const to = members.find((u) => u.id === m.meta?.receiverId)?.displayName;
+  return (
+    <Pressable testID="gift-msg" onPress={onReplay} accessibilityRole="button" accessibilityLabel={t("gifts.replay")} style={{ flexDirection: "row", alignItems: "center", gap: S(1) }}>
+      <Image source={{ uri: giftAsset(g.iconUrl) }} style={{ width: 60, height: 60 }} contentFit="contain" />
+      <View style={{ gap: 2, flexShrink: 1 }}>
+        <Txt variant="bold">{g.name?.[locale] ?? g.name?.en} ×{Number(m.meta?.quantity ?? 1)}</Txt>
+        {!!to && <Txt variant="small">{t("gifts.to", { name: to })}</Txt>}
+        <Row gap={0.5}><Icon name="play" size={12} color={C.gold} /><Txt variant="faint">{t("gifts.replay")}</Txt></Row>
+      </View>
+    </Pressable>
+  );
+}
 
 type SharedPost = { id: string; unavailable?: boolean; type?: string; body?: string; mediaCount?: number; author?: { displayName: string; username: string; avatarUrl: string | null; verifiedType?: string | null }; media?: { kind: string; urls: Record<string, string> }[] };
 
@@ -95,6 +125,10 @@ export default function Chat() {
   const { user } = useAuth();
   const toast = useToast();
   const calls = useCalls();
+  const fx = useFx();
+  const [giftTo, setGiftTo] = useState<Member | null>(null);
+  const [chooseGift, setChooseGift] = useState(false);
+  const membersRef = useRef<Member[]>([]);
   const conv = useAsync(() => api<{ conversation: any }>(`/conversations/${id}`), [id]);
   const [msgs, setMsgs] = useState<Msg[]>([]); // الأحدث أولاً (قائمة مقلوبة)
   const [cursor, setCursor] = useState<string | null>(null);
@@ -119,13 +153,18 @@ export default function Chat() {
   useEffect(() => { load(null); }, [load]); // الحالة تبدأ "loading"، وكل محادثة شاشة مستقلة
   useEffect(() => {
     const s = getSocket();
-    const onMsg = (m: Msg) => { if (m.conversationId !== id) return; setMsgs((x) => (x.some((y) => y.id === m.id) ? x : [{ ...m, mine: m.sender?.id === user?.id }, ...x])); if (m.sender?.id !== user?.id) markRead(); };
+    const onMsg = (m: Msg) => {
+      if (m.conversationId !== id) return;
+      // هدية من الطرف الآخر: تُعرض على المسرح فور وصولها (هدية المرسل نفسه عُرضت عند الإرسال)
+      if (m.kind === "gift" && m.sender?.id !== user?.id) { const ev = giftEventOf(m, membersRef.current); if (ev) fx.play(ev); }
+      setMsgs((x) => (x.some((y) => y.id === m.id) ? x : [{ ...m, mine: m.sender?.id === user?.id }, ...x])); if (m.sender?.id !== user?.id) markRead();
+    };
     const onTyping = (p: { conversationId: string; typing: boolean }) => { if (p.conversationId === id) { setTyping(p.typing); if (p.typing) setTimeout(() => setTyping(false), 4000); } };
     const onUpd = (m: Msg) => setMsgs((x) => x.map((y) => (y.id === m.id ? { ...y, ...m, mine: y.mine } : y)));
     const onDel = (m: Msg) => setMsgs((x) => x.map((y) => (y.id === m.id ? { ...y, deleted: true, body: null, media: null } : y)));
     s?.on("message:new", onMsg); s?.on("typing", onTyping); s?.on("message:updated", onUpd); s?.on("message:deleted", onDel);
     return () => { s?.off("message:new", onMsg); s?.off("typing", onTyping); s?.off("message:updated", onUpd); s?.off("message:deleted", onDel); };
-  }, [id, user?.id, markRead]);
+  }, [id, user?.id, markRead, fx]);
 
   const send = async (extra: Record<string, unknown> = {}): Promise<boolean> => {
     const draft = text, reply = replyTo;
@@ -175,6 +214,8 @@ export default function Chat() {
   const c = conv.data?.conversation;
   const others = c?.members?.filter((m: any) => m.id !== user?.id) ?? [];
   const title = c ? convName({ ...c, members: others }) : "";
+  membersRef.current = (c?.members ?? []) as Member[];
+  const openGift = () => { if (others.length === 1) setGiftTo(others[0]); else setChooseGift(true); };
   return (
     <Screen>
       <Row style={{ paddingHorizontal: S(1), height: 60, borderBottomWidth: 1, borderBottomColor: C.border }}>
@@ -207,9 +248,10 @@ export default function Chat() {
                     {m.media?.kind === "image" && <Image source={{ uri: abs(m.media.urls.md ?? m.media.urls.lg) }} style={{ width: 220, height: 220, borderRadius: R.md }} contentFit="cover" />}
                     {m.media?.kind === "video" && <View style={{ width: 240, borderRadius: R.md, overflow: "hidden" }}><VideoBlock m={{ id: m.id, kind: "video", status: "ready", urls: m.media.urls }} height={180} /></View>}
                     {m.sticker && <Image source={{ uri: abs(m.sticker.url) }} style={{ width: 96, height: 96 }} />}
+                    {m.kind === "gift" && <GiftBubble m={m} members={membersRef.current} onReplay={() => { const ev = giftEventOf(m, membersRef.current, true); if (ev) fx.play(ev); }} />}
                     {m.kind === "post_share" && <SharedPostCard p={m.post} />}
                     {(m.kind === "story_share" || m.kind === "story_reply") && <SharedStoryCard st={m.story} reply={m.kind === "story_reply"} />}
-                    {!!m.body && <Txt>{m.body}</Txt>}
+                    {!!m.body && m.kind !== "gift" && <Txt>{m.body}</Txt>}
                   </>}
                   <Row gap={1}>
                     <Txt variant="faint" style={{ color: mine ? "#E8E0FF" : C.faint }}>{timeAgo(m.createdAt, t)}{m.editedAt ? ` · ${t("messages.edited")}` : ""}</Txt>
@@ -237,12 +279,23 @@ export default function Chat() {
           </Row>
         )}
         <Row style={{ padding: S(1), gap: S(1), borderTopWidth: 1, borderTopColor: C.border, backgroundColor: C.surface }}>
+          {others.length > 0 && <IconButton testID="chat-gift" name="gift" label={t("gifts.send")} color={C.gold} onPress={openGift} />}
           <IconButton name="image" label={t("feed.addMedia")} onPress={sendMedia} disabled={!!upl && upl.state !== "error"} />
           <TextInput value={text} onChangeText={onType} placeholder={t("messages.typeMessage")} placeholderTextColor={C.faint} multiline maxLength={4000} accessibilityLabel={t("messages.typeMessage")}
             style={{ flex: 1, minWidth: 0, maxHeight: 120, minHeight: 44, color: C.text, fontSize: 16, backgroundColor: C.surface2, borderRadius: R.lg, paddingHorizontal: S(2), paddingVertical: S(1.25), textAlign: rtl ? "right" : "left" }} />
           <IconButton name="send" label={t("common.send")} color={text.trim() ? C.purple : C.faint} onPress={() => send()} />
         </Row>
       </KeyboardAvoidingView>
+      {chooseGift && (
+        <Sheet title={t("gifts.send")} onClose={() => setChooseGift(false)}>
+          {others.map((u: Member) => (
+            <Pressable key={u.id} onPress={() => { setChooseGift(false); setGiftTo(u); }} accessibilityRole="button" style={{ paddingVertical: S(1) }}>
+              <Row><Avatar uri={u.avatarUrl} name={u.displayName} size={36} /><Txt variant="bold" style={{ flex: 1 }}>{u.displayName}</Txt><Icon name="gift" size={18} color={C.gold} /></Row>
+            </Pressable>
+          ))}
+        </Sheet>
+      )}
+      {giftTo && <GiftPicker receiverId={giftTo.id} receiverName={giftTo.displayName} conversationId={id} onClose={() => setGiftTo(null)} />}
     </Screen>
   );
 }

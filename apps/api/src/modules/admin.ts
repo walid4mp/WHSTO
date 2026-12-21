@@ -347,7 +347,9 @@ export default async function adminRoutes(app: FastifyInstance) {
   });
   app.patch("/admin/gifts/:id", { preHandler: requirePermission("gifts.manage") }, async (req) => {
     const { id } = parse(idParam, req.params);
-    const b = parse(zGift.partial(), req.body);
+    // الحقول غير المرسلة تبقى كما هي: لا نطبّق القيم الافتراضية في التعديل الجزئي (وإلا فُعّلت الهدية أو فقدت حركتها)
+    const sent = new Set(Object.keys((req.body ?? {}) as object));
+    const b = Object.fromEntries(Object.entries(parse(zGift.partial(), req.body)).filter(([k]) => sent.has(k))) as Partial<z.infer<typeof zGift>>;
     const [before] = await db.select().from(schema.gifts).where(eq(schema.gifts.id, id));
     if (!before) throw notFound();
     checkGift({ animFormat: b.animFormat ?? before.animFormat, animationUrl: b.animationUrl !== undefined ? b.animationUrl : before.animationUrl, iconUrl: b.iconUrl });
@@ -634,5 +636,48 @@ export default async function adminRoutes(app: FastifyInstance) {
       .orderBy(desc(A.id)).limit(101);
     const items = rows.slice(0, 100).map((r) => ({ ...r.a, id: Number(r.a.id), actor: r.actor }));
     return { items, nextBefore: rows.length > 100 ? items[items.length - 1].id : null, permissions: PERMISSIONS.length };
+  });
+
+  // ── تعديل الأرقام المعروضة (مدير عام فقط) ──
+  // الزيادة تُحفظ منفصلة (follower_boost / view_boost) وتُضاف عند العرض فقط: العدد الحقيقي لا يُمس،
+  // ولا تدخل في شروط صانع المحتوى أو الترتيب أو الإحصاءات. كل تعديل يُسجَّل في سجل التدقيق مع السبب، ويمكن التراجع عنه.
+  const BOOST = {
+    user: { table: U, col: U.followerBoost, real: U.followerCount, key: "followerBoost", label: "followers" },
+    post: { table: schema.posts, col: schema.posts.viewBoost, real: schema.posts.viewCount, key: "viewBoost", label: "views" },
+    story: { table: schema.stories, col: schema.stories.viewBoost, real: schema.stories.viewCount, key: "viewBoost", label: "views" },
+  } as const;
+  const boostTarget = z.object({ type: z.enum(["user", "post", "story"]), id: z.string().trim().min(1).max(80) });
+  async function findBoost(type: keyof typeof BOOST, ref: string) {
+    const b = BOOST[type];
+    // المستخدم بالمعرّف أو اسم المستخدم؛ المنشور/القصة بالمعرّف أو برابطهما
+    const idm = ref.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)?.[0];
+    const where = idm ? eq((b.table as typeof U).id, idm) : type === "user" ? eq(sql`lower(${U.username})`, ref.replace(/^@/, "").toLowerCase()) : undefined;
+    if (!where) throw badRequest("invalid_target");
+    const [row] = await db.select({ id: (b.table as typeof U).id, real: b.real, boost: b.col }).from(b.table as typeof U).where(where);
+    if (!row) throw notFound();
+    let title = "";
+    if (type === "user") { const [u] = await db.select({ n: U.username }).from(U).where(eq(U.id, row.id)); title = `@${u.n}`; }
+    else if (type === "post") { const [p] = await db.select({ b: schema.posts.body, t: schema.posts.type }).from(schema.posts).where(eq(schema.posts.id, row.id)); title = `${p.t}: ${(p.b ?? "").slice(0, 60)}`; }
+    else title = "story";
+    return { type, id: row.id, metric: b.label, real: row.real, boost: row.boost, shown: row.real + row.boost, title };
+  }
+  app.get("/admin/boosts/target", { preHandler: requirePermission("stats.adjust") }, async (req) => {
+    const q = parse(boostTarget, req.query);
+    return { target: await findBoost(q.type, q.id) };
+  });
+  app.post("/admin/boosts", { preHandler: requirePermission("stats.adjust"), config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (req) => {
+    const b = parse(boostTarget.extend({ mode: z.enum(["add", "set"]), value: z.number().int().min(-10_000_000).max(10_000_000), reason: z.string().trim().min(3).max(300) }), req.body);
+    const before = await findBoost(b.type, b.id);
+    const next = b.mode === "add" ? before.boost + b.value : b.value;
+    if (next < 0 || next > 100_000_000) throw badRequest("invalid_amount");
+    const t = BOOST[b.type];
+    await db.update(t.table as typeof U).set({ [t.key]: next } as Record<string, number>).where(eq((t.table as typeof U).id, before.id));
+    await adminAudit(req, "stats.adjust", b.type, before.id, { metric: before.metric, boost: next, shown: before.real + next, reason: b.reason }, { boost: before.boost, shown: before.shown });
+    return { target: await findBoost(b.type, before.id) };
+  });
+  app.get("/admin/boosts/log", { preHandler: requirePermission("stats.adjust") }, async () => {
+    const A = schema.auditLogs;
+    const rows = await db.select({ a: A, actor: { id: U.id, username: U.username } }).from(A).leftJoin(U, eq(U.id, A.actorId)).where(eq(A.action, "stats.adjust")).orderBy(desc(A.id)).limit(100);
+    return { items: rows.map((r) => ({ ...r.a, id: Number(r.a.id), actor: r.actor })) };
   });
 }

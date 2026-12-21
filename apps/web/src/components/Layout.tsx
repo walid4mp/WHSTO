@@ -8,6 +8,7 @@ import { Icon } from "./Icon";
 import { Avatar, Loading } from "./ui";
 import { CallProvider } from "./Calls";
 import { FxProvider } from "./motion";
+import { loadTonePrefs, playMessageTone, type MessageTone } from "../lib/tones";
 
 export function Brand() {
   return <Link to="/" className="brand"><img src="/brand/whsto-icon-64.png" alt="" width={36} height={36} /><span>WHSTO</span></Link>;
@@ -35,7 +36,12 @@ export default function Layout() {
     load();
     const s = getSocket();
     const onNotif = () => setUnread((u) => ({ ...u, notif: u.notif + 1 }));
-    const onMsg = () => load();
+    loadTonePrefs();
+    // تنبيه صوتي للرسائل الواردة: يحترم كتم المحادثة ونغمتها الخاصة (يرسلها الخادم لكل مستلم)
+    const onMsg = (m: { sender?: { id: string }; alert?: { muted: boolean; tone: MessageTone | null } }) => {
+      load();
+      if (m.alert && !m.alert.muted && m.sender?.id !== user.id) playMessageTone(m.alert.tone);
+    };
     s?.on("notification", onNotif); s?.on("message:new", onMsg);
     const iv = setInterval(load, 60_000);
     return () => { alive = false; clearInterval(iv); s?.off("notification", onNotif); s?.off("message:new", onMsg); };
