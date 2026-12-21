@@ -111,8 +111,10 @@ export function GiftStageProvider({ children, Splash }: { children: ReactNode; S
 
 function Banners({ banners }: { banners: Banner[] }) {
   const ins = useSafeAreaInsets();
+  const win = useWindowDimensions();
+  // أسفل الشاشة فوق شريط الكتابة، حتى لا تغطي رأس المحادثة أو أزرار الاتصال، وبعرض يناسب الهاتف
   return (
-    <View pointerEvents="none" style={{ position: "absolute", top: ins.top + 64, start: 8, gap: 6, maxWidth: 320 }} accessibilityLiveRegion="polite">
+    <View testID="gift-banners" pointerEvents="none" style={{ position: "absolute", bottom: ins.bottom + 140, start: 8, gap: 6, maxWidth: Math.min(360, win.width - 16) }} accessibilityLiveRegion="polite">
       {banners.map((b) => <GiftBanner key={b.key} b={b} />)}
     </View>
   );
@@ -165,7 +167,7 @@ function SvgaStage({ ev, onDone }: { ev: GiftEvent; onDone: () => void }) {
     }).catch(() => { if (!alive.current) return; clearTimeout(guard); setFailed(true); setTimeout(() => alive.current && onDone(), 1800); });
     return () => { alive.current = false; clearTimeout(guard); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const box = full ? { width: win.width, height: win.height - ins.top - ins.bottom } : { width: Math.min(win.width * 0.9, 420), height: win.height * 0.62 };
+  const box = full ? { width: win.width, height: win.height - ins.top - ins.bottom } : { width: Math.min(win.width * 0.88, 420), height: Math.min(win.height * 0.55, Math.min(win.width * 0.88, 420) * 1.25) };
   const name = ev.gift.name[locale as keyof Loc] ?? ev.gift.name.en;
   return (
     <View testID="gift-stage" style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center", backgroundColor: full ? "rgba(6,3,14,0.55)" : "transparent" }]} pointerEvents="box-none" accessibilityLabel={name}>

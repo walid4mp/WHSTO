@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Linking, Pressable, ScrollView, View } from "react-native";
 import { router } from "expo-router";
 import Constants from "expo-constants";
@@ -15,8 +15,10 @@ import { C, R, S } from "../lib/theme";
 import { useAppearance, type AppearancePref } from "../lib/appearance";
 import { useMotion, type MotionPref } from "../lib/motion";
 import { Pressy } from "../components/motion";
+import { Icon } from "../components/Icon";
+import { MESSAGE_TONES, RINGTONES, playSound, setTonePrefs, type MessageTone, type Ringtone } from "../lib/tones";
 
-type Settings = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean> };
+type Settings = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; ringtone?: Ringtone; messageTone?: MessageTone; vibrate?: boolean };
 type Sess = { id: string; deviceName: string | null; userAgent: string | null; lastUsedAt: string; current: boolean };
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -35,6 +37,44 @@ function Choice<T extends string>({ value, options, onChange }: { value: T; opti
         </Pressy>
       ))}
     </Row>
+  );
+}
+
+function PreviewBtn({ on, disabled, onPress }: { on: boolean; disabled?: boolean; onPress: () => void }) {
+  const { t } = useI18n();
+  return (
+    <Pressable disabled={disabled} onPress={onPress} accessibilityRole="button" accessibilityLabel={on ? t("chat.stopTone") : t("chat.previewTone")} hitSlop={8}
+      style={{ flexDirection: "row", alignItems: "center", gap: 6, marginHorizontal: S(1.5), opacity: disabled ? 0.4 : 1 }}>
+      <Icon name={on ? "pause" : "play"} size={16} color={C.violet} /><Txt variant="small" style={{ color: C.violet }}>{on ? t("chat.stopTone") : t("chat.previewTone")}</Txt>
+    </Pressable>
+  );
+}
+/** الأصوات والاهتزاز: نغمة المكالمات، نغمة الرسائل، والاهتزاز، مع معاينة قبل الحفظ (تُحفظ في الحساب وتتبعك على كل أجهزتك) */
+function SoundPrefs({ v, save }: { v: Settings; save: (p: Partial<Settings>) => void }) {
+  const { t } = useI18n();
+  const ring = v.ringtone ?? "whsto", tone = v.messageTone ?? "pop";
+  const [playing, setPlaying] = useState<string | null>(null);
+  const h = useRef<{ stop: () => void } | null>(null);
+  const stop = () => { h.current?.stop(); h.current = null; setPlaying(null); };
+  useEffect(() => () => h.current?.stop(), []);
+  const preview = (file: string) => {
+    if (playing === file) { stop(); return; }
+    stop();
+    h.current = playSound(file);
+    setPlaying(file);
+    setTimeout(() => setPlaying((p) => (p === file ? null : p)), 3500);
+  };
+  const set = (p: Partial<Settings>) => { setTonePrefs(p as never); save(p); };
+  return (
+    <View testID="sound-prefs">
+      <View style={{ paddingTop: S(1.5), paddingHorizontal: S(1.5) }}><Txt>{t("chat.ringtone")}</Txt></View>
+      <Choice<Ringtone> value={ring} options={RINGTONES.map((k) => ({ key: k, label: t(`chat.ring_${k}`) }))} onChange={(x) => set({ ringtone: x })} />
+      <PreviewBtn on={playing === `ring-${ring}`} disabled={ring === "silent"} onPress={() => preview(`ring-${ring}`)} />
+      <View style={{ paddingTop: S(1.5), paddingHorizontal: S(1.5) }}><Txt>{t("chat.messageTone")}</Txt></View>
+      <Choice<MessageTone> value={tone} options={MESSAGE_TONES.map((k) => ({ key: k, label: t(`chat.tone_${k}`) }))} onChange={(x) => set({ messageTone: x })} />
+      <PreviewBtn on={playing === `msg-${tone}`} disabled={tone === "none"} onPress={() => preview(`msg-${tone}`)} />
+      <Toggle label={t("chat.vibrate")} value={v.vibrate !== false} onChange={(x) => set({ vibrate: x })} />
+    </View>
   );
 }
 
@@ -115,6 +155,7 @@ export default function SettingsScreen() {
           <Section title={t("settings.notifications")}>
             {NOTIF_PREFS.map(({ category, label }) => <Toggle key={category} label={t(`settings.notif.${label}`)} value={v.notificationPrefs[category] !== false} onChange={(x) => save({ notificationPrefs: { ...v.notificationPrefs, [category]: x } })} />)}
           </Section>
+          <Section title={t("chat.sounds")}><SoundPrefs v={v} save={save} /></Section>
         </>}
         <Section title={t("settings.sessions")}>
           {sessions.loading && !sessions.data ? <Loading /> : sessions.error ? <ErrorState error={sessions.error} onRetry={sessions.reload} /> : sessions.data?.items.map((x) => (

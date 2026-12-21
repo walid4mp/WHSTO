@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { Animated, AppState, Easing, Modal, Pressable, Text, Vibration, View } from "react-native";
+import { Animated, AppState, Easing, Modal, Pressable, Text, View } from "react-native";
 import { router, usePathname } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
@@ -10,6 +10,7 @@ import { useI18n } from "../lib/i18n";
 import { getSocket, holdSocket } from "../lib/realtime";
 import { setSpeakerOutput } from "../lib/rtc";
 import { useRtc } from "../lib/useRtc";
+import { loadTonePrefs, playCallTone, playMessageTone, startRingback, startRingtone } from "../lib/tones";
 import { C, FONT, S, glow } from "../lib/theme";
 import { Avatar, Txt, useToast } from "./ui";
 import { Icon } from "./Icon";
@@ -156,6 +157,7 @@ export function CallProvider({ enabled, children }: { enabled: boolean; children
       setRinging((r) => (r?.callId === p.callId ? null : r));
       if (!mine(p.callId)) return;
       clear();
+      playCallTone(p.status === "declined" || p.status === "missed" ? "busy" : "end");
       toast(t(p.status === "declined" ? "calls.declined" : p.status === "missed" ? "calls.missed" : "calls.ended"));
     };
     const onJoined = (p: { callId: string; userId: string }) => {
@@ -177,20 +179,40 @@ export function CallProvider({ enabled, children }: { enabled: boolean; children
       loadCall(p.callId);
     };
     const onChange = (p: { callId: string }) => { if (mine(p.callId)) loadCall(p.callId); };
+    // تنبيه رسالة واردة والتطبيق مفتوح: نغمة المحادثة أو النغمة العامة، ولا شيء في محادثة مكتومة
+    const onMsg = (m: { sender?: { id: string }; alert?: { muted?: boolean; tone?: string | null } }) => {
+      if (!m.alert || m.alert.muted || m.sender?.id === myId || AppState.currentState !== "active") return;
+      playMessageTone(m.alert.tone as never);
+    };
+    so.on("message:new", onMsg);
     so.on("call:incoming", onIncoming); so.on("call:ended", onEnded); so.on("call:joined", onJoined);
     so.on("call:left", onLeft); so.on("call:declined", onChange); so.on("call:screen-share", onScreen);
     return () => {
+      so.off("message:new", onMsg);
       so.off("call:incoming", onIncoming); so.off("call:ended", onEnded); so.off("call:joined", onJoined);
       so.off("call:left", onLeft); so.off("call:declined", onChange); so.off("call:screen-share", onScreen);
     };
   }, [enabled, myId, loadCall, clear, t, toast]);
 
-  // اهتزاز متكرر طوال الرنين (نغمة الإشعار تأتي من إشعار الهاتف عند وصوله)
+  // رنين المكالمة الواردة بالنغمة المختارة في الإعدادات (مع الاهتزاز إن كان مفعلاً) حتى الرد أو الرفض.
+  // والتطبيق مغلق: يرن إشعار الهاتف نفسه.
+  useEffect(() => { if (enabled) loadTonePrefs(); }, [enabled]);
+  const ringingId = ringing?.callId;
   useEffect(() => {
-    if (!ringing) return;
-    Vibration.vibrate([0, 900, 1400], true);
-    return () => Vibration.cancel();
-  }, [ringing]);
+    if (!ringingId) return;
+    let h: { stop: () => void } | null = null, dead = false;
+    loadTonePrefs().finally(() => { if (!dead) h = startRingtone(); });
+    return () => { dead = true; h?.stop(); };
+  }, [ringingId]);
+  // نغمة انتظار للمتصل حتى يرد الطرف الآخر، ثم نغمة الاتصال
+  const waitingOut = !!active?.outgoing && call?.status === "ringing" && !parties.some((p) => p.id !== myId && p.state === "joined");
+  const wasWaiting = useRef(false);
+  useEffect(() => {
+    if (!waitingOut) { if (wasWaiting.current && activeRef.current) playCallTone("connect"); wasWaiting.current = false; return; }
+    wasWaiting.current = true;
+    const h = startRingback();
+    return () => h.stop();
+  }, [waitingOut]);
   // الشاشة لا تنطفئ أثناء المكالمة
   useEffect(() => {
     if (!active) return;
@@ -209,6 +231,7 @@ export function CallProvider({ enabled, children }: { enabled: boolean; children
     const a = activeRef.current;
     if (!a) return;
     clear();
+    playCallTone("end");
     await api(`/calls/${a.id}/leave`, { body: {} }).catch(() => {});
   }, [clear]);
   const join = useCallback(async (callId: string) => {

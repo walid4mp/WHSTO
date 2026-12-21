@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Pressable, ScrollView, View, useWindowDimensions } from "react-native";
 import { Image } from "expo-image";
 import { router } from "expo-router";
 import { fmtNum } from "@whsto/i18n";
@@ -30,6 +30,7 @@ const RARITY_TINT: Record<string, string> = { epic: C.violet, legendary: C.gold,
 /** معاينة حية صامتة للهدية المختارة (نفس مشغّل المسرح) */
 function GiftPreview({ g }: { g: Gift }) {
   const { t } = useI18n();
+  const win = useWindowDimensions();
   const { reduced } = useMotion();
   const [movie, setMovie] = useState<Prepared | null>(null);
   const [err, setErr] = useState(false);
@@ -43,8 +44,8 @@ function GiftPreview({ g }: { g: Gift }) {
   }, [g.id, on]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!on) return null;
   return (
-    <View testID="gift-preview" accessibilityLabel={t("gifts.preview")} style={{ height: 180, alignItems: "center", justifyContent: "center", borderRadius: R.md, backgroundColor: "rgba(18,12,30,0.6)" }}>
-      {err ? <Txt variant="muted">{t("gifts.loadFailed")}</Txt> : movie ? <SvgaView key={g.id} movie={movie} box={{ width: 280, height: 170 }} loop sound={false} /> : <Loading />}
+    <View testID="gift-preview" accessibilityLabel={t("gifts.preview")} style={{ height: 150, alignItems: "center", justifyContent: "center", borderRadius: R.md, backgroundColor: "rgba(18,12,30,0.6)" }}>
+      {err ? <Txt variant="muted">{t("gifts.loadFailed")}</Txt> : movie ? <SvgaView key={g.id} movie={movie} box={{ width: Math.min(280, win.width - 64), height: 140 }} loop sound={false} /> : <Loading />}
     </View>
   );
 }
@@ -97,11 +98,11 @@ export function GiftPicker({ receiverId, receiverName, liveId, postId, storyId, 
           {(gifts.data?.items ?? []).filter((g) => cat === "all" || g.category === cat).map((g, i) => {
             const on = sel?.id === g.id;
             return (
-              <Appear key={g.id} index={i} kind="zoom" style={{ width: "30%", flexGrow: 1 }}>
+              <Appear key={g.id} index={i} kind="zoom" style={{ width: "22%", flexGrow: 1, maxWidth: "25%" }}>
                 <Pressy testID={`gift-${g.slug}`} onPress={() => pick(g)} haptics="select" scaleTo={0.92} accessibilityRole="button" accessibilityState={{ selected: on }} accessibilityLabel={`${name(g)} ${g.priceCoins}`}
-                  style={{ alignItems: "center", gap: 4, paddingVertical: S(1.25), borderRadius: R.md, borderWidth: 1.5, borderColor: on ? C.violet : RARITY_TINT[g.rarity] ? hexA(RARITY_TINT[g.rarity], 0.6) : C.border, backgroundColor: on ? C.purpleSoft : C.surface2 }}>
-                  {RARITY_ORDER.indexOf(g.rarity) >= 2 && <Txt variant="faint" style={{ position: "absolute", top: 4, start: 6, fontSize: 10, color: RARITY_TINT[g.rarity] ?? C.violet }}>{t(`gifts.rarity.${g.rarity}`)}</Txt>}
-                  <Pop active={on} on="activate"><Image source={{ uri: giftIcon(g.iconUrl) }} style={{ width: 44, height: 44 }} contentFit="contain" /></Pop>
+                  style={{ alignItems: "center", gap: 2, paddingVertical: S(1), paddingHorizontal: 2, borderRadius: R.md, borderWidth: 1.5, borderColor: on ? C.violet : RARITY_TINT[g.rarity] ? hexA(RARITY_TINT[g.rarity], 0.6) : C.border, backgroundColor: on ? C.purpleSoft : C.surface2 }}>
+                  {RARITY_ORDER.indexOf(g.rarity) >= 2 && <Txt variant="faint" numberOfLines={1} style={{ position: "absolute", top: 2, start: 4, fontSize: 9, color: RARITY_TINT[g.rarity] ?? C.violet }}>{t(`gifts.rarity.${g.rarity}`)}</Txt>}
+                  <Pop active={on} on="activate"><Image source={{ uri: giftIcon(g.iconUrl) }} style={{ width: 40, height: 40 }} contentFit="contain" /></Pop>
                   <Txt variant="small" numberOfLines={1} style={{ textAlign: "center" }}>{name(g)}</Txt>
                   <Row gap={0.25}><Icon name="coin" size={12} color={C.gold} /><Txt variant="faint">{fmtNum(g.priceCoins, locale)}</Txt></Row>
                 </Pressy>

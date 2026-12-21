@@ -29,7 +29,7 @@ export function Reactions({ m, me, onToggle }: { m: Msg; me?: string; onToggle: 
 export function Ticks({ m, readers }: { m: Msg; readers: Array<string | null> }) {
   const { t } = useI18n();
   const at = new Date(m.createdAt).getTime();
-  const read = readers.some((r) => r && new Date(r).getTime() >= at - 500);
+  const read = readers.some((r) => r && new Date(r).getTime() >= at);
   return <span className={`ticks ${read ? "read" : ""}`} title={read ? t("chat.read") : t("chat.sent")} aria-label={read ? t("chat.read") : t("chat.sent")} data-testid={read ? "tick-read" : "tick-sent"}><Icon name={read ? "check-double" : "check"} size={14} /></span>;
 }
 
