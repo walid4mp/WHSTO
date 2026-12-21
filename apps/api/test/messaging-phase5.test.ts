@@ -21,7 +21,7 @@ async function dm(a: { id: string; token: string }, b: { id: string; token: stri
 describe("الرسائل الصوتية", () => {
   it("تسجيل المتصفح (webm بلا صورة) وملف mp4 صوتي يُقبلان صوتاً ويُحوَّلان إلى m4a", async () => {
     const a = await makeUser();
-    for (const [buf, name] of [[fixture("voice.webm"), "v.webm"], [fixture("voice-isom.mp4"), "v.mp4"]] as const) {
+    for (const [buf, name] of [[fixture("voice.webm"), "v.webm"], [fixture("voice-isom.mp4"), "v.mp4"], [fixture("voice-stream.webm"), "rec.webm"]] as const) {
       const m = await readyMedia(a.token, buf, name, "?purpose=voice");
       expect(m.kind).toBe("audio");
       expect(m.status).toBe("ready");
@@ -57,6 +57,12 @@ describe("الرسائل الصوتية", () => {
     expect(row.lastMessage.voice).toBe(true);
     expect(row.lastMessage.durationMs).toBe(m.durationMs);
     expect(row.unread).toBe(1);
+    // إعادة التوجيه تحافظ على أنها رسالة صوتية بموجتها
+    const fw = await api("POST", `/messages/${r.body.message.id}/forward`, { token: b.token, body: { conversationIds: [cid] } });
+    expect(fw.status).toBe(200);
+    expect(fw.body.messages[0].meta.voice).toBe(true);
+    expect(fw.body.messages[0].meta.waveform).toEqual(wave);
+    expect(fw.body.messages[0].forwarded).toBe(true);
   });
 
   it("الموجة مرفوضة لغير الصوت، وقيمها محدودة، والملف يجب أن يكون صوتاً", async () => {

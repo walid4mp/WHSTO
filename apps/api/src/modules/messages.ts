@@ -166,12 +166,15 @@ export async function sendMessage(conversationId: string, senderId: string, inpu
   await db.update(CV).set({ lastMessageAt: now }).where(eq(CV.id, conversationId));
   await db.update(CM).set({ archived: false }).where(and(eq(CM.conversationId, conversationId), ne(CM.userId, senderId), eq(CM.archived, true)));
   await db.update(CM).set({ lastReadAt: now }).where(and(eq(CM.conversationId, conversationId), eq(CM.userId, senderId)));
+  // تنبيه المستلم: كتم المحادثة ونغمتها الخاصة لكل عضو (ليشغّل العميل النغمة الصحيحة أو يصمت)
+  const prefs = await db.select({ userId: CM.userId, muted: CM.mutedUntil, tone: CM.tone }).from(CM).where(eq(CM.conversationId, conversationId));
   for (const uid of members) {
     const [h] = await hydrateMessages([msg], uid);
-    emitToUser(uid, "message:new", h);
+    const p = prefs.find((x) => x.userId === uid);
+    const muted = !!p?.muted && p.muted > now;
+    emitToUser(uid, "message:new", uid === senderId ? h : { ...h, alert: { muted, tone: p?.tone ?? null } });
     if (uid !== senderId && !isOnline(uid)) {
-      const [mm] = await db.select({ muted: CM.mutedUntil }).from(CM).where(and(eq(CM.conversationId, conversationId), eq(CM.userId, uid)));
-      if (!mm?.muted || mm.muted < now) await notify({ userId: uid, type: "message", actorId: senderId, entityType: "conversation", entityId: conversationId, data: { preview: kind === "text" ? input.body?.slice(0, 80) : kind } });
+      if (!muted) await notify({ userId: uid, type: "message", actorId: senderId, entityType: "conversation", entityId: conversationId, data: { preview: kind === "text" ? input.body?.slice(0, 80) : kind } });
     }
   }
   return (await hydrateMessages([msg], senderId))[0];
@@ -432,7 +435,7 @@ export default async function messageRoutes(app: FastifyInstance) {
     const m = await ownMessage(id, me(req).id);
     if (m.deletedAt || m.kind === "system") throw badRequest("cannot_forward");
     const out = [];
-    for (const c of conversationIds) out.push(await sendMessage(c, me(req).id, { kind: m.kind, body: m.body ?? undefined, mediaId: m.mediaId ?? undefined, stickerId: m.stickerId ?? undefined, forwardedFromId: m.id, meta: m.kind === "gif" || m.kind === "post_share" ? m.meta : {} }));
+    for (const c of conversationIds) out.push(await sendMessage(c, me(req).id, { kind: m.kind, body: m.body ?? undefined, mediaId: m.mediaId ?? undefined, stickerId: m.stickerId ?? undefined, forwardedFromId: m.id, meta: m.kind === "gif" || m.kind === "post_share" ? m.meta : (m.meta as { voice?: boolean } | null)?.voice ? { voice: true, waveform: (m.meta as { waveform?: number[] }).waveform ?? [] } : {} }));
     return { messages: out };
   });
   app.post("/messages/:id/react", { preHandler: requireVerified }, async (req) => {

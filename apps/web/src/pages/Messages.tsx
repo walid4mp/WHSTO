@@ -14,7 +14,10 @@ import GiftPicker from "../components/Gifts";
 import { giftAsset } from "../lib/svga";
 import { useLocalized } from "../lib/i18n";
 import { checkFile, isCancelled, uploadReady } from "../lib/uploads";
-import { convName, lastPreview, type Conv } from "../lib/chat";
+import { convName, isMuted, lastPreview, type Conv } from "../lib/chat";
+import { chatBgStyle } from "../lib/chatBg";
+import { VoicePlayer, VoiceRecorder } from "../components/chat/Voice";
+import { ChatSettings, ForwardModal, MessageMenu, Reactions, Ticks, type MenuAction } from "../components/chat/ChatParts";
 import { StoryThumb } from "../components/stories/Highlights";
 import { StoryViewer, type StoryAuthor } from "../components/stories/StoryViewer";
 import type { StoryData } from "../components/stories/StoryCanvas";
@@ -111,6 +114,13 @@ function NewChat({ onClose }: { onClose: () => void }) {
   );
 }
 
+function SystemNote({ m }: { m: Msg }) {
+  const { t } = useI18n();
+  const b: string = m.body ?? "";
+  const txt = b.startsWith("disappearing:") ? `${t("chat.disappearing")}: ${Number(b.slice(13)) ? t(Number(b.slice(13)) <= 3600 ? "chat.dHour" : Number(b.slice(13)) <= 86400 ? "chat.dDay" : "chat.dWeek") : t("chat.dOff")}` : b.startsWith("theme:") || b === "updated" ? "⚙️" : b;
+  return <div className="sys-note" role="note">{txt}</div>;
+}
+
 function Thread({ id, onRead }: { id: string; onRead: () => void }) {
   const { t } = useI18n();
   const { user } = useAuth();
@@ -124,9 +134,19 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
   const [typing, setTyping] = useState(false);
   const calls = useCalls();
   const [replyTo, setReplyTo] = useState<Msg | null>(null);
+  const [editing, setEditing] = useState<Msg | null>(null);
+  const [menu, setMenu] = useState<{ m: Msg; x: number; y: number } | null>(null);
+  const [forward, setForward] = useState<string | null>(null);
+  const [settings, setSettings] = useState(false);
+  const [pinnedMsg, setPinnedMsg] = useState<Msg | null>(null);
+  const [search, setSearch] = useState<{ q: string; items: Msg[] | null } | null>(null);
+  const [flash, setFlash] = useState<string | null>(null);
+  const [readAt, setReadAt] = useState<Record<string, string | null>>({});
   const body = useRef<HTMLDivElement>(null);
   const file = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
   const lastTyping = useRef(0);
+  const press = useRef<number | null>(null);
   const fx = useFx();
   const [giftOpen, setGiftOpen] = useState(false);
   const [giftTo, setGiftTo] = useState<{ id: string; displayName: string } | null>(null);
@@ -139,105 +159,198 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
       if (!c) { api(`/conversations/${id}/read`, { method: "POST" }).then(onRead).catch(() => {}); setTimeout(() => body.current?.scrollTo(0, 1e9), 0); }
     } catch (e) { setErr(e); setState("error"); }
   };
-  useEffect(() => { setState("loading"); setMsgs([]); load(null); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const loadPinned = () => api<{ items: Msg[] }>(`/conversations/${id}/messages`, { query: { pinned: "true", limit: 1 } }).then((r) => setPinnedMsg(r.items[0] ?? null), () => {});
+  useEffect(() => { setState("loading"); setMsgs([]); load(null); loadPinned(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { const ms = conv.data?.conversation?.members; if (ms) setReadAt(Object.fromEntries(ms.map((m: any) => [m.id, m.lastReadAt ?? null]))); }, [conv.data]);
   useEffect(() => {
     const s = getSocket();
     const onMsg = (m: Msg) => { if (m.conversationId !== id) return; if (m.kind === "gift") { const ev = giftEventOf(m, membersRef.current); if (ev) fx.play(ev); } setMsgs((x) => (x.some((y) => y.id === m.id) ? x : [...x, { ...m, mine: m.sender?.id === user?.id }])); setTimeout(() => body.current?.scrollTo({ top: 1e9, behavior: "smooth" }), 0); if (m.sender?.id !== user?.id) api(`/conversations/${id}/read`, { method: "POST" }).catch(() => {}); };
     const onTyping = (p: { conversationId: string; typing: boolean }) => { if (p.conversationId === id) { setTyping(p.typing); if (p.typing) setTimeout(() => setTyping(false), 4000); } };
     const onUpd = (m: Msg) => setMsgs((x) => x.map((y) => (y.id === m.id ? { ...y, ...m, mine: y.mine } : y)));
     const onDel = (m: Msg) => setMsgs((x) => x.map((y) => (y.id === m.id ? { ...y, deleted: true, body: null, media: null } : y)));
-    s?.on("message:new", onMsg); s?.on("typing", onTyping); s?.on("message:updated", onUpd); s?.on("message:deleted", onDel);
-    return () => { s?.off("message:new", onMsg); s?.off("typing", onTyping); s?.off("message:updated", onUpd); s?.off("message:deleted", onDel); };
-  }, [id, user?.id]);
+    const onReact = (p: { id: string; conversationId: string; userId: string; type: string | null }) => { if (p.conversationId !== id) return; setMsgs((x) => x.map((y) => (y.id === p.id ? { ...y, reactions: [...(y.reactions ?? []).filter((r: any) => r.userId !== p.userId), ...(p.type ? [{ userId: p.userId, type: p.type }] : [])] } : y))); };
+    const onPin = (p: { id: string; conversationId: string; pinned: boolean }) => { if (p.conversationId !== id) return; setMsgs((x) => x.map((y) => (y.id === p.id ? { ...y, pinned: p.pinned } : y))); loadPinned(); };
+    const onRead2 = (p: { conversationId: string; userId: string; at: string }) => { if (p.conversationId === id) setReadAt((r) => ({ ...r, [p.userId]: p.at })); };
+    s?.on("message:new", onMsg); s?.on("typing", onTyping); s?.on("message:updated", onUpd); s?.on("message:deleted", onDel); s?.on("message:reaction", onReact); s?.on("message:pinned", onPin); s?.on("message:read", onRead2);
+    return () => { s?.off("message:new", onMsg); s?.off("typing", onTyping); s?.off("message:updated", onUpd); s?.off("message:deleted", onDel); s?.off("message:reaction", onReact); s?.off("message:pinned", onPin); s?.off("message:read", onRead2); };
+  }, [id, user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const send = async (extra: Record<string, unknown> = {}) => {
+    if (editing && !extra.kind) {
+      const m = editing, draft = text.trim();
+      if (!draft) return;
+      setEditing(null); setText("");
+      try { const r = await api<{ message: Msg }>(`/messages/${m.id}`, { method: "PATCH", body: { body: draft } }); setMsgs((x) => x.map((y) => (y.id === m.id ? { ...y, ...r.message, mine: true } : y))); }
+      catch (e) { setEditing(m); setText(draft); toast(errorText(e, t)); }
+      return;
+    }
     const clientId = crypto.randomUUID();
-    const draft = text;
-    setText(""); setReplyTo(null);
+    const draft = extra.kind ? "" : text;
+    const rep = replyTo;
+    if (!extra.kind) setText("");
+    setReplyTo(null);
     try {
-      const r = await api<{ message: Msg }>(`/conversations/${id}/messages`, { body: { body: draft || undefined, clientId, replyToId: replyTo?.id, ...extra } });
+      const r = await api<{ message: Msg }>(`/conversations/${id}/messages`, { body: { body: draft || undefined, clientId, replyToId: rep?.id, ...extra } });
       setMsgs((x) => (x.some((y) => y.id === r.message.id) ? x : [...x, r.message]));
       setTimeout(() => body.current?.scrollTo({ top: 1e9, behavior: "smooth" }), 0);
-    } catch (e) { setText(draft); toast(errorText(e, t)); }
+    } catch (e) { if (!extra.kind) setText(draft); setReplyTo(rep); toast(errorText(e, t)); throw e; }
   };
   // ملف قيد الإرسال: نسبة التقدم، الإلغاء، وإعادة المحاولة بالملف نفسه
-  const [upl, setUpl] = useState<{ file: File; p: number; state: "uploading" | "processing" | "error"; error?: unknown } | null>(null);
+  const [upl, setUpl] = useState<{ file: File; p: number; state: "uploading" | "processing" | "error"; error?: unknown; voice?: { waveform: number[] } } | null>(null);
   const uplCtl = useRef<AbortController | null>(null);
-  const sendFile = async (f?: File) => {
+  const sendFile = async (f?: File, voice?: { waveform: number[] }) => {
     if (!f) return;
-    const bad = await checkFile(f, "message");
-    if (bad) { toast(errorText(bad, t)); return; }
+    if (!voice) { const bad = await checkFile(f, "message"); if (bad) { toast(errorText(bad, t)); return; } }
     uplCtl.current?.abort();
     const c = new AbortController();
     uplCtl.current = c;
-    setUpl({ file: f, p: 0, state: "uploading" });
+    setUpl({ file: f, p: 0, state: "uploading", voice });
     try {
-      const m = await uploadReady(f, { purpose: "message", private: "true" }, { signal: c.signal, onProgress: (p) => setUpl((u) => (u ? { ...u, p, state: p >= 1 ? "processing" : "uploading" } : u)) });
-      await send({ kind: m.kind === "image" ? "image" : m.kind === "video" ? "video" : m.kind === "audio" ? "audio" : "file", mediaId: m.id });
+      const m = await uploadReady(f, { purpose: voice ? "voice" : "message", private: "true" }, { signal: c.signal, onProgress: (p) => setUpl((u) => (u ? { ...u, p, state: p >= 1 ? "processing" : "uploading" } : u)) });
+      if (voice) await send({ kind: "audio", mediaId: m.id, waveform: voice.waveform });
+      else await send({ kind: m.kind === "image" ? "image" : m.kind === "video" ? "video" : m.kind === "audio" ? "audio" : "file", mediaId: m.id });
       setUpl(null);
     } catch (e) {
       if (isCancelled(e)) { setUpl(null); return; }
-      setUpl({ file: f, p: 0, state: "error", error: e });
+      setUpl({ file: f, p: 0, state: "error", error: e, voice });
       toast(errorText(e, t));
     }
   };
   const onType = (v: string) => { setText(v); if (Date.now() - lastTyping.current > 2500) { lastTyping.current = Date.now(); getSocket()?.emit("typing", { conversationId: id, typing: true }); } };
   const startCall = (video: boolean) => calls.start(id, video ? "video" : "voice");
-  const del = async (m: Msg) => { try { await api(`/messages/${m.id}`, { method: "DELETE", query: { for: "everyone" } }); setMsgs((x) => x.map((y) => (y.id === m.id ? { ...y, deleted: true, body: null, media: null } : y))); } catch (e) { toast(errorText(e, t)); } };
+  const del = async (m: Msg, scope: "me" | "everyone") => {
+    try {
+      await api(`/messages/${m.id}`, { method: "DELETE", query: { for: scope } });
+      setMsgs((x) => (scope === "me" ? x.filter((y) => y.id !== m.id) : x.map((y) => (y.id === m.id ? { ...y, deleted: true, body: null, media: null } : y))));
+    } catch (e) { toast(errorText(e, t)); }
+  };
+  const react = async (m: Msg, emoji: string) => {
+    const mineR = (m.reactions ?? []).find((r: any) => r.userId === user?.id);
+    try {
+      if (mineR?.type === emoji) await api(`/messages/${m.id}/react`, { method: "DELETE" });
+      else await api(`/messages/${m.id}/react`, { body: { emoji } });
+    } catch (e) { toast(errorText(e, t)); }
+  };
+  const act = async (m: Msg, a: MenuAction) => {
+    if (a === "reply") { setReplyTo(m); setEditing(null); input.current?.focus(); }
+    else if (a === "copy") { try { await navigator.clipboard.writeText(m.body ?? ""); toast(t("chat.copied")); } catch { /* */ } }
+    else if (a === "edit") { setEditing(m); setReplyTo(null); setText(m.body ?? ""); setTimeout(() => input.current?.focus(), 0); }
+    else if (a === "pin") { try { await api(`/messages/${m.id}/pin`, { body: { pinned: !m.pinned } }); } catch (e) { toast(errorText(e, t)); } }
+    else if (a === "forward") setForward(m.id);
+    else if (a === "deleteMe") void del(m, "me");
+    else if (a === "deleteAll") void del(m, "everyone");
+  };
+  const jump = (mid: string) => {
+    const el = body.current?.querySelector<HTMLElement>(`[data-mid="${mid}"]`);
+    if (el) { el.scrollIntoView({ behavior: "smooth", block: "center" }); setFlash(mid); setTimeout(() => setFlash(null), 1600); return true; }
+    return false;
+  };
+  useEffect(() => {
+    if (!search || search.q.trim().length < 2) return;
+    const tm = setTimeout(() => { api<{ items: Msg[] }>(`/conversations/${id}/messages`, { query: { q: search.q.trim(), limit: 30 } }).then((r) => setSearch((s) => (s ? { ...s, items: r.items } : s)), () => {}); }, 300);
+    return () => clearTimeout(tm);
+  }, [search?.q, id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const c = conv.data?.conversation;
   const others = c?.members?.filter((m: any) => m.id !== user?.id) ?? [];
   membersRef.current = c?.members ?? [];
+  const readers = others.map((m: any) => readAt[m.id] ?? null);
+  const bg = chatBgStyle(c?.me?.background, c?.me?.backgroundUrl);
   const openGift = () => { if (others.length === 1) setGiftTo(others[0]); else setGiftOpen(true); };
+  const openMenu = (m: Msg, x: number, y: number) => { if (!m.deleted && m.kind !== "system") setMenu({ m, x, y }); };
+  const canEdit = (m: Msg) => m.mine && m.kind === "text" && !m.deleted && Date.now() - new Date(m.createdAt).getTime() < 15 * 60_000;
+  const voiceBusy = !!upl && upl.state !== "error";
   return (
     <section className="thread">
       <header className="thread-head">
         <Link to="/messages" className="icon-btn" aria-label={t("common.back")}><Icon name="arrow" /></Link>
-        {c && <><Avatar src={c.avatarUrl ?? others[0]?.avatarUrl} name={convName({ ...c, members: others })} online={others[0]?.online} /><div className="grow"><div className="bold ellipsis">{convName({ ...c, members: others })}</div><div className="faint xs">{typing ? t("messages.typing") : others[0]?.online ? t("messages.online") : ""}</div></div>
+        {c && <><Avatar src={c.avatarUrl ?? others[0]?.avatarUrl} name={convName({ ...c, members: others })} online={others[0]?.online} /><div className="grow" style={{ minWidth: 0 }}><div className="bold ellipsis">{convName({ ...c, members: others })}</div><div className="faint xs">{typing ? t("messages.typing") : others[0]?.online ? t("messages.online") : ""}</div></div>
+          <button className="icon-btn" onClick={() => setSearch((s) => (s ? null : { q: "", items: null }))} aria-label={t("chat.searchIn")} aria-pressed={!!search} data-testid="chat-search"><Icon name="search" /></button>
           <button className="icon-btn" onClick={() => startCall(false)} aria-label={t("messages.call")}><Icon name="phone" /></button>
-          <button className="icon-btn" onClick={() => startCall(true)} aria-label={t("messages.video")}><Icon name="video" /></button></>}
+          <button className="icon-btn" onClick={() => startCall(true)} aria-label={t("messages.video")}><Icon name="video" /></button>
+          <button className="icon-btn" onClick={() => setSettings(true)} aria-label={t("chat.chatOptions")} data-testid="chat-options"><Icon name="more" /></button></>}
       </header>
-      <div className="thread-body" ref={body}>
+      {search && (
+        <div className="chat-search" role="search">
+          <input className="input" autoFocus placeholder={t("chat.searchIn")} value={search.q} onChange={(e) => setSearch({ q: e.target.value, items: e.target.value.trim().length < 2 ? null : search.items })} aria-label={t("chat.searchIn")} data-testid="chat-search-input" />
+          {search.q.trim().length >= 2 && search.items && (
+            <div className="chat-search-results" data-testid="chat-search-results">
+              {search.items.length === 0 ? <div className="muted small" style={{ padding: 8 }}>{t("chat.noResults")}</div> : search.items.map((m) => (
+                <button key={m.id} type="button" className="row between small" onClick={() => { if (jump(m.id)) setSearch(null); }}>
+                  <span className="ellipsis" dir="auto">{m.body}</span><span className="faint xs">{timeAgo(m.createdAt, t)}</span>
+                </button>))}
+            </div>
+          )}
+        </div>
+      )}
+      {pinnedMsg && (
+        <button type="button" className="pinned-bar" onClick={() => jump(pinnedMsg.id)} data-testid="pinned-bar">
+          <Icon name="pin" size={16} /><span className="grow ellipsis" style={{ textAlign: "start" }}><b className="xs">{t("chat.pinnedMsg")}</b><br /><span className="small" dir="auto">{pinnedMsg.body ?? lastPreview({ body: null, kind: pinnedMsg.kind, voice: pinnedMsg.meta?.voice, durationMs: pinnedMsg.meta?.durationMs }, t)}</span></span>
+        </button>
+      )}
+      <div className={`thread-body ${bg.className} ${bg.light ? "bg-light" : ""}`} style={bg.style} ref={body} data-testid="thread-body">
         {cursor && <button className="btn btn-ghost btn-sm" style={{ alignSelf: "center" }} onClick={() => load(cursor)}>{t("common.loadMore")}</button>}
-        {state === "loading" ? <Loading lines={2} /> : state === "error" ? <ErrorState error={err} onRetry={() => load(null)} /> : msgs.length === 0 ? <Empty icon="chat" title={t("messages.emptySub")} /> : msgs.map((m) => (
-          <div key={m.id} className={`bubble ${m.mine ? "mine" : "theirs"}`} onDoubleClick={() => setReplyTo(m)}>
-            {m.replyTo && <div className="xs" style={{ opacity: .7, borderInlineStart: "2px solid currentColor", paddingInlineStart: 6, marginBottom: 4 }}>{m.replyTo.body ?? "…"}</div>}
-            {m.deleted ? <i className="muted">{t("messages.deleted")}</i> : <>
-              {m.media?.kind === "image" && <img src={m.media.urls.md ?? m.media.urls.lg} alt="" style={{ borderRadius: 12, maxHeight: 320 }} />}
-              {m.media?.kind === "video" && <video src={m.media.urls.mp4} controls style={{ borderRadius: 12, maxHeight: 320 }} />}
-              {m.media?.kind === "audio" && <audio src={m.media.urls.m4a ?? Object.values(m.media.urls)[0] as string} controls />}
-              {m.media && !["image", "video", "audio"].includes(m.media.kind) && <a href={Object.values(m.media.urls)[0] as string} target="_blank" rel="noopener noreferrer" className="row"><Icon name="download" size={16} /> file</a>}
-              {m.sticker && <img src={m.sticker.url} alt="" width={96} height={96} />}
-              {m.kind === "post_share" && <SharedPostCard p={m.post} />}
-              {(m.kind === "story_share" || m.kind === "story_reply") && <SharedStoryCard st={m.story} reply={m.kind === "story_reply"} />}
-              {m.kind === "gift" && <GiftBubble m={m} members={c?.members ?? []} onReplay={() => { const ev = giftEventOf(m, c?.members ?? [], true); if (ev) fx.play(ev); }} />}
-              {m.body && m.kind !== "gift" && <span dir="auto">{m.body}</span>}
-            </>}
-            <div className="meta row">{timeAgo(m.createdAt, t)}{m.editedAt && ` · ${t("messages.edited")}`}{m.mine && !m.deleted && <button onClick={() => del(m)} style={{ background: "none", border: 0, color: "inherit", cursor: "pointer", padding: 0, marginInlineStart: 6 }} aria-label={t("common.delete")}>×</button>}</div>
+        {state === "loading" ? <Loading lines={2} /> : state === "error" ? <ErrorState error={err} onRetry={() => load(null)} /> : msgs.length === 0 ? <Empty icon="chat" title={t("messages.emptySub")} /> : msgs.map((m) => m.kind === "system" ? <SystemNote key={m.id} m={m} /> : (
+          <div key={m.id} data-mid={m.id} className={`bubble-wrap ${m.mine ? "mine" : "theirs"} ${flash === m.id ? "flash" : ""}`}>
+            <div className={`bubble ${m.mine ? "mine" : "theirs"} ${m.meta?.voice ? "is-voice" : ""}`} data-testid="msg"
+              onContextMenu={(e) => { e.preventDefault(); openMenu(m, e.clientX, e.clientY); }}
+              onPointerDown={(e) => { if (e.pointerType !== "mouse") { const x = e.clientX, y = e.clientY; press.current = window.setTimeout(() => openMenu(m, x, y), 450); } }}
+              onPointerUp={() => { if (press.current) clearTimeout(press.current); }} onPointerMove={() => { if (press.current) clearTimeout(press.current); }}
+              onDoubleClick={() => !m.deleted && setReplyTo(m)}>
+              {m.forwarded && !m.deleted && <div className="xs fwd-tag"><Icon name="forward" size={12} /> {t("chat.forwardedTag")}</div>}
+              {m.replyTo && <button type="button" className="reply-quote xs" onClick={() => jump(m.replyTo.id)}>{m.replyTo.body ?? t(`messages.preview.${m.replyTo.kind}`)}</button>}
+              {m.deleted ? <i className="muted">{t("messages.deleted")}</i> : <>
+                {m.media?.kind === "image" && <img src={m.media.urls.md ?? m.media.urls.lg} alt="" style={{ borderRadius: 12, maxHeight: 320, maxWidth: "100%" }} />}
+                {m.media?.kind === "video" && <video src={m.media.urls.mp4} controls style={{ borderRadius: 12, maxHeight: 320, maxWidth: "100%" }} />}
+                {m.media?.kind === "audio" && (m.meta?.voice
+                  ? <VoicePlayer id={m.id} src={m.media.urls.audio ?? (Object.values(m.media.urls)[0] as string)} waveform={m.meta.waveform} durationMs={m.meta.durationMs ?? m.media.durationMs} />
+                  : <audio src={m.media.urls.audio ?? (Object.values(m.media.urls)[0] as string)} controls />)}
+                {m.media && !["image", "video", "audio"].includes(m.media.kind) && <a href={Object.values(m.media.urls)[0] as string} target="_blank" rel="noopener noreferrer" className="row"><Icon name="download" size={16} /> {t("messages.preview.file")}</a>}
+                {m.sticker && <img src={m.sticker.url} alt="" width={96} height={96} />}
+                {m.kind === "gif" && m.meta?.gifUrl && <img src={m.meta.gifUrl} alt="GIF" style={{ borderRadius: 12, maxWidth: 240 }} />}
+                {m.kind === "post_share" && <SharedPostCard p={m.post} />}
+                {(m.kind === "story_share" || m.kind === "story_reply") && <SharedStoryCard st={m.story} reply={m.kind === "story_reply"} />}
+                {m.kind === "gift" && <GiftBubble m={m} members={c?.members ?? []} onReplay={() => { const ev = giftEventOf(m, c?.members ?? [], true); if (ev) fx.play(ev); }} />}
+                {m.body && m.kind !== "gift" && <span dir="auto">{m.body}</span>}
+              </>}
+              <div className="meta row">
+                {m.pinned && <Icon name="pin" size={11} />}
+                {timeAgo(m.createdAt, t)}{m.editedAt && ` · ${t("messages.edited")}`}
+                {m.mine && !m.deleted && <Ticks m={m} readers={readers} />}
+              </div>
+            </div>
+            {!m.deleted && <button type="button" className="msg-more" aria-label={t("chat.actions")} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenu(m, r.left, r.bottom); }} data-testid="msg-more"><Icon name="more" size={16} /></button>}
+            <Reactions m={m} me={user?.id} onToggle={(e) => void react(m, e)} />
           </div>))}
       </div>
-      <div>
-        {replyTo && <div className="row between small muted" style={{ padding: "8px 16px", borderTop: "1px solid var(--border)" }}><span className="ellipsis">↩ {replyTo.body ?? "…"}</span><button className="btn btn-sm" onClick={() => setReplyTo(null)}>×</button></div>}
+      <div className="composer-wrap">
+        {(replyTo || editing) && <div className="row between small muted composer-ctx" data-testid={editing ? "editing-bar" : "reply-bar"}><span className="ellipsis"><Icon name={editing ? "edit" : "reply"} size={14} /> {editing ? t("chat.editing") : (replyTo?.body ?? t(`messages.preview.${replyTo?.kind}`))}</span><button className="btn btn-sm" onClick={() => { if (editing) setText(""); setReplyTo(null); setEditing(null); }} aria-label={t("common.cancel")}>×</button></div>}
         {upl && (
           <div className="row small" role="status" style={{ padding: "8px 16px", borderTop: "1px solid var(--border)", gap: 10 }}>
-            <Icon name={upl.file.type.startsWith("video/") ? "video" : upl.file.type.startsWith("image/") ? "image" : "file"} size={18} />
+            <Icon name={upl.voice ? "mic" : upl.file.type.startsWith("video/") ? "video" : upl.file.type.startsWith("image/") ? "image" : "file"} size={18} />
             <div style={{ flex: 1, minWidth: 0 }}>
               <div className="ellipsis" style={{ color: upl.state === "error" ? "var(--danger)" : undefined }}>
-                {upl.state === "uploading" ? t("upload.uploading", { p: Math.round(upl.p * 100) }) : upl.state === "processing" ? t("upload.processing") : errorText(upl.error, t)}
+                {upl.state === "error" ? errorText(upl.error, t) : upl.voice ? t("chat.voiceSending") : upl.state === "uploading" ? t("upload.uploading", { p: Math.round(upl.p * 100) }) : t("upload.processing")}
               </div>
               {upl.state !== "error" && <div style={{ height: 3, borderRadius: 2, background: "var(--surface-2)", marginTop: 4 }}><div style={{ height: 3, borderRadius: 2, width: `${upl.state === "processing" ? 100 : Math.max(4, Math.round(upl.p * 100))}%`, background: upl.state === "processing" ? "var(--gold)" : "var(--purple)" }} /></div>}
             </div>
-            {upl.state === "error" && <button className="btn btn-sm" onClick={() => sendFile(upl.file)}><Icon name="refresh" size={14} /> {t("upload.retry")}</button>}
+            {upl.state === "error" && <button className="btn btn-sm" onClick={() => sendFile(upl.file, upl.voice)}><Icon name="refresh" size={14} /> {t("upload.retry")}</button>}
             <button className="btn btn-sm" onClick={() => { uplCtl.current?.abort(); setUpl(null); }} aria-label={upl.state === "error" ? t("common.delete") : t("upload.cancel")}>×</button>
           </div>
         )}
         <div className="composer">
           <input ref={file} type="file" hidden onChange={(e) => { void sendFile(e.target.files?.[0]); e.target.value = ""; }} />
-          <button className="icon-btn" onClick={() => file.current?.click()} disabled={!!upl && upl.state !== "error"} aria-label={t("feed.addMedia")}><Icon name="image" /></button>
+          <button className="icon-btn" onClick={() => file.current?.click()} disabled={voiceBusy} aria-label={t("feed.addMedia")}><Icon name="image" /></button>
           {others.length > 0 && <button className="icon-btn" onClick={openGift} aria-label={t("gifts.send")} title={t("gifts.send")} data-testid="chat-gift"><Icon name="gift" /></button>}
-          <textarea className="textarea" rows={1} placeholder={t("messages.typeMessage")} value={text} maxLength={4000} onChange={(e) => onType(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && text.trim()) { e.preventDefault(); send(); } }} dir="auto" aria-label={t("messages.typeMessage")} />
-          <button className="btn btn-primary" style={{ width: 44, padding: 0 }} disabled={!text.trim()} onClick={() => send()} aria-label={t("common.send")}><Icon name="send" size={18} /></button>
+          <textarea ref={input} className="textarea" rows={1} placeholder={t("messages.typeMessage")} value={text} maxLength={4000} onChange={(e) => onType(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && text.trim()) { e.preventDefault(); void send().catch(() => {}); } if (e.key === "Escape" && (editing || replyTo)) { setEditing(null); setReplyTo(null); if (editing) setText(""); } }} dir="auto" aria-label={t("messages.typeMessage")} />
+          {text.trim() || editing
+            ? <button className="btn btn-primary" style={{ width: 44, padding: 0 }} disabled={!text.trim()} onClick={() => void send().catch(() => {})} aria-label={editing ? t("chat.save") : t("common.send")} data-testid="send"><Icon name={editing ? "check" : "send"} size={18} /></button>
+            : <VoiceRecorder disabled={voiceBusy} onError={(msg) => toast(msg)} onSend={(r) => sendFile(r.file, { waveform: r.waveform })} />}
         </div>
       </div>
+      {menu && <MessageMenu m={menu.m} x={menu.x} y={menu.y} canEdit={canEdit(menu.m)} onReact={(e) => void react(menu.m, e)} onAction={(a) => void act(menu.m, a)} onClose={() => setMenu(null)} />}
+      {forward && <ForwardModal messageId={forward} onClose={() => setForward(null)} />}
+      {settings && c && <ChatSettings conv={c} onClose={() => setSettings(false)} onSaved={() => conv.reload()} />}
       {giftOpen && (
         <Modal title={t("gifts.send")} onClose={() => setGiftOpen(false)}>
           <div className="stack-1">
@@ -250,11 +363,32 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
   );
 }
 
+/** قائمة خيارات المحادثة في القائمة الجانبية: تثبيت، كتم، أرشفة، قبول الطلب */
+function ConvMenu({ c, onDone, onClose }: { c: Conv; onDone: () => void; onClose: () => void }) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const patch = async (b: Record<string, unknown>) => { onClose(); try { await api(`/conversations/${c.id}/me`, { method: "PATCH", body: b }); onDone(); } catch (e) { toast(errorText(e, t)); } };
+  const muted = isMuted(c);
+  return (
+    <div className="msg-menu-backdrop" onClick={(e) => { e.preventDefault(); e.stopPropagation(); onClose(); }}>
+      <div className="msg-menu conv-menu" role="menu" onClick={(e) => { e.preventDefault(); e.stopPropagation(); }} data-testid="conv-menu">
+        {c.isRequest && <button role="menuitem" onClick={() => patch({ acceptRequest: true })}><Icon name="check" size={18} /> {t("chat.accept")}</button>}
+        <button role="menuitem" onClick={() => patch({ pinned: !c.pinned })} data-testid="conv-pin"><Icon name="pin" size={18} /> {c.pinned ? t("chat.unpinChat") : t("chat.pinChat")}</button>
+        <button role="menuitem" onClick={() => patch({ mutedUntil: muted ? null : new Date(Date.now() + 365 * 86400_000).toISOString() })} data-testid="conv-mute"><Icon name={muted ? "bell" : "bell-off"} size={18} /> {muted ? t("chat.unmute") : t("chat.mute")}</button>
+        <button role="menuitem" onClick={() => patch({ archived: !c.archived })} data-testid="conv-archive"><Icon name="archive" size={18} /> {c.archived ? t("chat.unarchive") : t("chat.archive")}</button>
+      </div>
+    </div>
+  );
+}
+
 export default function Messages() {
   const { id } = useParams();
   const { t } = useI18n();
-  const [filter, setFilter] = useState<"inbox" | "requests">("inbox");
+  const [filter, setFilter] = useState<"inbox" | "requests" | "archived">("inbox");
+  const [view, setView] = useState<"all" | "unread" | "groups">("all");
+  const [q, setQ] = useState("");
   const [newChat, setNewChat] = useState(false);
+  const [menuFor, setMenuFor] = useState<Conv | null>(null);
   const list = useAsync(() => api<{ items: Conv[] }>("/conversations", { query: { filter } }), [filter]);
   useEffect(() => {
     const s = getSocket();
@@ -262,21 +396,32 @@ export default function Messages() {
     s?.on("message:new", h); s?.on("conversation:new", h);
     return () => { s?.off("message:new", h); s?.off("conversation:new", h); };
   }, [list.reload]); // eslint-disable-line react-hooks/exhaustive-deps
+  const needle = q.trim().toLowerCase();
+  const items = (list.data?.items ?? []).filter((c) => (view === "unread" ? c.unread > 0 : view === "groups" ? c.type === "group" : true)
+    && (!needle || convName(c).toLowerCase().includes(needle) || c.members.some((m) => m.username?.toLowerCase().includes(needle))));
   return (
     <main className={`chat ${id ? "has-thread" : ""}`}>
       <aside className="chat-list">
         <div className="row between" style={{ padding: 16 }}><h1 className="h2">{t("messages.title")}</h1><button className="icon-btn" onClick={() => setNewChat(true)} aria-label={t("messages.newChat")}><Icon name="plus" /></button></div>
-        <div style={{ padding: "0 16px" }}><Tabs value={filter} onChange={setFilter} items={[["inbox", t("messages.inbox")], ["requests", t("messages.requests")]]} /></div>
+        <div style={{ padding: "0 16px" }} className="stack-1">
+          <input className="input" type="search" placeholder={t("messages.search")} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t("messages.search")} data-testid="conv-search" />
+          <Tabs value={filter} onChange={setFilter} items={[["inbox", t("messages.inbox")], ["requests", t("messages.requests")], ["archived", t("chat.archived")]]} />
+          <div className="chip-row" style={{ marginBottom: 0 }}>{(["all", "unread", "groups"] as const).map((v) => <button key={v} className={`chip ${view === v ? "active" : ""}`} onClick={() => setView(v)} aria-pressed={view === v}>{t(`chat.${v}`)}</button>)}</div>
+        </div>
         {list.loading && !list.data ? <div style={{ padding: 16 }}><Loading /></div> : list.error ? <ErrorState error={list.error} onRetry={list.reload} /> : !list.data?.items.length ? <Empty icon="chat" title={t("messages.empty")} sub={t("messages.emptySub")} action={<button className="btn btn-primary btn-sm" onClick={() => setNewChat(true)}>{t("messages.newChat")}</button>} /> :
-          list.data.items.map((c, i) => (
-            <Link key={c.id} to={`/messages/${c.id}`} className={`chat-item appear ${c.id === id ? "active" : ""}`} style={stagger(i)}>
+          !items.length ? <Empty icon="search" title={t("chat.noMatch")} /> :
+          items.map((c, i) => (
+            <Link key={c.id} to={`/messages/${c.id}`} className={`chat-item appear ${c.id === id ? "active" : ""}`} style={stagger(i)} data-testid="conv-item"
+              onContextMenu={(e) => { e.preventDefault(); setMenuFor(c); }}>
               <Avatar src={c.avatarUrl ?? c.members[0]?.avatarUrl} name={convName(c)} online={c.members[0]?.online} size={48} />
-              <div className="grow"><div className="row between"><b className="ellipsis">{convName(c)}</b>{c.lastMessageAt && <span className="faint xs">{timeAgo(c.lastMessageAt, t)}</span>}</div>
-                <div className="row between"><span className={`small ellipsis ${c.unread ? "" : "muted"}`}>{lastPreview(c.lastMessage, t)}</span>{c.unread > 0 && <span className="count" style={{ background: "var(--purple)", borderRadius: 10, padding: "0 6px", fontSize: 11 }}>{c.unread}</span>}</div></div>
+              <div className="grow" style={{ minWidth: 0 }}><div className="row between"><b className="ellipsis">{convName(c)}</b><span className="row" style={{ gap: 4 }}>{c.pinned && <Icon name="pin" size={13} className="faint" />}{isMuted(c) && <Icon name="bell-off" size={13} className="faint" />}{c.lastMessageAt && <span className="faint xs">{timeAgo(c.lastMessageAt, t)}</span>}</span></div>
+                <div className="row between"><span className={`small ellipsis ${c.unread ? "" : "muted"}`}>{lastPreview(c.lastMessage, t)}</span>{c.unread > 0 && <span className="count" style={{ background: isMuted(c) ? "var(--surface-3, #555)" : "var(--purple)", borderRadius: 10, padding: "0 6px", fontSize: 11 }}>{c.unread}</span>}</div></div>
+              <button type="button" className="icon-btn conv-more" aria-label={t("chat.chatOptions")} onClick={(e) => { e.preventDefault(); e.stopPropagation(); setMenuFor(c); }} data-testid="conv-more"><Icon name="more" size={18} /></button>
             </Link>))}
       </aside>
       {id ? <Thread key={id} id={id} onRead={list.reload} /> : <section className="thread" style={{ display: "grid", placeItems: "center" }}><Empty icon="chat" title={t("messages.pick")} /></section>}
       {newChat && <NewChat onClose={() => setNewChat(false)} />}
+      {menuFor && <ConvMenu c={menuFor} onDone={list.reload} onClose={() => setMenuFor(null)} />}
     </main>
   );
 }

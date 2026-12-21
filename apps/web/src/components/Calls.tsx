@@ -6,6 +6,7 @@ import { useI18n } from "../lib/i18n";
 import { getSocket } from "../lib/realtime";
 import { Avatar, Spinner, useToast } from "./ui";
 import { Icon } from "./Icon";
+import { loadTonePrefs, playCallTone, startRingback, startRingtone } from "../lib/tones";
 // مكتبة الوسائط (LiveKit) ثقيلة: تُحمَّل عند بدء مكالمة فقط لا مع أول صفحة
 const RtcRoom = lazy(() => import("./RtcRoom"));
 
@@ -19,28 +20,18 @@ type Ctx = { start: (conversationId: string, media: Media) => Promise<void>; inC
 const CallCtx = createContext<Ctx>({ start: async () => {}, inCall: false });
 export const useCalls = () => useContext(CallCtx);
 
-/** نغمة رنين قصيرة متكررة عبر WebAudio (بلا ملفات صوتية)؛ تصمت إن منعها المتصفح */
+/** رنين المكالمة الواردة بالنغمة التي اختارها المستخدم (مع الاهتزاز إن كان مفعّلاً) */
 function useRingtone(on: boolean) {
   useEffect(() => {
-    if (!on || typeof AudioContext === "undefined") return;
-    const ctx = new AudioContext();
-    const beep = () => {
-      if (ctx.state === "closed") return;
-      const t0 = ctx.currentTime;
-      for (const [f, at] of [[440, 0], [480, 0]] as const) {
-        const o = ctx.createOscillator(), g = ctx.createGain();
-        o.frequency.value = f; o.connect(g); g.connect(ctx.destination);
-        g.gain.setValueAtTime(0.0001, t0 + at);
-        g.gain.exponentialRampToValueAtTime(0.08, t0 + at + 0.05);
-        g.gain.setValueAtTime(0.08, t0 + at + 1.2);
-        g.gain.exponentialRampToValueAtTime(0.0001, t0 + at + 1.3);
-        o.start(t0 + at); o.stop(t0 + at + 1.35);
-      }
-    };
-    beep();
-    const iv = setInterval(beep, 3000);
-    return () => { clearInterval(iv); ctx.close().catch(() => {}); };
+    if (!on) return;
+    let h: { stop: () => void } | null = null, dead = false;
+    loadTonePrefs().finally(() => { if (!dead) h = startRingtone(); });
+    return () => { dead = true; h?.stop(); };
   }, [on]);
+}
+/** نغمة انتظار المتصل ما دام الطرف الآخر لم يردّ بعد */
+function useRingback(on: boolean) {
+  useEffect(() => { if (!on) return; const h = startRingback(); return () => h.stop(); }, [on]);
 }
 
 /**
@@ -89,6 +80,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
       setRinging((r) => (r?.callId === p.callId ? null : r));
       if (!mine(p.callId)) return;
       activeRef.current = null; setActive(null); setExpanded(false);
+      playCallTone(p.status === "declined" || p.status === "missed" ? "busy" : "end");
       toast(t(p.status === "declined" ? "calls.declined" : p.status === "missed" ? "calls.missed" : "calls.ended"));
     };
     const onChange = (p: { callId: string }) => { if (mine(p.callId)) loadParties(p.callId); };
@@ -112,6 +104,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
     const a = activeRef.current;
     if (!a) return;
     activeRef.current = null; setActive(null); setExpanded(false);
+    playCallTone("end");
     await api(`/calls/${a.id}/leave`, { body: {} }).catch(() => {});
   }, []);
   const join = useCallback(async (id: string, media: Media) => {
@@ -149,6 +142,10 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const others = parties.filter((p) => p.id !== user?.id);
   const people = Object.fromEntries(parties.map((p) => [p.id, { name: p.displayName, avatarUrl: p.avatarUrl }]));
   const waiting = !!active?.outgoing && status === "ringing" && !others.some((p) => p.state === "joined");
+  useRingback(waiting);
+  // اتصال ناجح: نغمة قصيرة لحظة ردّ الطرف الآخر على مكالمة صادرة
+  const wasWaiting = useRef(false);
+  useEffect(() => { if (wasWaiting.current && !waiting && active) playCallTone("connect"); wasWaiting.current = waiting; }, [waiting, active]);
   const ringLabel = (m: Media) => t(m === "video" ? "calls.incomingVideo" : "calls.incomingVoice");
   return (
     <CallCtx.Provider value={{ start, inCall: !!active }}>

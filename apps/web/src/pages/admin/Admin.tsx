@@ -12,6 +12,7 @@ import { Head, useReason, type Perm, type UC } from "./shared";
 import GamesAdmin from "./GamesAdmin";
 import PerksAdmin, { UserPerksPanel } from "./PerksAdmin";
 import GiftsAdmin from "./GiftsAdmin";
+import BoostsAdmin from "./BoostsAdmin";
 
 const ROLES = ["super_admin", "admin", "moderator", "support", "finance_manager", "ads_manager", "verification_manager", "content_manager"];
 
@@ -19,6 +20,7 @@ const SECTIONS: Array<{ path: string; key: string; icon: string; perm: Perm }> =
   { path: "", key: "dashboard", icon: "chart", perm: "dashboard.view" },
   { path: "users", key: "users", icon: "users", perm: "users.view" },
   { path: "perks", key: "perks", icon: "spark", perm: "users.view" },
+  { path: "boosts", key: "boosts", icon: "chart", perm: "stats.adjust" },
   { path: "reports", key: "reports", icon: "alert", perm: "reports.handle" },
   { path: "live", key: "live", icon: "live", perm: "live.monitor" },
   { path: "rtc", key: "rtc", icon: "mic", perm: "live.monitor" },
@@ -57,6 +59,7 @@ export default function Admin() {
         <Routes>
           <Route index element={guard("dashboard.view", <Dashboard />)} />
           <Route path="users" element={guard("users.view", <Users can={can} />)} />
+          <Route path="boosts" element={guard("stats.adjust", <BoostsAdmin />)} />
           <Route path="perks" element={guard("users.view", <PerksAdmin can={can} />)} />
           <Route path="reports" element={guard("reports.handle", <Reports />)} />
           <Route path="live" element={guard("live.monitor", <LiveAdmin can={can} />)} />

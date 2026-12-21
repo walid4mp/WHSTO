@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NOTIF_PREFS } from "@whsto/i18n";
 import { useNavigate } from "react-router-dom";
 import { api, upload } from "../lib/api";
@@ -8,10 +8,12 @@ import { LOCALES, useI18n, type Locale } from "../lib/i18n";
 import { getAppearance, setAppearance, type AppearancePref } from "../lib/theme";
 import { setMotionPref, useMotion } from "../lib/motion";
 import { fmtDate } from "../lib/format";
+import { MESSAGE_TONES, RINGTONES, playSound, setTonePrefs, type MessageTone, type Ringtone } from "../lib/tones";
 import { Async, Field, Tabs, useAsync, useToast } from "../components/ui";
 import { waitReady } from "../components/Composer";
+import { Icon } from "../components/Icon";
 
-type S = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean> };
+type S = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; ringtone: Ringtone; messageTone: MessageTone; vibrate: boolean };
 
 export default function Settings() {
   const { t } = useI18n();
@@ -168,10 +170,54 @@ function Prefs({ section }: { section: "privacy" | "notifications" }) {
       </Field>
     </div>
   ) : (
+    <div className="stack">
+    <SoundPrefs v={v} save={save} />
     <div className="card stack-1">
       {NOTIF_PREFS.map(({ category: k, label }) => <Toggle key={k} label={t(`settings.notif.${label}`)} checked={v.notificationPrefs[k] !== false} onChange={(x) => save({ notificationPrefs: { ...v.notificationPrefs, [k]: x } })} />)}
     </div>
+    </div>
   )}</Async>;
+}
+
+/** الأصوات: نغمة المكالمات ونغمة الرسائل مع تجربة فورية، والاهتزاز */
+function SoundPrefs({ v, save }: { v: S; save: (p: Partial<S>) => void }) {
+  const { t } = useI18n();
+  const [playing, setPlaying] = useState<string | null>(null);
+  const h = useRef<{ stop: () => void } | null>(null);
+  useEffect(() => () => h.current?.stop(), []);
+  const preview = (key: string, start: () => { stop: () => void }) => {
+    h.current?.stop(); h.current = null;
+    if (playing === key) { setPlaying(null); return; }
+    h.current = start(); setPlaying(key);
+    setTimeout(() => setPlaying((p) => (p === key ? null : p)), 3200);
+  };
+  const set = (p: Partial<S>) => { setTonePrefs(p); save(p); };
+  return (
+    <div className="card stack-1" data-testid="sound-prefs">
+      <h3 className="h3">{t("chat.sounds")}</h3>
+      <Field label={t("chat.ringtone")}>
+        <div className="row">
+          <select className="input grow" value={v.ringtone} onChange={(e) => set({ ringtone: e.target.value as Ringtone })} data-testid="ringtone">
+            {RINGTONES.map((k) => <option key={k} value={k}>{t(`chat.ring_${k}`)}</option>)}
+          </select>
+          <button type="button" className="btn btn-sm" disabled={v.ringtone === "silent"} onClick={() => preview("ring", () => { const x = playSound(`ring-${v.ringtone}`); const tm = setTimeout(() => x.stop(), 3000); return { stop: () => { clearTimeout(tm); x.stop(); } }; })}>
+            <Icon name={playing === "ring" ? "pause" : "play"} size={14} /> {playing === "ring" ? t("chat.stopTone") : t("chat.previewTone")}
+          </button>
+        </div>
+      </Field>
+      <Field label={t("chat.messageTone")}>
+        <div className="row">
+          <select className="input grow" value={v.messageTone} onChange={(e) => set({ messageTone: e.target.value as MessageTone })} data-testid="message-tone">
+            {MESSAGE_TONES.map((k) => <option key={k} value={k}>{t(`chat.tone_${k}`)}</option>)}
+          </select>
+          <button type="button" className="btn btn-sm" disabled={v.messageTone === "none"} onClick={() => preview("msg", () => playSound(`msg-${v.messageTone}`))}>
+            <Icon name="play" size={14} /> {t("chat.previewTone")}
+          </button>
+        </div>
+      </Field>
+      <Toggle label={t("chat.vibrate")} checked={v.vibrate} onChange={(x) => set({ vibrate: x })} />
+    </div>
+  );
 }
 
 function Verification() {

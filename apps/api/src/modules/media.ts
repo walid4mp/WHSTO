@@ -132,7 +132,8 @@ export default async function mediaRoutes(app: FastifyInstance) {
       }
       const maxSec = maxSecFor(q.purpose);
       if (dur > maxSec + 0.5) { await cleanup(); throw reject("media_too_long", 400, { maxSec, durationSec: Math.round(dur) }); }
-      durationMs = Math.round(dur * 1000);
+      // تسجيلات المتصفح المتدفقة بلا مدة في الترويسة: تُقاس بعد التحويل
+      durationMs = Number.isFinite(dur) && dur > 0 ? Math.round(dur * 1000) : undefined;
     }
     const { size } = await fsp.stat(abs(key));
     const isPrivate = q.private === "true" || ["verification", "love", "message", "voice"].includes(q.purpose);
