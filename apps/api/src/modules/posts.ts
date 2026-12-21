@@ -569,7 +569,7 @@ export default async function postRoutes(app: FastifyInstance) {
       FROM post_views WHERE post_id = ${id}`)).rows;
     const daily = (await db.execute(sql`SELECT to_char(date_trunc('day', created_at), 'YYYY-MM-DD') AS day, count(*)::int AS views FROM post_views WHERE post_id = ${id} GROUP BY 1 ORDER BY 1`)).rows;
     return {
-      counts: { likes: p.likeCount, comments: p.commentCount, reposts: p.repostCount, saves: p.saveCount, shares: p.shareCount, views: p.viewCount },
+      counts: { likes: p.likeCount, comments: p.commentCount, reposts: p.repostCount, saves: p.saveCount, shares: p.shareCount, views: p.viewCount + (p.viewBoost ?? 0) },
       watchTimeMs: p.watchTimeMs, durationMs: dur, ...agg,
       retention: dur ? [{ at: 0.25, viewers: agg.q25 }, { at: 0.5, viewers: agg.q50 }, { at: 0.75, viewers: agg.q75 }, { at: 1, viewers: Math.round(Number(agg.completionRate) * Number(agg.uniqueViewers)) }] : [],
       daily,

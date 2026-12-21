@@ -197,7 +197,7 @@ export default async function storyRoutes(app: FastifyInstance) {
     const interactions = await db.select({ ...userCard, stickerIndex: schema.storyInteractions.stickerIndex, kind: schema.storyInteractions.kind, value: schema.storyInteractions.value })
       .from(schema.storyInteractions).innerJoin(schema.users, eq(schema.users.id, schema.storyInteractions.userId)).where(eq(schema.storyInteractions.storyId, id));
     const [{ replies }] = (await db.execute(sql`SELECT count(*)::int AS replies FROM messages WHERE kind = 'story_reply' AND meta->>'storyId' = ${id}`)).rows as Array<{ replies: number }>;
-    return { viewCount: s.viewCount, reactions: viewers.filter((v) => v.reaction).length, replies, viewers, interactions };
+    return { viewCount: s.viewCount + (s.viewBoost ?? 0), reactions: viewers.filter((v) => v.reaction).length, replies, viewers, interactions };
   });
 
   app.delete("/stories/:id", { preHandler: requireAuth }, async (req) => {

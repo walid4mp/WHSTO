@@ -50,7 +50,7 @@ export function mediaView(m: typeof M.$inferSelect) {
 }
 
 /** حدود الرفع المعلنة للتطبيق والموقع (حتى يرفضا الملف المخالف قبل إرساله) */
-export const MAX_VIDEO_SEC = { post: 15 * 60, reel: 180, story: 60, message: 15 * 60, story_music: 10 * 60, avatar_anim: 6, profile_bg: 15 } as const;
+export const MAX_VIDEO_SEC = { voice: 10 * 60, post: 15 * 60, reel: 180, story: 60, message: 15 * 60, story_music: 10 * 60, avatar_anim: 6, profile_bg: 15 } as const;
 const maxSecFor = (purpose: string) => MAX_VIDEO_SEC[purpose as keyof typeof MAX_VIDEO_SEC] ?? 15 * 60;
 
 export default async function mediaRoutes(app: FastifyInstance) {
@@ -59,7 +59,7 @@ export default async function mediaRoutes(app: FastifyInstance) {
   app.post("/media", { preHandler: requireVerified, config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (req) => {
     const q = parse(z.object({
       private: z.enum(["true", "false"]).default("false"),
-      purpose: z.enum(["post", "reel", "message", "story", "avatar", "verification", "love", "ad", "community", "sticker", "story_music", "avatar_anim", "profile_bg"]).default("post"),
+      purpose: z.enum(["post", "reel", "message", "story", "avatar", "verification", "love", "ad", "community", "sticker", "story_music", "avatar_anim", "profile_bg", "voice"]).default("post"),
       // قص الصورة المتحركة (نسب من 0 إلى 1): مركز المربع وطول ضلعه نسبةً إلى الضلع الأقصر
       cx: z.coerce.number().min(0).max(1).optional(), cy: z.coerce.number().min(0).max(1).optional(), cs: z.coerce.number().min(0.2).max(1).optional(),
     }), req.query);
@@ -96,12 +96,22 @@ export default async function mediaRoutes(app: FastifyInstance) {
     const head = Buffer.alloc(32);
     await fh.read(head, 0, 32, 0);
     await fh.close();
-    const t = sniff(head);
+    let t = sniff(head);
     const allowDocs = q.purpose === "verification" || q.purpose === "message";
     if (!t || (t.kind === "document" && !allowDocs)) { await cleanup(); throw reject("unsupported_file_type"); }
     if (q.purpose === "reel" && t.kind !== "video") { await cleanup(); throw reject("video_post_requires_one_video"); }
     // موسيقى القصة: ملف صوتي فقط
     if (q.purpose === "story_music" && t.kind !== "audio") { await cleanup(); throw reject("audio_required"); }
+    // رسالة صوتية: صوت فقط. المتصفحات تسجّل webm/mp4 بلا صورة، فيُعاد تصنيفها صوتاً بعد التأكد من خلوّها من الفيديو
+    if (q.purpose === "voice") {
+      if (t.kind === "video") {
+        let streams: Array<{ codec_type?: string }> = [];
+        try { streams = (await ffprobe(abs(tmpKey))).streams; } catch { await cleanup(); throw reject("corrupt_media"); }
+        if (streams.some((s) => s.codec_type === "video") || !streams.some((s) => s.codec_type === "audio")) { await cleanup(); throw reject("audio_required"); }
+        t = { kind: "audio", mime: t.mime.replace("video/", "audio/"), ext: t.ext === "mp4" ? "m4a" : t.ext };
+      }
+      if (t.kind !== "audio") { await cleanup(); throw reject("audio_required"); }
+    }
     if (q.purpose === "avatar_anim" || q.purpose === "profile_bg") {
       const animImg = t.kind === "image" && (t.mime === "image/gif" || t.mime === "image/webp");
       if (t.kind !== "video" && !animImg) { await cleanup(); throw reject("animated_media_required"); }
@@ -125,7 +135,7 @@ export default async function mediaRoutes(app: FastifyInstance) {
       durationMs = Math.round(dur * 1000);
     }
     const { size } = await fsp.stat(abs(key));
-    const isPrivate = q.private === "true" || ["verification", "love", "message"].includes(q.purpose);
+    const isPrivate = q.private === "true" || ["verification", "love", "message", "voice"].includes(q.purpose);
     const [row] = await db.insert(M).values({
       id, ownerId: me(req).id, kind: t.kind === "document" ? "document" : t.kind, mime: t.mime, size, storageKey: key, isPrivate, durationMs, purpose: q.purpose,
       processOpts: q.purpose === "avatar_anim" ? { cx: q.cx ?? 0.5, cy: q.cy ?? 0.5, cs: q.cs ?? 1 } : null,

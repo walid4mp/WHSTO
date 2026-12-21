@@ -104,6 +104,8 @@ export const users = pgTable("users", {
   xp: integer("xp").notNull().default(0),
   level: integer("level").notNull().default(1),
   followerCount: integer("follower_count").notNull().default(0),
+  /** زيادة إدارية مُدقَّقة تُضاف عند العرض فقط (العدد الحقيقي يبقى في follower_count) */
+  followerBoost: integer("follower_boost").notNull().default(0),
   followingCount: integer("following_count").notNull().default(0),
   postCount: integer("post_count").notNull().default(0),
   lastSeenAt: ts("last_seen_at"),
@@ -131,6 +133,10 @@ export const userSettings = pgTable("user_settings", {
   notificationPrefs: jsonb("notification_prefs").$type<Record<string, boolean>>().notNull().default({}),
   adPersonalization: boolean("ad_personalization").notNull().default(false),
   interests: jsonb("interests").$type<string[]>().notNull().default([]),
+  /** نغمات: المكالمات الواردة، الرسائل، والاهتزاز */
+  ringtone: varchar("ringtone", { length: 24 }).notNull().default("whsto"),
+  messageTone: varchar("message_tone", { length: 24 }).notNull().default("pop"),
+  vibrate: boolean("vibrate").notNull().default(true),
   updatedAt: updatedAt(),
 });
 
@@ -338,6 +344,7 @@ export const posts = pgTable("posts", {
   saveCount: integer("save_count").notNull().default(0),
   shareCount: integer("share_count").notNull().default(0),
   viewCount: integer("view_count").notNull().default(0),
+  viewBoost: integer("view_boost").notNull().default(0),
   watchTimeMs: big("watch_time_ms").notNull().default(0),
   removedReason: text("removed_reason"),
   isFeatured: boolean("is_featured").notNull().default(false),
@@ -490,6 +497,7 @@ export const stories = pgTable("stories", {
   trimStart: real("trim_start"),
   trimEnd: real("trim_end"),
   viewCount: integer("view_count").notNull().default(0),
+  viewBoost: integer("view_boost").notNull().default(0),
   expiresAt: ts("expires_at").notNull(),
   clientKey: varchar("client_key", { length: 64 }),
   createdAt: createdAt(),
@@ -553,6 +561,9 @@ export const conversationMembers = pgTable("conversation_members", {
   mutedUntil: ts("muted_until"),
   archived: boolean("archived").notNull().default(false),
   pinned: boolean("pinned").notNull().default(false),
+  /** خلفية هذه المحادثة لهذا العضو وحده، ونغمة رسائلها (null = الافتراضي) */
+  background: text("background"),
+  tone: varchar("tone", { length: 24 }),
   isRequest: boolean("is_request").notNull().default(false),
   joinedAt: createdAt(),
   leftAt: ts("left_at"),
