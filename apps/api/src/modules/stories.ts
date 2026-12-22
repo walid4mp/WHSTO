@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { overlaySchema, stickerSchema, strokeSchema } from "../lib/editor.js";
 import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { db, schema } from "../db/index.js";
 import { requireAuth, requireVerified, me } from "../lib/auth.js";
@@ -26,25 +27,6 @@ async function loadStory(id: string, viewer: string, allowExpiredForAuthor = fal
   return s;
 }
 
-const stickerSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("poll"), question: z.string().max(100), options: z.array(z.string().max(40)).min(2).max(4), x: z.number(), y: z.number() }),
-  z.object({ type: z.literal("question"), prompt: z.string().max(100), x: z.number(), y: z.number() }),
-  z.object({ type: z.literal("mention"), userId: z.string().uuid(), username: z.string().max(40).optional(), x: z.number(), y: z.number() }),
-  z.object({ type: z.literal("hashtag"), tag: z.string().max(60), x: z.number(), y: z.number() }),
-  z.object({ type: z.literal("sticker"), stickerId: z.string().uuid(), x: z.number(), y: z.number(), scale: z.number().default(1) }),
-  z.object({ type: z.literal("link"), url: z.string().url(), x: z.number(), y: z.number() }),
-]);
-
-const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/);
-const unit = z.number().min(0).max(1);
-/** نص أو رمز تعبيري فوق القصة */
-const overlaySchema = z.object({
-  type: z.enum(["text", "emoji"]), text: z.string().trim().min(1).max(200), x: unit, y: unit,
-  size: z.number().min(0.02).max(0.4).default(0.07), color: hex.default("#ffffff"), bg: z.enum(["none", "solid", "soft"]).default("none"),
-  rotation: z.number().min(-180).max(180).default(0),
-});
-/** خط من الرسم اليدوي */
-const strokeSchema = z.object({ color: hex, width: z.number().min(0.002).max(0.05), points: z.array(z.tuple([unit, unit])).min(1).max(400) });
 const audienceEnum = z.enum(["public", "followers", "friends", "close_friends", "private"]);
 const peopleList = z.array(z.string().uuid()).max(500);
 

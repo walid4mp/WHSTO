@@ -2,6 +2,7 @@ import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db, schema } from "../db/index.js";
 import { canViewPostSql, userCard } from "./social.js";
 import { mediaView } from "../modules/media.js";
+import { resolveMentions } from "./mentions.js";
 
 const P = schema.posts;
 export type PostRow = typeof P.$inferSelect;
@@ -33,6 +34,23 @@ export async function hydratePosts(rows: PostRow[], viewerId: string | null, ext
     // حالة متابعة المشاهد لكل مؤلف (زر «متابعة» في الريلز والمنشورات): accepted أو pending أو لا شيء
     viewerId ? db.select({ id: schema.follows.followeeId, status: schema.follows.status }).from(schema.follows).where(and(eq(schema.follows.followerId, viewerId), inArray(schema.follows.followeeId, authorIds))) : [],
   ]);
+  // الإشارات المخزنة (النص المكتوب ← الحساب الحالي) والموسيقى المستخدمة في الريلز
+  const mentionRows = await db.select({ postId: schema.postMentions.postId, handle: schema.postMentions.handle, id: schema.users.id, username: schema.users.username })
+    .from(schema.postMentions).innerJoin(schema.users, eq(schema.users.id, schema.postMentions.userId)).where(and(inArray(schema.postMentions.postId, ids), eq(schema.users.status, "active")));
+  const musicOf = (r: PostRow) => (r.edit as { music?: { trackId?: string; mediaId?: string } } | null)?.music;
+  const trackIds = [...new Set(all.map((r) => musicOf(r)?.trackId).filter((x): x is string => !!x))];
+  const audioIds = [...new Set(all.map((r) => musicOf(r)?.mediaId).filter((x): x is string => !!x))];
+  const tracks = trackIds.length ? await db.select({ t: schema.musicTracks, m: schema.media }).from(schema.musicTracks).innerJoin(schema.media, eq(schema.media.id, schema.musicTracks.mediaId)).where(inArray(schema.musicTracks.id, trackIds)) : [];
+  const audios = audioIds.length ? await db.select().from(schema.media).where(inArray(schema.media.id, audioIds)) : [];
+  const musicView = (r: PostRow) => {
+    const mu = musicOf(r) as { trackId?: string; mediaId?: string; start?: number; end?: number; volume?: number } | undefined;
+    if (!mu) return null;
+    const t = mu.trackId ? tracks.find((x) => x.t.id === mu.trackId) : null;
+    const m = t ? t.m : mu.mediaId ? audios.find((a) => a.id === mu.mediaId) : null;
+    if (!m) return null;
+    const v = mediaView(m);
+    return { trackId: t?.t.id ?? null, title: t?.t.title ?? null, artist: t?.t.artist ?? null, coverUrl: t?.t.coverUrl ?? null, url: v.urls.original ?? Object.values(v.urls)[0] ?? null, start: mu.start ?? 0, end: mu.end ?? null, volume: mu.volume ?? 1 };
+  };
   const myReposts = viewerId ? await db.select({ id: P.repostOfId }).from(P).where(and(eq(P.authorId, viewerId), inArray(P.repostOfId, ids), eq(P.status, "published"))) : [];
   const am = new Map(authors.map((a) => [a.id, a]));
   const build = (r: PostRow): Record<string, unknown> => {
@@ -49,7 +67,9 @@ export async function hydratePosts(rows: PostRow[], viewerId: string | null, ext
       viewer: { reaction: myReacts.find((x) => x.targetId === r.id)?.type ?? null, bookmarked: myMarks.some((x) => x.postId === r.id), reposted: myReposts.some((x) => x.id === r.id), follow: myFollows.find((f) => f.id === r.authorId)?.status ?? null },
       allowComments: r.allowComments, allowDownload: r.allowDownload, audioTitle: r.audioTitle, captionsVtt: r.captionsVtt,
       location: r.location, isSensitive: r.isSensitive, communityId: r.communityId,
-      pinned: !!r.pinnedAt, featured: r.isFeatured,
+      pinned: !!r.pinnedAt, featured: r.isFeatured, allowDuet: r.allowDuet, pinnedCommentId: r.pinnedCommentId,
+      edit: r.type === "reel" && r.edit && Object.keys(r.edit).length ? r.edit : null, music: r.type === "reel" ? musicView(r) : null,
+      mentions: mentionRows.filter((x) => x.postId === r.id).map(({ handle, id, username }) => ({ handle: handle ?? username.toLowerCase(), id, username })),
       publishedAt: r.publishedAt, scheduledAt: r.scheduledAt, createdAt: r.createdAt, updatedAt: r.updatedAt,
     };
   };
@@ -66,10 +86,11 @@ export async function attachTags(postId: string, authorId: string, text: string,
     const [h] = await tx.insert(schema.hashtags).values({ tag, postCount: 1 }).onConflictDoUpdate({ target: schema.hashtags.tag, set: { postCount: sql`${schema.hashtags.postCount} + 1` } }).returning();
     await tx.insert(schema.postHashtags).values({ postId, hashtagId: h.id }).onConflictDoNothing();
   }
-  const mentioned = mentions.length ? await tx.select({ id: schema.users.id }).from(schema.users).where(and(inArray(sql`lower(${schema.users.username})`, mentions), eq(schema.users.status, "active"))) : [];
-  const ids = mentioned.map((m) => m.id).filter((id) => id !== authorId);
-  if (ids.length) await tx.insert(schema.postMentions).values(ids.map((userId) => ({ postId, userId }))).onConflictDoNothing();
-  return ids;
+  void mentions;
+  // الإشارات تُخزَّن بمعرّف الحساب والنص المكتوب (لا يُشار إلى محظور أو حساب غير نشط)
+  const found = await resolveMentions(text, authorId);
+  if (found.length) await tx.insert(schema.postMentions).values(found.map((m) => ({ postId, userId: m.id, handle: m.handle }))).onConflictDoNothing();
+  return found.map((m) => m.id);
 }
 
 /**

@@ -8,7 +8,9 @@ import { parse, idParam } from "../lib/validate.js";
 import { badRequest, forbidden, notFound, tooMany } from "../lib/errors.js";
 import { areFriends, isBlockedEither, isFollowing, pair, userCard } from "../lib/social.js";
 import { notify } from "../lib/notify.js";
-import { emitToUser, isOnline, onSocket } from "../lib/realtime.js";
+import { emitToUser, isForeground, isOnline, isViewing, onPresence, onSocket } from "../lib/realtime.js";
+import { presenceFor } from "../lib/presence.js";
+import { social } from "../lib/social-settings.js";
 import { decodeCursor, encodeCursor } from "../lib/pagination.js";
 import { mediaView } from "./media.js";
 import { moderateText } from "../lib/moderation.js";
@@ -74,6 +76,7 @@ export async function hydrateMessages(rows: Array<typeof MS.$inferSelect>, viewe
   const stickerIds = rows.map((r) => r.stickerId).filter(Boolean) as string[];
   const replyIds = rows.map((r) => r.replyToId).filter(Boolean) as string[];
   const sharedIds = rows.filter((r) => r.kind === "post_share" && !r.deletedAt).map((r) => sharedPostId(r.meta)).filter(Boolean) as string[];
+  const sharedUserIds = rows.filter((r) => r.kind === "profile_share" && !r.deletedAt).map((r) => (r.meta as { userId?: string })?.userId).filter((x): x is string => typeof x === "string");
   const sharedStoryIds = rows.filter((r) => (r.kind === "story_share" || r.kind === "story_reply") && !r.deletedAt).map((r) => sharedStoryId(r.meta)).filter(Boolean) as string[];
   const [medias, stickers, reacts, replies, senders, shared, sharedStories] = await Promise.all([
     mediaIds.length ? db.select().from(schema.media).where(inArray(schema.media.id, mediaIds)) : [],
@@ -84,6 +87,7 @@ export async function hydrateMessages(rows: Array<typeof MS.$inferSelect>, viewe
     postPreviews(sharedIds, viewer),
     storyPreviews(sharedStoryIds, viewer),
   ]);
+  const sharedUsers = sharedUserIds.length ? await db.select(userCard).from(schema.users).where(and(inArray(schema.users.id, sharedUserIds), eq(schema.users.status, "active"))) : [];
   return rows.map((r) => {
     const deleted = !!r.deletedAt;
     const rep = replies.find((x) => x.id === r.replyToId);
@@ -94,6 +98,7 @@ export async function hydrateMessages(rows: Array<typeof MS.$inferSelect>, viewe
       replyTo: rep ? { id: rep.id, kind: rep.kind, senderId: rep.senderId, body: rep.deletedAt ? null : rep.body?.slice(0, 200) } : null,
       forwarded: !!r.forwardedFromId, meta: r.meta, clientId: r.clientId,
       ...(r.kind === "post_share" ? { post: deleted ? null : (() => { const pid = sharedPostId(r.meta); return (pid && shared.get(pid)) ?? { id: pid, unavailable: true }; })() } : {}),
+      ...(r.kind === "profile_share" ? { profile: deleted ? null : sharedUsers.find((u) => u.id === (r.meta as { userId?: string })?.userId) ?? { id: (r.meta as { userId?: string })?.userId, unavailable: true } } : {}),
       ...(r.kind === "story_share" || r.kind === "story_reply" ? { story: deleted ? null : (() => { const sid = sharedStoryId(r.meta); return (sid && sharedStories.get(sid)) ?? { id: sid, unavailable: true }; })() } : {}),
       reactions: reacts.filter((x) => x.messageId === r.id).map(({ userId, type }) => ({ userId, type })),
       pinned: !!r.pinnedAt, editedAt: r.editedAt, deleted, expiresAt: r.expiresAt, createdAt: r.createdAt,
@@ -126,6 +131,12 @@ export async function sendMessage(conversationId: string, senderId: string, inpu
     if (!sid || !st || !(await storyPreviews([sid], senderId)).has(sid)) throw notFound("story_not_found");
     if (!st.allowShare && st.authorId !== senderId) throw forbidden("story_share_disabled");
     input = { ...input, meta: { storyId: sid } };
+  }
+  if (kind === "profile_share") {
+    const uidShared = (input.meta as { userId?: unknown } | undefined)?.userId;
+    const [u] = typeof uidShared === "string" && /^[0-9a-f-]{36}$/i.test(uidShared) ? await db.select({ id: schema.users.id }).from(schema.users).where(and(eq(schema.users.id, uidShared), eq(schema.users.status, "active"))) : [];
+    if (!u || (await isBlockedEither(senderId, u.id))) throw notFound("user_not_found");
+    input = { ...input, meta: { userId: u.id } };
   }
   if (["text", "story_reply"].includes(kind) && !input.body?.trim()) throw badRequest("empty_message");
   if (input.body && (await moderateText(input.body)).blocked) throw badRequest("content_policy_violation");
@@ -173,7 +184,9 @@ export async function sendMessage(conversationId: string, senderId: string, inpu
     const p = prefs.find((x) => x.userId === uid);
     const muted = !!p?.muted && p.muted > now;
     emitToUser(uid, "message:new", uid === senderId ? h : { ...h, alert: { muted, tone: p?.tone ?? null } });
-    if (uid !== senderId && !isOnline(uid)) {
+    // إشعار الهاتف لكل من لا يشاهد التطبيق الآن (مغلق أو في الخلفية حتى لو بقي الاتصال اللحظي قائماً)،
+    // ولا شيء لمن يقرأ هذه المحادثة نفسها الآن. من التطبيق مفتوح عنده يرى الرسالة فوراً في القائمة.
+    if (uid !== senderId && !(await isForeground(uid)) && !(await isViewing(uid, conversationId))) {
       if (!muted) await notify({ userId: uid, type: "message", actorId: senderId, entityType: "conversation", entityId: conversationId, data: { preview: kind === "text" ? input.body?.slice(0, 80) : kind } });
     }
   }
@@ -202,6 +215,16 @@ async function shareablePost(postId: string | null, senderId: string) {
   return target;
 }
 
+/** يسجل وصول رسائل هذه المحادثات إلى المستخدم ويبلغ المرسلين (مرة لكل رسالة جديدة فقط) */
+export async function markDelivered(uid: string, conversationIds: string[]) {
+  if (!conversationIds.length) return;
+  const now = new Date();
+  const upd = await db.update(CM).set({ lastDeliveredAt: now }).where(and(eq(CM.userId, uid), inArray(CM.conversationId, conversationIds), isNull(CM.leftAt),
+    sql`EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = ${CM.conversationId} AND m.sender_id <> ${uid} AND m.created_at > coalesce(${CM.lastDeliveredAt}, 'epoch'))`)).returning({ c: CM.conversationId });
+  if (!upd.length || !(await social("social.messaging")).deliveryReceipts) return;
+  for (const { c } of upd) for (const m of await activeMemberIds(c)) if (m !== uid) emitToUser(m, "message:delivered", { conversationId: c, userId: uid, at: now });
+}
+
 export async function sendDirectMessage(from: string, to: string, input: SendInput) {
   const { conv } = await getOrCreateDirect(from, to);
   return sendMessage(conv.id, from, input);
@@ -212,9 +235,31 @@ export default async function messageRoutes(app: FastifyInstance) {
   onSocket((socket, uid) => {
     socket.on("typing", async (p: { conversationId?: string; typing?: boolean }) => {
       if (!p?.conversationId || !/^[0-9a-f-]{36}$/.test(p.conversationId)) return;
+      if (!(await social("social.presence")).typing) return;
       if (!(await memberOf(p.conversationId, uid))) return;
       for (const m of await activeMemberIds(p.conversationId)) if (m !== uid) emitToUser(m, "typing", { conversationId: p.conversationId, userId: uid, typing: p.typing !== false });
     });
+  });
+
+  // «وصلت»: يرسلها جهاز المستلم فور استلام رسالة (أو فتح قائمة المحادثات)، ولا تُكتب مع كل حرف أو رسالة أكثر من مرة
+  onSocket((socket, uid) => {
+    socket.on("message:delivered", async (p: { conversationId?: string }) => {
+      if (!p?.conversationId || !/^[0-9a-f-]{36}$/.test(p.conversationId)) return;
+      await markDelivered(uid, [p.conversationId]).catch(() => {});
+    });
+  });
+  // تغيّر الاتصال: يُبلَّغ شركاء المحادثات الخاصة فقط، وبما يسمح به كل منهم
+  onPresence((uid, on) => {
+    void (async () => {
+      const partners = (await db.execute(sql`SELECT DISTINCT o.user_id AS id FROM conversation_members m JOIN conversations c ON c.id = m.conversation_id AND c.type <> 'group'
+        JOIN conversation_members o ON o.conversation_id = m.conversation_id AND o.user_id <> m.user_id AND o.left_at IS NULL
+        WHERE m.user_id = ${uid} AND m.left_at IS NULL LIMIT 500`)).rows.map((r) => r.id as string).filter(isOnline);
+      for (const pid of partners) {
+        const view = (await presenceFor(pid, [uid])).get(uid);
+        if (!view || view.online === null) continue;
+        emitToUser(pid, "presence", { userId: uid, online: on, lastSeenAt: on ? null : view.lastSeenAt });
+      }
+    })().catch(() => {});
   });
 
   app.post("/conversations", { preHandler: requireVerified, config: { rateLimit: { max: 60, timeWindow: "1 hour" } } }, async (req) => {
@@ -248,7 +293,7 @@ export default async function messageRoutes(app: FastifyInstance) {
       SELECT c.id, c.type, c.title, c.avatar_url AS "avatarUrl", c.theme, c.last_message_at AS "lastMessageAt", c.disappearing_seconds AS "disappearingSeconds",
         cm.pinned, cm.archived, cm.muted_until AS "mutedUntil", cm.is_request AS "isRequest",
         (SELECT count(*)::int FROM messages m WHERE m.conversation_id = c.id AND m.sender_id <> ${uid} AND m.deleted_at IS NULL AND m.created_at > coalesce(cm.last_read_at, 'epoch')) AS unread,
-        (SELECT json_build_object('id', m.id, 'kind', m.kind, 'body', CASE WHEN m.deleted_at IS NULL THEN left(m.body, 120) END, 'senderId', m.sender_id, 'createdAt', m.created_at, 'deleted', m.deleted_at IS NOT NULL, 'voice', coalesce((m.meta->>'voice')::boolean, false), 'durationMs', (m.meta->>'durationMs')::int)
+        (SELECT json_build_object('id', m.id, 'kind', m.kind, 'body', CASE WHEN m.deleted_at IS NULL THEN left(m.body, 120) END, 'senderId', m.sender_id, 'createdAt', m.created_at, 'deleted', m.deleted_at IS NOT NULL, 'voice', coalesce((m.meta->>'voice')::boolean, false), 'durationMs', (m.meta->>'durationMs')::int, 'call', CASE WHEN m.kind = 'call' THEN m.meta END)
           FROM messages m WHERE m.conversation_id = c.id AND NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.message_id = m.id AND h.user_id = ${uid}) ORDER BY m.created_at DESC LIMIT 1) AS "lastMessage",
         (SELECT json_agg(json_build_object('id', u.id, 'username', u.username, 'displayName', u.display_name, 'avatarUrl', u.avatar_url, 'verifiedType', u.verified_type))
           FROM conversation_members om JOIN users u ON u.id = om.user_id WHERE om.conversation_id = c.id AND om.user_id <> ${uid} AND om.left_at IS NULL) AS members
@@ -257,14 +302,18 @@ export default async function messageRoutes(app: FastifyInstance) {
         AND ${q.filter === "archived" ? sql`cm.archived` : q.filter === "requests" ? sql`cm.is_request AND NOT cm.archived` : sql`NOT cm.archived AND NOT cm.is_request`}
         AND (c.last_message_at IS NOT NULL OR c.created_by = ${uid})
       ORDER BY cm.pinned DESC, c.last_message_at DESC NULLS LAST LIMIT ${q.limit}`);
-    return { items: rows.rows.map((r) => ({ ...r, members: ((r.members as Array<{ id: string }>) ?? []).map((m) => ({ ...m, online: isOnline(m.id) })) })) };
+    const ids = [...new Set(rows.rows.flatMap((r) => ((r.members as Array<{ id: string }>) ?? []).map((m) => m.id)))];
+    const pres = await presenceFor(uid, ids);
+    // فتح القائمة يعني أن الرسائل وصلت إلى هذا الجهاز
+    void markDelivered(uid, rows.rows.filter((r) => Number(r.unread) > 0).map((r) => r.id as string)).catch(() => {});
+    return { items: rows.rows.map((r) => ({ ...r, members: ((r.members as Array<{ id: string }>) ?? []).map((m) => ({ ...m, ...(pres.get(m.id) ?? { online: null, lastSeenAt: null }) })) })) };
   });
 
   app.get("/conversations/:id", { preHandler: requireAuth }, async (req) => {
     const { id } = parse(idParam, req.params);
     const mine = await requireMember(id, me(req).id);
     const [c] = await db.select().from(CV).where(eq(CV.id, id));
-    const members = await db.select({ ...userCard, role: CM.role, lastReadAt: CM.lastReadAt }).from(CM).innerJoin(schema.users, eq(schema.users.id, CM.userId)).where(and(eq(CM.conversationId, id), isNull(CM.leftAt)));
+    const members = await db.select({ ...userCard, role: CM.role, lastReadAt: CM.lastReadAt, lastDeliveredAt: CM.lastDeliveredAt }).from(CM).innerJoin(schema.users, eq(schema.users.id, CM.userId)).where(and(eq(CM.conversationId, id), isNull(CM.leftAt)));
     // إيصالات القراءة تحترم إعدادات الخصوصية
     const settings = await db.select({ userId: schema.userSettings.userId, rr: schema.userSettings.readReceipts }).from(schema.userSettings).where(inArray(schema.userSettings.userId, members.map((m) => m.id)));
     // خلفية صورة خاصة: رابط موقّع مؤقت لصاحبها فقط
@@ -273,7 +322,11 @@ export default async function messageRoutes(app: FastifyInstance) {
       const [bm] = await db.select().from(schema.media).where(eq(schema.media.id, mine.background.slice(6)));
       if (bm?.status === "ready") { const v = mediaView(bm); backgroundUrl = v.urls.lg ?? v.urls.md ?? Object.values(v.urls)[0] ?? null; }
     }
-    return { conversation: { ...c, directKey: undefined, me: { ...mine, backgroundUrl }, members: members.map((m) => ({ ...m, online: isOnline(m.id), lastReadAt: settings.find((s) => s.userId === m.id)?.rr === false ? null : m.lastReadAt })) } };
+    const pres = await presenceFor(me(req).id, members.map((m) => m.id));
+    const cfg = await social("social.messaging");
+    return { conversation: { ...c, directKey: undefined, me: { ...mine, backgroundUrl }, members: members.map((m) => ({ ...m, ...(pres.get(m.id) ?? { online: null, lastSeenAt: null }),
+      lastReadAt: !cfg.readReceipts || settings.find((s) => s.userId === m.id)?.rr === false ? null : m.lastReadAt,
+      lastDeliveredAt: cfg.deliveryReceipts ? m.lastDeliveredAt : null })) } };
   });
 
   app.patch("/conversations/:id", { preHandler: requireAuth }, async (req) => {
@@ -361,13 +414,16 @@ export default async function messageRoutes(app: FastifyInstance) {
       .orderBy(desc(MS.createdAt), desc(MS.id)).limit(q.limit + 1);
     const items = rows.slice(0, q.limit);
     const last = items[items.length - 1];
+    if (!c) void markDelivered(uid, [id]).catch(() => {});
     return { items: await hydrateMessages(items, uid), nextCursor: rows.length > q.limit && last ? encodeCursor(last.createdAt, last.id) : null };
   });
 
   app.post("/conversations/:id/messages", { preHandler: requireVerified, config: { rateLimit: { max: 120, timeWindow: "1 minute" } } }, async (req) => {
     const { id } = parse(idParam, req.params);
     const b = parse(z.object({
-      kind: z.enum(["text", "image", "video", "audio", "file", "sticker", "gif"]).optional(), body: z.string().max(4000).optional(),
+      kind: z.enum(["text", "image", "video", "audio", "file", "sticker", "gif", "profile_share"]).optional(), body: z.string().max(4000).optional(),
+      /** مشاركة حساب: معرّف الحساب */
+      userId: z.string().uuid().optional(),
       mediaId: z.string().uuid().optional(), stickerId: z.string().uuid().optional(), replyToId: z.string().uuid().optional(),
       clientId: z.string().max(64).optional(), gifUrl: z.string().url().max(500).optional(),
       /** رسالة صوتية: موجة مختصرة (حتى 64 قيمة 0..100) لعرضها دون تحميل الملف */
@@ -377,7 +433,11 @@ export default async function messageRoutes(app: FastifyInstance) {
       if (!b.gifUrl || !/^https:\/\/(media\d?\.giphy\.com|media\.tenor\.com)\//.test(b.gifUrl)) throw badRequest("invalid_gif");
       return { message: await sendMessage(id, me(req).id, { kind: "gif", meta: { gifUrl: b.gifUrl }, clientId: b.clientId, replyToId: b.replyToId }) };
     }
-    const { waveform, ...rest } = b;
+    if (b.kind === "profile_share") {
+      if (!b.userId || !(await social("social.messaging")).profileShare) throw badRequest("invalid_profile_share");
+      return { message: await sendMessage(id, me(req).id, { kind: "profile_share", meta: { userId: b.userId }, clientId: b.clientId, body: b.body, replyToId: b.replyToId }) };
+    }
+    const { waveform, userId: _u, ...rest } = b; // eslint-disable-line @typescript-eslint/no-unused-vars
     if (waveform) {
       if (b.kind !== "audio" || !b.mediaId) throw badRequest("invalid_voice");
       return { message: await sendMessage(id, me(req).id, { ...rest, meta: { voice: true, waveform } }) };
@@ -391,6 +451,8 @@ export default async function messageRoutes(app: FastifyInstance) {
     await requireMember(id, uid);
     const now = new Date();
     await db.update(CM).set({ lastReadAt: now }).where(and(eq(CM.conversationId, id), eq(CM.userId, uid)));
+    await markDelivered(uid, [id]);
+    if (!(await social("social.messaging")).readReceipts) return { ok: true };
     const [s] = await db.select({ rr: schema.userSettings.readReceipts }).from(schema.userSettings).where(eq(schema.userSettings.userId, uid));
     if (s?.rr !== false) for (const m of await activeMemberIds(id)) if (m !== uid) emitToUser(m, "message:read", { conversationId: id, userId: uid, at: now });
     return { ok: true };

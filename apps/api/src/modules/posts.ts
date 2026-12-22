@@ -10,6 +10,9 @@ import { badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
 import { canViewPostSql, isBlockedEither, addXp, userCard } from "../lib/social.js";
 import { attachTags, hydratePosts, type PostRow } from "../lib/posts.js";
 import { notify } from "../lib/notify.js";
+import { commentMentionsMap, resolveMentions } from "../lib/mentions.js";
+import { social } from "../lib/social-settings.js";
+import { reelEditSchema, type ReelEdit } from "../lib/editor.js";
 import { decodeCursor, encodeCursor, pageQuery } from "../lib/pagination.js";
 import { hasPermission } from "../lib/rbac.js";
 import { injectSponsored } from "../lib/ads.js";
@@ -42,11 +45,15 @@ const createSchema = z.object({
   coverMediaId: z.string().uuid().optional(),
   location: z.string().max(120).optional(),
   isSensitive: z.boolean().default(false),
+  /** تحرير الريلز (نفس صيغة محرر القصص) */
+  edit: reelEditSchema.optional(),
+  /** نشر من مسودة: تُحذف المسودة بعد النشر */
+  draftId: z.string().uuid().optional(),
   /** مفتاح المسودة من العميل: يمنع تكرار المنشور عند النقر مرتين أو إعادة المحاولة بعد انقطاع */
   clientKey: z.string().trim().min(8).max(64).regex(/^[A-Za-z0-9_-]+$/).optional(),
 });
 
-async function loadVisiblePost(id: string, viewerId: string | null) {
+export async function loadVisiblePost(id: string, viewerId: string | null) {
   const [p] = await db.select().from(P).where(and(eq(P.id, id), isNull(P.deletedAt),
     or(eq(P.status, "published"), viewerId ? eq(P.authorId, viewerId) : sql`false`), canViewPostSql(viewerId)));
   if (!p) throw notFound("post_not_found");
@@ -71,6 +78,52 @@ function pageOut<T extends PostRow>(rows: T[], limit: number) {
   return { rows: items, nextCursor: rows.length > limit && last ? encodeCursor(last.publishedAt ?? last.createdAt, last.id) : null };
 }
 const mutedSql = (viewer: string) => sql`NOT EXISTS (SELECT 1 FROM mutes m WHERE m.user_id = ${viewer} AND m.muted_id = ${P.authorId})`;
+
+/** يتحقق من تحرير الريلز مقابل إعدادات الإدارة والملف نفسه، ويثبّت ما يأتي من الخادم (اسم المُشار إليه، مصدر الموسيقى) */
+async function validateReelEdit(e: ReelEdit, uid: string, durSec: number) {
+  const ed = await social("social.reelEditor"), mc = await social("social.music"), sc = await social("social.stickers");
+  const off = (on: boolean, used: boolean) => { if (used && !on) throw forbidden("feature_disabled"); };
+  off(ed.text, e.overlays.some((o) => o.type === "text"));
+  off(ed.stickers, e.stickers.length > 0 || e.overlays.some((o) => o.type === "emoji"));
+  off(ed.drawing, e.drawing.length > 0);
+  off(ed.filters, e.filter !== "none" || e.effect !== "none");
+  off(ed.speed, e.speed !== 1);
+  off(ed.trim, e.trimStart !== undefined || e.trimEnd !== undefined);
+  off(ed.music, !!e.music);
+  for (const st of e.stickers) {
+    const allowed: Record<string, boolean> = { poll: sc.poll, question: sc.question, mention: sc.mention, location: sc.location, gif: sc.gif, whsto: sc.whsto, sticker: sc.whsto, hashtag: true, link: true };
+    off(allowed[st.type] !== false, true);
+  }
+  if (e.trimStart !== undefined || e.trimEnd !== undefined) {
+    const st = e.trimStart ?? 0, en = e.trimEnd ?? durSec;
+    if (en - st < 1 || (durSec > 0 && en > durSec + 0.5)) throw badRequest("invalid_trim");
+  }
+  const texts = e.overlays.map((o) => o.text).concat(e.stickers.flatMap((s) => (s.type === "poll" ? [s.question, ...s.options] : s.type === "question" ? [s.prompt] : s.type === "location" ? [s.name] : [])));
+  if (texts.length && (await moderateText(texts.join("\n"), uid)).blocked) throw badRequest("content_policy_violation");
+  for (const st of e.stickers) if (st.type === "mention") {
+    const [u] = await db.select({ username: schema.users.username }).from(schema.users).where(and(eq(schema.users.id, st.userId), eq(schema.users.status, "active")));
+    if (!u || (await isBlockedEither(uid, st.userId))) throw badRequest("invalid_sticker");
+    st.username = u.username;
+  }
+  let musicTrackId: string | null = null;
+  if (e.music) {
+    const clipMax = mc.maxClipSec;
+    if (e.music.trackId) {
+      if (!mc.library) throw forbidden("feature_disabled");
+      const [t] = await db.select().from(schema.musicTracks).where(and(eq(schema.musicTracks.id, e.music.trackId), eq(schema.musicTracks.active, true)));
+      if (!t) throw badRequest("invalid_music");
+      if (t.durationMs && e.music.start > t.durationMs / 1000 - 1) throw badRequest("invalid_music_start");
+      musicTrackId = t.id;
+    } else {
+      if (!mc.userUpload) throw forbidden("feature_disabled");
+      const [a] = await db.select().from(schema.media).where(and(eq(schema.media.id, e.music.mediaId!), eq(schema.media.ownerId, uid)));
+      if (!a || a.kind !== "audio" || a.status !== "ready" || a.isPrivate) throw badRequest("invalid_music");
+      if (a.durationMs && e.music.start > a.durationMs / 1000 - 1) throw badRequest("invalid_music_start");
+    }
+    if (e.music.end !== undefined && e.music.end - e.music.start > clipMax + 0.5) throw badRequest("music_clip_too_long", undefined, { maxSec: clipMax });
+  }
+  return { edit: e as unknown as Record<string, unknown>, musicTrackId };
+}
 
 export default async function postRoutes(app: FastifyInstance) {
   // ── إنشاء منشور ──
@@ -110,7 +163,17 @@ export default async function postRoutes(app: FastifyInstance) {
     if (b.type === "text" && (kinds.length || !b.body.trim())) throw badRequest("text_post_requires_body_only");
     if (b.type === "photo" && (!kinds.length || kinds.some((k) => k !== "image"))) throw badRequest("photo_post_requires_images");
     if ((b.type === "video" || b.type === "reel") && (kinds.length !== 1 || kinds[0] !== "video")) throw badRequest("video_post_requires_one_video");
-    if (b.type === "reel" && (mediaRows[0].durationMs ?? 0) > 180_500) throw badRequest("reel_too_long", undefined, { maxSec: 180 });
+    let edit: Record<string, unknown> = {};
+    let musicTrackId: string | null = null;
+    if (b.type === "reel") {
+      const rc = await social("social.reels");
+      if (!rc.enabled) throw forbidden("feature_disabled");
+      const durSec = (mediaRows[0].durationMs ?? 0) / 1000;
+      const st = b.edit?.trimStart ?? 0, en = b.edit?.trimEnd ?? durSec;
+      // المدة المنشورة فعلاً بعد القص والسرعة
+      if ((en - st) / (b.edit?.speed ?? 1) > rc.maxDurationSec + 0.5) throw badRequest("reel_too_long", undefined, { maxSec: rc.maxDurationSec });
+      if (b.edit) ({ edit, musicTrackId } = await validateReelEdit(b.edit, uid, durSec));
+    } else if (b.edit) throw badRequest("edit_reel_only");
     if (b.type === "poll" && (!b.poll || kinds.length)) throw badRequest("poll_required");
     if (b.status === "scheduled") {
       if (!b.scheduledAt || new Date(b.scheduledAt) <= new Date()) throw badRequest("invalid_schedule");
@@ -131,7 +194,7 @@ export default async function postRoutes(app: FastifyInstance) {
         scheduledAt: b.scheduledAt ? new Date(b.scheduledAt) : null, publishedAt: b.status === "published" ? now : null,
         quoteOfId: b.quoteOfId, communityId: b.communityId, allowComments: b.allowComments, allowDownload: b.allowDownload,
         allowDuet: b.allowDuet, audioTitle: b.audioTitle, captionsVtt: b.captionsVtt, location: b.location,
-        isSensitive: b.isSensitive || mod.sensitive, coverMediaId: b.coverMediaId,
+        isSensitive: b.isSensitive || mod.sensitive, coverMediaId: b.coverMediaId, edit, musicTrackId,
       }).returning();
       if (b.mediaIds.length) await tx.insert(schema.postMedia).values(b.mediaIds.map((mediaId, i) => ({ postId: p.id, mediaId, position: i, altText: b.altTexts?.[i] })));
       if (b.poll) {
@@ -146,6 +209,11 @@ export default async function postRoutes(app: FastifyInstance) {
       throw e;
     }
     if (post.status === "published") await publishSideEffects(post);
+    if (b.draftId) await db.delete(schema.postDrafts).where(and(eq(schema.postDrafts.id, b.draftId), eq(schema.postDrafts.userId, uid)));
+    if (musicTrackId) await db.update(schema.musicTracks).set({ usageCount: sql`${schema.musicTracks.usageCount} + 1` }).where(eq(schema.musicTracks.id, musicTrackId));
+    // ملصقات الإشارة في الريلز: إشعار من أُشير إليه
+    for (const st of (edit.stickers as Array<{ type: string; userId?: string }> | undefined) ?? []) if (st.type === "mention" && st.userId && post.status === "published")
+      await notify({ userId: st.userId, type: "mention", actorId: uid, entityType: "post", entityId: post.id });
     const [h] = await hydratePosts([post], uid);
     return { post: h };
   });
@@ -170,6 +238,17 @@ export default async function postRoutes(app: FastifyInstance) {
     const publish = publishNow && p.status !== "published" && p.status !== "removed";
     const [u] = await db.update(P).set({ ...rest, updatedAt: new Date(), ...(publish ? { status: "published", publishedAt: new Date(), scheduledAt: null } : {}) }).where(eq(P.id, id)).returning();
     if (publish) await publishSideEffects(u);
+    else if (b.body !== undefined && u.status === "published") {
+      // تعديل النص: الإشارات الجديدة فقط تُخزَّن وتُشعر، والمحذوفة تُزال
+      const found = await resolveMentions(b.body, u.authorId);
+      const before = await db.select({ userId: schema.postMentions.userId }).from(schema.postMentions).where(eq(schema.postMentions.postId, id));
+      const gone = before.filter((x) => !found.some((f) => f.id === x.userId)).map((x) => x.userId);
+      if (gone.length) await db.delete(schema.postMentions).where(and(eq(schema.postMentions.postId, id), inArray(schema.postMentions.userId, gone)));
+      for (const f of found.filter((f) => !before.some((x) => x.userId === f.id))) {
+        await db.insert(schema.postMentions).values({ postId: id, userId: f.id, handle: f.handle }).onConflictDoNothing();
+        await notify({ userId: f.id, type: "mention", actorId: u.authorId, entityType: "post", entityId: id });
+      }
+    }
     return { post: (await hydratePosts([u], me(req).id))[0] };
   });
 
@@ -385,7 +464,7 @@ export default async function postRoutes(app: FastifyInstance) {
     if (exists) return { ok: true, id: exists.id };
     const [r] = await db.insert(P).values({ authorId: uid, type: "text", repostOfId: target, status: "published", publishedAt: new Date() }).returning();
     await db.update(P).set({ repostCount: sql`${P.repostCount} + 1` }).where(eq(P.id, target));
-    await notify({ userId: p.authorId, type: "like", actorId: uid, entityType: "post", entityId: target, data: { repost: true } });
+    await notify({ userId: p.authorId, type: "repost", actorId: uid, entityType: "post", entityId: target, data: { repostId: r.id } });
     return { ok: true, id: r.id };
   });
   app.delete("/posts/:id/repost", { preHandler: requireAuth }, async (req) => {
@@ -598,29 +677,86 @@ export default async function postRoutes(app: FastifyInstance) {
     };
   });
 
-  // ── التعليقات المتداخلة ──
+  // ── التعليقات المتداخلة (المنشورات والريلز بالنظام نفسه) ──
+  /** يُثري التعليقات بالمؤلف، ملخص التفاعلات، تفاعل المشاهد، والإشارات المخزنة */
+  async function hydrateComments(rows: Array<{ c: typeof C.$inferSelect; author: unknown }>, uid: string | null, pinnedId: string | null) {
+    const ids = rows.map((r) => r.c.id);
+    if (!ids.length) return [];
+    const [mine, summary, mentions] = await Promise.all([
+      uid ? db.select({ targetId: R.targetId, type: R.type }).from(R).where(and(eq(R.userId, uid), eq(R.targetType, "comment"), inArray(R.targetId, ids))) : [],
+      db.select({ targetId: R.targetId, type: R.type, n: sql<number>`count(*)::int` }).from(R).where(and(eq(R.targetType, "comment"), inArray(R.targetId, ids))).groupBy(R.targetId, R.type),
+      commentMentionsMap(ids),
+    ]);
+    return rows.map(({ c, author }) => {
+      const my = mine.find((m) => m.targetId === c.id)?.type ?? null;
+      return {
+        id: c.id, postId: c.postId, body: c.body, parentId: c.parentId, author, likeCount: c.likeCount, replyCount: c.replyCount, createdAt: c.createdAt, editedAt: c.editedAt,
+        liked: !!my, myReaction: my, reactions: summary.filter((x) => x.targetId === c.id).sort((a, b) => b.n - a.n).slice(0, 3).map(({ type, n }) => ({ type, count: n })),
+        mentions: mentions.get(c.id) ?? [], pinned: c.id === pinnedId,
+      };
+    });
+  }
+  const blockFilter = (uid: string | null) => uid ? sql`NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = ${C.authorId} AND b.blocked_id = ${uid}) OR (b.blocker_id = ${uid} AND b.blocked_id = ${C.authorId}))` : undefined;
+
   app.get("/posts/:id/comments", { preHandler: optionalAuth }, async (req) => {
     const { id } = parse(idParam, req.params);
-    const q = parse(pageQuery.extend({ parentId: z.string().uuid().optional() }), req.query);
+    const q = parse(pageQuery.extend({ parentId: z.string().uuid().optional(), sort: z.enum(["new", "top", "old"]).default("new") }), req.query);
     const uid = req.user?.id ?? null;
-    await loadVisiblePost(id, uid);
+    const p = await loadVisiblePost(id, uid);
+    const base = and(eq(C.postId, id), q.parentId ? eq(C.parentId, q.parentId) : isNull(C.parentId), eq(C.status, "visible"), isNull(C.deletedAt), blockFilter(uid));
+    const pinnedId = p.pinnedCommentId;
+    // الردود دائماً بترتيب زمني تصاعدي؛ التعليقات الرئيسية: الأحدث أو الأقدم (مؤشر زمني) أو الأكثر تفاعلاً (مؤشر إزاحة)
+    if (!q.parentId && q.sort === "top") {
+      const offset = q.cursor?.startsWith("o:") ? Math.max(0, Number(q.cursor.slice(2)) || 0) : 0;
+      const rows = await db.select({ c: C, author: userCard }).from(C).innerJoin(schema.users, eq(schema.users.id, C.authorId))
+        .where(and(base, pinnedId ? ne(C.id, pinnedId) : undefined)).orderBy(desc(sql`${C.likeCount} * 2 + ${C.replyCount}`), desc(C.createdAt), desc(C.id)).limit(q.limit + 1).offset(offset);
+      const items = rows.slice(0, q.limit);
+      return { items: await hydrateComments(items, uid, pinnedId), nextCursor: rows.length > q.limit ? `o:${offset + q.limit}` : null, pinned: offset === 0 ? await pinnedComment(pinnedId, id, uid) : null };
+    }
     const c = decodeCursor(q.cursor);
+    const asc = !!q.parentId || q.sort === "old";
     const rows = await db.select({ c: C, author: userCard }).from(C).innerJoin(schema.users, eq(schema.users.id, C.authorId))
-      .where(and(eq(C.postId, id), q.parentId ? eq(C.parentId, q.parentId) : isNull(C.parentId), eq(C.status, "visible"), isNull(C.deletedAt),
-        uid ? sql`NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = ${C.authorId} AND b.blocked_id = ${uid}) OR (b.blocker_id = ${uid} AND b.blocked_id = ${C.authorId}))` : undefined,
-        c ? (q.parentId ? or(sql`${C.createdAt} > ${c.date}`, and(eq(C.createdAt, c.date), sql`${C.id} > ${c.id}`)) : or(lt(C.createdAt, c.date), and(eq(C.createdAt, c.date), lt(C.id, c.id)))) : undefined))
-      .orderBy(...(q.parentId ? [C.createdAt, C.id] : [desc(C.createdAt), desc(C.id)])).limit(q.limit + 1);
+      .where(and(base, !q.parentId && pinnedId ? ne(C.id, pinnedId) : undefined,
+        c ? (asc ? or(sql`${C.createdAt} > ${c.date}`, and(eq(C.createdAt, c.date), sql`${C.id} > ${c.id}`)) : or(lt(C.createdAt, c.date), and(eq(C.createdAt, c.date), lt(C.id, c.id)))) : undefined))
+      .orderBy(...(asc ? [C.createdAt, C.id] : [desc(C.createdAt), desc(C.id)])).limit(q.limit + 1);
     const items = rows.slice(0, q.limit);
-    const mine = uid && items.length ? await db.select().from(R).where(and(eq(R.userId, uid), eq(R.targetType, "comment"), inArray(R.targetId, items.map((i) => i.c.id)))) : [];
     const last = items[items.length - 1];
     return {
-      items: items.map(({ c, author }) => ({ id: c.id, body: c.body, parentId: c.parentId, author, likeCount: c.likeCount, replyCount: c.replyCount, createdAt: c.createdAt, editedAt: c.editedAt, liked: mine.some((m) => m.targetId === c.id) })),
+      items: await hydrateComments(items, uid, pinnedId),
       nextCursor: rows.length > q.limit && last ? encodeCursor(last.c.createdAt, last.c.id) : null,
+      pinned: !q.parentId && !c ? await pinnedComment(pinnedId, id, uid) : null,
     };
   });
+  async function pinnedComment(pinnedId: string | null, postId: string, uid: string | null) {
+    if (!pinnedId) return null;
+    const rows = await db.select({ c: C, author: userCard }).from(C).innerJoin(schema.users, eq(schema.users.id, C.authorId))
+      .where(and(eq(C.id, pinnedId), eq(C.postId, postId), eq(C.status, "visible"), isNull(C.deletedAt), blockFilter(uid)));
+    return (await hydrateComments(rows, uid, pinnedId))[0] ?? null;
+  }
+  /** يخزن إشارات التعليق ويُشعر من أُشير إليه حديثاً فقط (التعديل لا يكرر الإشعار) */
+  async function syncCommentMentions(commentId: string, postId: string, body: string, authorId: string, notifyNew: boolean) {
+    const found = await resolveMentions(body, authorId);
+    const before = await db.select({ userId: schema.commentMentions.userId }).from(schema.commentMentions).where(eq(schema.commentMentions.commentId, commentId));
+    const keep = new Set(found.map((f) => f.id));
+    const gone = before.filter((b) => !keep.has(b.userId)).map((b) => b.userId);
+    if (gone.length) await db.delete(schema.commentMentions).where(and(eq(schema.commentMentions.commentId, commentId), inArray(schema.commentMentions.userId, gone)));
+    const fresh = found.filter((f) => !before.some((b) => b.userId === f.id));
+    if (fresh.length) await db.insert(schema.commentMentions).values(fresh.map((f) => ({ commentId, userId: f.id, handle: f.handle }))).onConflictDoNothing();
+    if (notifyNew && (await social("social.mentions")).notify) {
+      for (const f of fresh) {
+        // من لا يستطيع رؤية المنشور لا يُشعر (الإشعار يكشف وجوده)
+        const ok = await loadVisiblePost(postId, f.id).then(() => true, () => false);
+        if (ok) await notify({ userId: f.id, type: "mention", actorId: authorId, entityType: "post", entityId: postId, data: { commentId, inComment: true, preview: body.slice(0, 80) } });
+      }
+    }
+    return found.map((f) => f.id);
+  }
+
   app.post("/posts/:id/comments", { preHandler: requireVerified, config: { rateLimit: { max: 120, timeWindow: "1 hour" } } }, async (req) => {
     const { id } = parse(idParam, req.params);
-    const b = parse(z.object({ body: z.string().trim().min(1).max(2000), parentId: z.string().uuid().optional() }), req.body);
+    const cfg = await social("social.comments");
+    if (!cfg.enabled) throw forbidden("comments_disabled");
+    const b = parse(z.object({ body: z.string().trim().min(1).max(Math.min(2000, cfg.maxLength)), parentId: z.string().uuid().optional(), clientKey: z.string().max(64).optional() }), req.body);
     const uid = me(req).id;
     const p = await loadVisiblePost(id, uid);
     if (!p.allowComments && p.authorId !== uid) throw forbidden("comments_disabled");
@@ -630,52 +766,106 @@ export default async function postRoutes(app: FastifyInstance) {
     if (b.parentId) {
       [parent] = await db.select().from(C).where(and(eq(C.id, b.parentId), eq(C.postId, id), isNull(C.deletedAt)));
       if (!parent) throw notFound("parent_not_found");
-      if (parent.parentId) b.parentId = parent.parentId; // عمق مستويين للتنظيم
+      // الرد على رد: يُحفظ تحت التعليق الرئيسي (مستويان للتنظيم) ويُشار تلقائياً إلى صاحب الرد في الواجهة
+      if (parent.parentId) b.parentId = parent.parentId;
     }
+    // منع التكرار عند الضغط مرتين أو إعادة الإرسال بعد انقطاع: نفس النص من نفس الشخص خلال 10 ثوانٍ
+    const [dup] = await db.select({ c: C, author: userCard }).from(C).innerJoin(schema.users, eq(schema.users.id, C.authorId))
+      .where(and(eq(C.postId, id), eq(C.authorId, uid), eq(C.body, b.body), b.parentId ? eq(C.parentId, b.parentId) : isNull(C.parentId), isNull(C.deletedAt), sql`${C.createdAt} > now() - interval '10 seconds'`)).limit(1);
+    if (dup) return { comment: (await hydrateComments([dup], uid, p.pinnedCommentId))[0] };
     const [c] = await db.insert(C).values({ postId: id, authorId: uid, body: b.body, parentId: b.parentId }).returning();
     await db.update(P).set({ commentCount: sql`${P.commentCount} + 1` }).where(eq(P.id, id));
     if (b.parentId) await db.update(C).set({ replyCount: sql`${C.replyCount} + 1` }).where(eq(C.id, b.parentId));
-    await notify({ userId: p.authorId, type: "comment", actorId: uid, entityType: "post", entityId: id, data: { commentId: c.id, preview: b.body.slice(0, 80) } });
-    if (parent && parent.authorId !== p.authorId) await notify({ userId: parent.authorId, type: "reply", actorId: uid, entityType: "post", entityId: id, data: { commentId: c.id } });
-    const { mentions } = (await import("../lib/posts.js")).extractTags(b.body);
-    if (mentions.length) {
-      const us = await db.select({ id: schema.users.id }).from(schema.users).where(inArray(sql`lower(${schema.users.username})`, mentions));
-      for (const u of us) await notify({ userId: u.id, type: "mention", actorId: uid, entityType: "post", entityId: id, data: { commentId: c.id } });
-    }
+    const mentioned = await syncCommentMentions(c.id, id, b.body, uid, true);
+    // صاحب التعليق الأصلي وصاحب الرد المباشر: «ردّ على تعليقك» (أدق من «علّق على منشورك» حتى لو كان صاحب المنشور)
+    const replyTargets = new Set<string>();
+    if (parent) replyTargets.add(parent.authorId);
+    if (parent?.parentId) { const [root] = await db.select({ a: C.authorId }).from(C).where(eq(C.id, parent.parentId)); if (root) replyTargets.add(root.a); }
+    // صاحب المنشور: «علّق على منشورك» إلا إن وصله إشعار إشارة أو رد على هذا التعليق نفسه
+    if (!mentioned.includes(p.authorId) && !replyTargets.has(p.authorId)) await notify({ userId: p.authorId, type: "comment", actorId: uid, entityType: "post", entityId: id, data: { commentId: c.id, preview: b.body.slice(0, 80), reel: p.type === "reel" } });
+    for (const t of replyTargets) if (!mentioned.includes(t)) await notify({ userId: t, type: "reply", actorId: uid, entityType: "post", entityId: id, data: { commentId: c.id, parentId: b.parentId, preview: b.body.slice(0, 80) } });
     const [author] = await db.select(userCard).from(schema.users).where(eq(schema.users.id, uid));
-    return { comment: { ...c, author, liked: false } };
+    const [view] = await hydrateComments([{ c, author }], uid, p.pinnedCommentId);
+    return { comment: view };
   });
   app.patch("/comments/:id", { preHandler: requireVerified }, async (req) => {
     const { id } = parse(idParam, req.params);
     const { body } = parse(z.object({ body: z.string().trim().min(1).max(2000) }), req.body);
+    if ((await moderateText(body, me(req).id)).blocked) throw badRequest("content_policy_violation");
     const r = await db.update(C).set({ body, editedAt: new Date() }).where(and(eq(C.id, id), eq(C.authorId, me(req).id), isNull(C.deletedAt))).returning();
     if (!r.length) throw notFound();
-    return { comment: r[0] };
+    await syncCommentMentions(id, r[0].postId, body, me(req).id, true);
+    const [author] = await db.select(userCard).from(schema.users).where(eq(schema.users.id, me(req).id));
+    const [p] = await db.select({ pin: P.pinnedCommentId }).from(P).where(eq(P.id, r[0].postId));
+    return { comment: (await hydrateComments([{ c: r[0], author }], me(req).id, p?.pin ?? null))[0] };
   });
   app.delete("/comments/:id", { preHandler: requireAuth }, async (req) => {
     const { id } = parse(idParam, req.params);
     const [c] = await db.select().from(C).where(and(eq(C.id, id), isNull(C.deletedAt)));
     if (!c) throw notFound();
-    const [p] = await db.select({ authorId: P.authorId }).from(P).where(eq(P.id, c.postId));
+    const [p] = await db.select({ authorId: P.authorId, pin: P.pinnedCommentId }).from(P).where(eq(P.id, c.postId));
     if (c.authorId !== me(req).id && p?.authorId !== me(req).id && !hasPermission(me(req).adminRole, "content.moderate")) throw forbidden();
+    // حذف ناعم: يبقى السجل (للمراجعة والبلاغات) ويختفي من العرض والعدادات
     await db.update(C).set({ deletedAt: new Date() }).where(eq(C.id, id));
-    await db.update(P).set({ commentCount: sql`greatest(${P.commentCount} - 1, 0)` }).where(eq(P.id, c.postId));
+    const hidden = 1 + (c.parentId ? 0 : (await db.select({ n: sql<number>`count(*)::int` }).from(C).where(and(eq(C.parentId, id), isNull(C.deletedAt))))[0].n);
+    await db.update(P).set({ commentCount: sql`greatest(${P.commentCount} - ${hidden}, 0)`, ...(p?.pin === id ? { pinnedCommentId: null } : {}) }).where(eq(P.id, c.postId));
     if (c.parentId) await db.update(C).set({ replyCount: sql`greatest(${C.replyCount} - 1, 0)` }).where(eq(C.id, c.parentId));
     return { ok: true };
   });
+  /** تثبيت تعليق رئيسي أعلى التعليقات (صاحب المنشور فقط)؛ null يلغي التثبيت */
+  app.put("/posts/:id/pinned-comment", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const { commentId } = parse(z.object({ commentId: z.string().uuid().nullable() }), req.body);
+    if (!(await social("social.comments")).pinning) throw forbidden("feature_disabled");
+    const [p] = await db.select({ authorId: P.authorId }).from(P).where(and(eq(P.id, id), isNull(P.deletedAt)));
+    if (!p) throw notFound();
+    if (p.authorId !== me(req).id) throw forbidden();
+    if (commentId) {
+      const [c] = await db.select().from(C).where(and(eq(C.id, commentId), eq(C.postId, id), isNull(C.parentId), isNull(C.deletedAt), eq(C.status, "visible")));
+      if (!c) throw badRequest("invalid_comment");
+    }
+    await db.update(P).set({ pinnedCommentId: commentId }).where(eq(P.id, id));
+    return { ok: true, pinnedCommentId: commentId };
+  });
+  /** تفاعل بإيموجي على تعليق (تفاعل واحد لكل شخص، يمكن تغييره) */
   app.post("/comments/:id/react", { preHandler: requireVerified }, async (req) => {
     const { id } = parse(idParam, req.params);
+    const { type } = parse(z.object({ type: z.enum(REACTIONS).default("like") }), req.body ?? {});
+    if (type !== "like" && !(await social("social.comments")).reactions) throw forbidden("feature_disabled");
     const [c] = await db.select().from(C).where(and(eq(C.id, id), isNull(C.deletedAt)));
     if (!c) throw notFound();
     await loadVisiblePost(c.postId, me(req).id);
-    const ins = await db.insert(R).values({ userId: me(req).id, targetType: "comment", targetId: id }).onConflictDoNothing().returning();
-    if (ins.length) await db.update(C).set({ likeCount: sql`${C.likeCount} + 1` }).where(eq(C.id, id));
-    return { ok: true };
+    const ins = await db.insert(R).values({ userId: me(req).id, targetType: "comment", targetId: id, type }).onConflictDoNothing().returning();
+    if (ins.length) {
+      await db.update(C).set({ likeCount: sql`${C.likeCount} + 1` }).where(eq(C.id, id));
+      await notify({ userId: c.authorId, type: "comment_like", actorId: me(req).id, entityType: "post", entityId: c.postId, data: { commentId: id, reaction: type } });
+    } else await db.update(R).set({ type }).where(and(eq(R.userId, me(req).id), eq(R.targetType, "comment"), eq(R.targetId, id)));
+    return { ok: true, reaction: type };
   });
   app.delete("/comments/:id/react", { preHandler: requireAuth }, async (req) => {
     const { id } = parse(idParam, req.params);
     const del = await db.delete(R).where(and(eq(R.userId, me(req).id), eq(R.targetType, "comment"), eq(R.targetId, id))).returning();
     if (del.length) await db.update(C).set({ likeCount: sql`greatest(${C.likeCount} - 1, 0)` }).where(eq(C.id, id));
     return { ok: true };
+  });
+  /** اقتراحات الإشارة @: الأصدقاء والمتابَعون أولاً ثم بقية الحسابات، دون المحظورين */
+  app.get("/mentions/search", { preHandler: requireAuth }, async (req) => {
+    const { q } = parse(z.object({ q: z.string().trim().max(40).default("") }), req.query);
+    const uid = me(req).id;
+    const term = q.replace(/^@/, "").toLowerCase();
+    const esc = term.replace(/[\\%_]/g, (m) => "\\" + m);
+    const like = `%${esc}%`;
+    const rows = await db.execute(sql`
+      SELECT u.id, u.username, u.display_name AS "displayName", u.avatar_url AS "avatarUrl", u.verified_type AS "verifiedType",
+        (EXISTS (SELECT 1 FROM friendships f WHERE f.status = 'accepted' AND ((f.user_a = ${uid} AND f.user_b = u.id) OR (f.user_b = ${uid} AND f.user_a = u.id))))::int * 2
+        + (EXISTS (SELECT 1 FROM follows fo WHERE fo.follower_id = ${uid} AND fo.followee_id = u.id AND fo.status = 'accepted'))::int AS rel
+      FROM users u
+      WHERE u.status = 'active' AND u.id <> ${uid}
+        AND (${term} = '' OR lower(u.username) LIKE ${like} OR lower(u.display_name) LIKE ${like})
+        AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = u.id AND b.blocked_id = ${uid}) OR (b.blocker_id = ${uid} AND b.blocked_id = u.id))
+        AND (${term} <> '' OR EXISTS (SELECT 1 FROM follows fo WHERE fo.follower_id = ${uid} AND fo.followee_id = u.id))
+      ORDER BY (lower(u.username) = ${term}) DESC, rel DESC, (lower(u.username) LIKE ${esc + "%"}) DESC, u.follower_count DESC
+      LIMIT 8`);
+    return { items: rows.rows.map(({ rel: _r, ...u }) => u) }; // eslint-disable-line @typescript-eslint/no-unused-vars
   });
 }

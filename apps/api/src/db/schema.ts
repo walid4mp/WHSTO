@@ -41,6 +41,8 @@ export const messageKind = pgEnum("message_kind", [
   "post_share",
   // مشاركة قصة داخل محادثة (إن سمح صاحبها): meta.storyId، وتُعرض لكل مستلم حسب صلاحية مشاهدته
   "story_share",
+  // مشاركة حساب داخل محادثة: meta.userId
+  "profile_share",
 ]);
 export const walletCurrency = pgEnum("wallet_currency", ["coins", "promo_coins", "diamonds"]);
 export const txType = pgEnum("tx_type", [
@@ -109,6 +111,8 @@ export const users = pgTable("users", {
   followingCount: integer("following_count").notNull().default(0),
   postCount: integer("post_count").notNull().default(0),
   lastSeenAt: ts("last_seen_at"),
+  /** آخر تغيير مُطبَّق لاسم المستخدم (لحساب مدة الانتظار) */
+  usernameChangedAt: ts("username_changed_at"),
   /** الجنس كما يختاره المستخدم فقط (لا يُستنتج): male|female|unspecified */
   gender: varchar("gender", { length: 12 }),
   genderChangedAt: ts("gender_changed_at"),
@@ -365,6 +369,12 @@ export const posts = pgTable("posts", {
   isFeatured: boolean("is_featured").notNull().default(false),
   /** تثبيت المنشور أعلى الملف الشخصي لصاحبه (حتى 3 منشورات) */
   pinnedAt: ts("pinned_at"),
+  /** تعليق مثبّت أعلى التعليقات يختاره صاحب المنشور */
+  pinnedCommentId: uuid("pinned_comment_id"),
+  /** تحرير الريلز (نفس صيغة محرر القصص): نصوص بتوقيت، ملصقات، رسم، موسيقى، قص، سرعة، فلتر، نسبة العرض */
+  edit: jsonb("edit").$type<Record<string, unknown>>().notNull().default({}),
+  /** مقطع من مكتبة موسيقى WHSTO المرخّصة (يُحسب استخدامه) */
+  musicTrackId: uuid("music_track_id"),
   /** مفتاح من العميل لكل مسودة: إعادة الإرسال (نقرتان أو انقطاع بعد الحفظ) تعيد المنشور نفسه بدل نسخة ثانية */
   clientKey: varchar("client_key", { length: 64 }),
   createdAt: createdAt(),
@@ -422,6 +432,7 @@ export const postHashtags = pgTable("post_hashtags", {
 export const postMentions = pgTable("post_mentions", {
   postId: uuid("post_id").notNull().references(() => posts.id, { onDelete: "cascade" }),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  handle: varchar("handle", { length: 32 }),
 }, (t) => [primaryKey({ columns: [t.postId, t.userId] })]);
 
 export const comments = pgTable("comments", {
@@ -437,6 +448,15 @@ export const comments = pgTable("comments", {
   editedAt: ts("edited_at"),
   deletedAt: ts("deleted_at"),
 }, (t) => [index("comments_post_idx").on(t.postId, t.parentId, t.createdAt)]);
+
+/** الإشارات @ داخل التعليقات (بمعرّف المستخدم الثابت لا بالنص) */
+export const commentMentions = pgTable("comment_mentions", {
+  commentId: uuid("comment_id").notNull().references(() => comments.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  /** النص المكتوب وقت الإشارة (يبقى الرابط صحيحاً حتى لو غيّر الشخص اسم مستخدمه لاحقاً) */
+  handle: varchar("handle", { length: 32 }),
+  createdAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.commentId, t.userId] }), index("cmention_user_idx").on(t.userId)]);
 
 export const reactions = pgTable("reactions", {
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
@@ -573,6 +593,8 @@ export const conversationMembers = pgTable("conversation_members", {
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   role: varchar("role", { length: 12 }).notNull().default("member"), // owner|admin|member
   lastReadAt: ts("last_read_at"),
+  /** آخر وقت وصلت فيه رسائل المحادثة إلى أحد أجهزة العضو (علامة «وصلت») */
+  lastDeliveredAt: ts("last_delivered_at"),
   mutedUntil: ts("muted_until"),
   archived: boolean("archived").notNull().default(false),
   pinned: boolean("pinned").notNull().default(false),
@@ -653,6 +675,8 @@ export const calls = pgTable("calls", {
   roomName: varchar("room_name", { length: 80 }).notNull(),
   startedAt: ts("started_at"),
   endedAt: ts("ended_at"),
+  /** سبب الانتهاء: hangup|no_answer|declined|disconnected|cancelled */
+  endReason: varchar("end_reason", { length: 16 }),
   createdAt: createdAt(),
 }, (t) => [index("calls_conv_idx").on(t.conversationId, t.createdAt)]);
 export const callParticipants = pgTable("call_participants", {
@@ -1503,6 +1527,69 @@ export const auditLogs = pgTable("audit_logs", {
   ip: varchar("ip", { length: 64 }),
   createdAt: createdAt(),
 }, (t) => [index("audit_created_idx").on(t.createdAt), index("audit_target_idx").on(t.targetType, t.targetId)]);
+
+/** تفاعل المشاهدين مع ملصقات الريلز (تصويت أو إجابة سؤال) — بنفس طريقة ملصقات القصص */
+export const postInteractions = pgTable("post_interactions", {
+  postId: uuid("post_id").notNull().references(() => posts.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  stickerIndex: smallint("sticker_index").notNull(),
+  kind: varchar("kind", { length: 12 }).notNull(), // poll_vote|answer
+  value: varchar("value", { length: 500 }).notNull(),
+  createdAt: createdAt(),
+}, (t) => [index("pint_post_idx").on(t.postId, t.stickerIndex), uniqueIndex("pint_vote_uq").on(t.postId, t.userId, t.stickerIndex).where(sql`${t.kind} = 'poll_vote'`)]);
+
+/** طلبات وسجل تغيير اسم المستخدم: الروابط والمحتوى مرتبطة بمعرّف المستخدم الثابت */
+export const usernameChanges = pgTable("username_changes", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  oldUsername: varchar("old_username", { length: 32 }).notNull(),
+  newUsername: varchar("new_username", { length: 32 }).notNull(),
+  /** pending|applied|rejected|cancelled */
+  status: varchar("status", { length: 12 }).notNull().default("pending"),
+  reason: varchar("reason", { length: 300 }),
+  /** user|admin */
+  source: varchar("source", { length: 8 }).notNull().default("user"),
+  adminId: uuid("admin_id").references(() => users.id, { onDelete: "set null" }),
+  adminNote: varchar("admin_note", { length: 300 }),
+  createdAt: createdAt(),
+  decidedAt: ts("decided_at"),
+}, (t) => [
+  index("uchg_user_idx").on(t.userId, t.createdAt),
+  index("uchg_status_idx").on(t.status, t.createdAt),
+  uniqueIndex("uchg_pending_name_uq").on(sql`lower(${t.newUsername})`).where(sql`${t.status} = 'pending'`),
+]);
+
+/** مكتبة موسيقى WHSTO: مقاطع ترفعها الإدارة مع بيانات الترخيص */
+export const musicTracks = pgTable("music_tracks", {
+  id: id(),
+  title: varchar("title", { length: 120 }).notNull(),
+  artist: varchar("artist", { length: 120 }),
+  mediaId: uuid("media_id").notNull().references(() => media.id, { onDelete: "cascade" }),
+  durationMs: integer("duration_ms").notNull().default(0),
+  coverUrl: text("cover_url"),
+  genre: varchar("genre", { length: 32 }),
+  /** نوع الترخيص: owned|royalty_free|licensed|cc_by */
+  license: varchar("license", { length: 24 }).notNull(),
+  licenseNote: varchar("license_note", { length: 300 }),
+  active: boolean("active").notNull().default(true),
+  sort: integer("sort").notNull().default(0),
+  usageCount: integer("usage_count").notNull().default(0),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+}, (t) => [index("music_active_idx").on(t.active, t.sort)]);
+
+/** مسودات الريلز: حالة المحرر كاملة لاستكمالها لاحقاً (على أي جهاز) */
+export const postDrafts = pgTable("post_drafts", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  kind: varchar("kind", { length: 8 }).notNull().default("reel"),
+  mediaId: uuid("media_id").references(() => media.id, { onDelete: "set null" }),
+  coverMediaId: uuid("cover_media_id").references(() => media.id, { onDelete: "set null" }),
+  body: varchar("body", { length: 5000 }).notNull().default(""),
+  state: jsonb("state").$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [index("drafts_user_idx").on(t.userId, t.updatedAt)]);
 
 export const siteSettings = pgTable("site_settings", {
   key: varchar("key", { length: 64 }).primaryKey(),

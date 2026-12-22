@@ -6,7 +6,8 @@ import { requireAuth, me } from "../lib/auth.js";
 import { parse } from "../lib/validate.js";
 import { decodeCursor, encodeCursor, pageQuery } from "../lib/pagination.js";
 import { userCard } from "../lib/social.js";
-import { NOTIF_CATEGORY } from "../lib/notify.js";
+import { NOTIF_CATEGORY, unreadCount } from "../lib/notify.js";
+import { emitToUser } from "../lib/realtime.js";
 
 const N = schema.notifications;
 export default async function notificationRoutes(app: FastifyInstance) {
@@ -29,7 +30,10 @@ export default async function notificationRoutes(app: FastifyInstance) {
   app.post("/notifications/read", { preHandler: requireAuth }, async (req) => {
     const { ids } = parse(z.object({ ids: z.array(z.string().uuid()).max(200).optional() }), req.body ?? {});
     await db.update(N).set({ readAt: new Date() }).where(and(eq(N.userId, me(req).id), isNull(N.readAt), ids ? inArray(N.id, ids) : undefined));
-    return { ok: true };
+    // مزامنة حالة القراءة بين أجهزة المستخدم (هاتف وموقع) دون إعادة تحميل
+    const count = await unreadCount(me(req).id);
+    emitToUser(me(req).id, "notification:read", { ids: ids ?? null, count });
+    return { ok: true, count };
   });
   app.get("/notifications/categories", async () => ({ categories: [...new Set(Object.values(NOTIF_CATEGORY))] }));
 }

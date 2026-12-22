@@ -21,6 +21,12 @@ const LABELS: Record<string, Record<Loc, string>> = {
   comment: L("علّق على منشورك", "commented on your post", "a commenté votre publication"),
   reply: L("ردّ على تعليقك", "replied to your comment", "a répondu à votre commentaire"),
   mention: L("أشار إليك", "mentioned you", "vous a mentionné"),
+  mention_comment: L("أشار إليك في تعليق", "mentioned you in a comment", "vous a mentionné dans un commentaire"),
+  comment_like: L("تفاعل مع تعليقك", "reacted to your comment", "a réagi à votre commentaire"),
+  repost: L("أعاد نشر منشورك", "reposted your post", "a republié votre publication"),
+  creator_application: L("تحديث على طلب استوديو المبدعين", "Update on your Creator Studio application", "Mise à jour de votre candidature Creator Studio"),
+  country_request: L("تحديث على طلب تغيير الدولة", "Update on your country change request", "Mise à jour de votre demande de changement de pays"),
+  username_change: L("تحديث على طلب تغيير اسم المستخدم", "Update on your username change request", "Mise à jour de votre demande de changement de nom d'utilisateur"),
   message: L("أرسل لك رسالة", "sent you a message", "vous a envoyé un message"),
   friend_request: L("أرسل لك طلب صداقة", "sent you a friend request", "vous a envoyé une demande d'ami"),
   friend_accept: L("قبل طلب صداقتك", "accepted your friend request", "a accepté votre demande d'ami"),
@@ -55,12 +61,12 @@ export function buildPushContent(type: string, locale: string | null | undefined
 export function androidChannel(type: string): "calls" | "messages" | "social" | "default" {
   if (type === "call_incoming") return "calls";
   if (type === "message" || type === "story_reply" || type === "call_missed") return "messages";
-  if (["follow", "follow_request", "like", "comment", "reply", "mention", "friend_request", "friend_accept", "gift_received", "story_reaction",
+  if (["follow", "follow_request", "like", "comment_like", "repost", "comment", "reply", "mention", "friend_request", "friend_accept", "gift_received", "story_reaction",
     "relationship", "live_started", "live_invite", "live_guest_invite", "live_battle", "room_invite", "game_invite"].includes(type)) return "social";
   return "default";
 }
 
-type PushInput = { id?: string; type: string; actorId?: string | null; entityType?: string | null; entityId?: string | null };
+type PushInput = { id?: string; type: string; actorId?: string | null; entityType?: string | null; entityId?: string | null; data?: unknown };
 /**
  * رسالة FCM لجهاز Android. tag يجمع إشعارات المحادثة الواحدة/المكالمة الواحدة في إشعار واحد يُستبدل
  * بدل تكديس نسخ مكررة، وTTL قصير للمكالمة (لا معنى لرنين يصل بعد دقائق).
@@ -124,9 +130,11 @@ export async function sendPush(userId: string, n: PushInput) {
   if (!tokens.length) return;
   const [u] = await db.select({ locale: schema.users.locale }).from(schema.users).where(eq(schema.users.id, userId));
   const [actor] = n.actorId ? await db.select({ name: schema.users.displayName, username: schema.users.username }).from(schema.users).where(eq(schema.users.id, n.actorId)) : [];
-  const content = buildPushContent(n.type, u?.locale, actor?.name);
+  const d = (n.data ?? {}) as Record<string, unknown>;
+  const content = buildPushContent(n.type === "mention" && d.inComment ? "mention_comment" : n.type, u?.locale, actor?.name);
   // actorUsername يفتح ملف المتابِع عند الضغط على إشعار متابعة أو صداقة
-  const data = { type: n.type, notificationId: n.id ?? "", entityType: n.entityType ?? "", entityId: n.entityId ?? "", actorUsername: actor?.username ?? "" };
+  // commentId يفتح التعليق نفسه عند الضغط على إشعار تعليق/رد/إشارة
+  const data = { type: n.type, notificationId: n.id ?? "", entityType: n.entityType ?? "", entityId: n.entityId ?? "", actorUsername: actor?.username ?? "", commentId: typeof d.commentId === "string" ? d.commentId : "" };
   const dead: string[] = [];
 
   // ── Android (FCM عبر Firebase Admin SDK) ──

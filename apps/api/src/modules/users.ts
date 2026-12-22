@@ -171,9 +171,14 @@ export default async function userRoutes(app: FastifyInstance) {
     if (b.locale) patch.locale = b.locale;
     if (b.location !== undefined) patch.location = b.location || null;
     if (b.showProfileViews !== undefined) patch.showProfileViews = b.showProfileViews;
-    if (b.username) {
-      const [t] = await db.select({ id: U.id }).from(U).where(and(sql`lower(${U.username}) = lower(${b.username})`, ne(U.id, uid)));
-      if (t) throw conflict("username_taken");
+    // اسم المستخدم يمر بسياسة الإدارة (موافقة/مدة انتظار/أسماء محجوزة) حتى من النسخ القديمة للتطبيق؛ نفس الاسم = لا شيء
+    let usernameRequest: unknown = undefined;
+    const [cur] = b.username ? await db.select({ username: U.username }).from(U).where(eq(U.id, uid)) : [];
+    if (b.username && cur && cur.username.toLowerCase() !== b.username.toLowerCase()) {
+      const { requestUsernameChange } = await import("./social.js");
+      usernameRequest = await requestUsernameChange(uid, b.username);
+    } else if (b.username && cur && cur.username !== b.username) {
+      // تغيير حالة الأحرف فقط لا يُعد اسماً جديداً
       patch.username = b.username;
     }
     for (const [field, col] of [["avatarMediaId", "avatarUrl"], ["coverMediaId", "coverUrl"]] as const) {
@@ -193,7 +198,7 @@ export default async function userRoutes(app: FastifyInstance) {
       const pend = await db.update(F).set({ status: "accepted" }).where(and(eq(F.followeeId, uid), eq(F.status, "pending"))).returning();
       for (const p of pend) await setFollowCounts(p.followerId, uid, 1);
     }
-    return { profile: await profileView(u, uid) };
+    return { profile: await profileView(u, uid), ...(usernameRequest ? { usernameRequest } : {}) };
   });
 
   app.get("/me/settings", { preHandler: requireAuth }, async (req) => {

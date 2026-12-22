@@ -9,7 +9,8 @@ import { badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
 import { emitToUser } from "../lib/realtime.js";
 import { rtcToken, rtcDeleteRoom, rtcTry } from "../lib/rtc.js";
 import { notify } from "../lib/notify.js";
-import { requireMember } from "./messages.js";
+import { hydrateMessages, requireMember } from "./messages.js";
+import { social } from "../lib/social-settings.js";
 import { userCard, isBlockedEither } from "../lib/social.js";
 import { sendPush } from "../lib/push.js";
 import { config } from "../config.js";
@@ -27,12 +28,34 @@ async function callParty(id: string, uid: string) {
 async function participants(id: string) { return db.select().from(CP).where(eq(CP.callId, id)); }
 async function broadcast(id: string, event: string, data: unknown) { for (const p of await participants(id)) emitToUser(p.userId, event, data); }
 
-export async function endCall(id: string, status: "ended" | "missed" | "declined" = "ended") {
-  const upd = await db.update(CL).set({ status, endedAt: new Date() }).where(and(eq(CL.id, id), inArray(CL.status, ["ringing", "active"]))).returning();
+type EndReason = "hangup" | "no_answer" | "declined" | "disconnected" | "cancelled";
+const defaultReason = (s: "ended" | "missed" | "declined"): EndReason => (s === "missed" ? "no_answer" : s === "declined" ? "declined" : "hangup");
+
+/**
+ * بطاقة المكالمة داخل المحادثة (مثل Messenger): رسالة من نوع call مرسلها من بدأ المكالمة، تُكتب مرة واحدة عند الانتهاء.
+ * كل طرف يعرضها من منظوره (صادرة/واردة/فائتة) اعتماداً على initiatorId.
+ */
+export async function logCallMessage(c: typeof CL.$inferSelect) {
+  if (!c.conversationId || !(await social("social.calls")).logInChat) return;
+  const durationSec = c.startedAt && c.endedAt ? Math.max(0, Math.round((c.endedAt.getTime() - c.startedAt.getTime()) / 1000)) : 0;
+  const [msg] = await db.insert(schema.messages).values({
+    conversationId: c.conversationId, senderId: c.initiatorId, kind: "call", clientId: `call:${c.id}`,
+    meta: { callId: c.id, media: c.media, status: c.status, reason: c.endReason, durationSec, initiatorId: c.initiatorId, answered: !!c.startedAt },
+  }).onConflictDoNothing().returning();
+  if (!msg) return;
+  await db.update(schema.conversations).set({ lastMessageAt: msg.createdAt }).where(eq(schema.conversations.id, c.conversationId));
+  await db.update(schema.conversationMembers).set({ lastReadAt: msg.createdAt }).where(and(eq(schema.conversationMembers.conversationId, c.conversationId), eq(schema.conversationMembers.userId, c.initiatorId)));
+  const members = await db.select({ id: schema.conversationMembers.userId }).from(schema.conversationMembers).where(and(eq(schema.conversationMembers.conversationId, c.conversationId), isNull(schema.conversationMembers.leftAt)));
+  for (const m of members) { const [h] = await hydrateMessages([msg], m.id); emitToUser(m.id, "message:new", h); }
+}
+
+export async function endCall(id: string, status: "ended" | "missed" | "declined" = "ended", reason: EndReason = defaultReason(status)) {
+  const upd = await db.update(CL).set({ status, endedAt: new Date(), endReason: reason }).where(and(eq(CL.id, id), inArray(CL.status, ["ringing", "active"]))).returning();
   if (!upd.length) return;
   await db.update(CP).set({ leftAt: new Date() }).where(and(eq(CP.callId, id), isNull(CP.leftAt), eq(CP.state, "joined")));
   await broadcast(id, "call:ended", { callId: id, status });
   await rtcDeleteRoom(upd[0].roomName);
+  await logCallMessage(upd[0]).catch((e) => console.error("[calls] log message failed", e instanceof Error ? e.message : e));
   if (status === "missed") for (const p of await participants(id)) if (p.userId !== upd[0].initiatorId && p.state === "invited")
     await notify({ userId: p.userId, type: "call_missed", actorId: upd[0].initiatorId, entityType: "call", entityId: id, data: { media: upd[0].media } });
 }
@@ -96,7 +119,8 @@ export default async function callRoutes(app: FastifyInstance) {
     const { c } = await callParty(id, me(req).id);
     await db.update(CP).set({ state: "left", leftAt: new Date(), screenSharing: false }).where(and(eq(CP.callId, id), eq(CP.userId, me(req).id)));
     const stillIn = (await participants(id)).filter((p) => p.state === "joined");
-    if (stillIn.length <= 1 || (c.status === "ringing" && c.initiatorId === me(req).id)) await endCall(id, c.status === "ringing" ? "missed" : "ended");
+    // المتصل أغلق قبل الرد: مكالمة ملغاة تظهر للطرف الآخر «فائتة»
+    if (stillIn.length <= 1 || (c.status === "ringing" && c.initiatorId === me(req).id)) await endCall(id, c.status === "ringing" ? "missed" : "ended", c.status === "ringing" ? (c.initiatorId === me(req).id ? "cancelled" : "no_answer") : "hangup");
     else await broadcast(id, "call:left", { callId: id, userId: me(req).id });
     return { ok: true };
   });
@@ -128,7 +152,7 @@ export default async function callRoutes(app: FastifyInstance) {
     const rows = await db.select({ c: CL, myState: CP.state, initiator: userCard }).from(CP).innerJoin(CL, eq(CL.id, CP.callId)).innerJoin(schema.users, eq(schema.users.id, CL.initiatorId))
       .where(eq(CP.userId, uid)).orderBy(desc(CL.createdAt)).limit(100);
     return { items: rows.map((r) => ({ ...r.c, roomName: undefined, myState: r.myState, initiator: r.initiator, direction: r.c.initiatorId === uid ? "outgoing" : "incoming",
-      durationSec: r.c.startedAt && r.c.endedAt ? Math.round((r.c.endedAt.getTime() - r.c.startedAt.getTime()) / 1000) : 0 })) };
+      endReason: r.c.endReason, durationSec: r.c.startedAt && r.c.endedAt ? Math.round((r.c.endedAt.getTime() - r.c.startedAt.getTime()) / 1000) : 0 })) };
   });
 }
 
@@ -155,7 +179,7 @@ export async function rtcCallEvent(event: string, roomName: string, identity: st
     }
     await db.update(CP).set({ state: "left", leftAt: new Date(), screenSharing: false }).where(and(eq(CP.callId, c.id), eq(CP.userId, identity)));
     const stillIn = (await participants(c.id)).filter((x) => x.state === "joined");
-    if (stillIn.length <= 1) await endCall(c.id, cur.status === "ringing" ? "missed" : "ended");
+    if (stillIn.length <= 1) await endCall(c.id, cur.status === "ringing" ? "missed" : "ended", "disconnected");
     else await broadcast(c.id, "call:left", { callId: c.id, userId: identity });
   };
   if (graceMs > 0) setTimeout(() => { settle().catch(() => {}); }, graceMs).unref();
