@@ -109,10 +109,19 @@ export const users = pgTable("users", {
   followingCount: integer("following_count").notNull().default(0),
   postCount: integer("post_count").notNull().default(0),
   lastSeenAt: ts("last_seen_at"),
+  /** الجنس كما يختاره المستخدم فقط (لا يُستنتج): male|female|unspecified */
+  gender: varchar("gender", { length: 12 }),
+  genderChangedAt: ts("gender_changed_at"),
+  /** الدولة الأساسية (ISO-3166 alpha-2) تُحدد عند التسجيل ولا تتغير إلا بموافقة الإدارة */
+  country: varchar("country", { length: 2 }),
+  countrySource: varchar("country_source", { length: 12 }), // ip|device|locale|admin
+  /** صورة WHSTO الافتراضية المخصصة للحساب (يُعاد إليها عند حذف الصورة الشخصية) */
+  avatarAssetId: uuid("avatar_asset_id"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
   deletedAt: ts("deleted_at"),
 }, (t) => [
+  index("users_country_idx").on(t.country),
   uniqueIndex("users_email_uq").on(sql`lower(${t.email})`),
   uniqueIndex("users_phone_uq").on(t.phone),
   uniqueIndex("users_username_uq").on(sql`lower(${t.username})`),
@@ -137,8 +146,14 @@ export const userSettings = pgTable("user_settings", {
   ringtone: varchar("ringtone", { length: 24 }).notNull().default("whsto"),
   messageTone: varchar("message_tone", { length: 24 }).notNull().default("pop"),
   vibrate: boolean("vibrate").notNull().default(true),
+  /** نطاق المحتوى: بلدي، دولي (الدول القريبة)، عالمي، وأولوية لغتي */
+  feedScope: jsonb("feed_scope").$type<FeedScope>().notNull().default({ local: true, regional: true, global: true, language: true }),
+  suggestNotifications: boolean("suggest_notifications").notNull().default(true),
+  contactsSync: boolean("contacts_sync").notNull().default(false),
+  contactsSyncedAt: ts("contacts_synced_at"),
   updatedAt: updatedAt(),
 });
+export type FeedScope = { local: boolean; regional: boolean; global: boolean; language: boolean };
 
 export const sessions = pgTable("sessions", {
   id: id(),
@@ -1342,7 +1357,10 @@ export const invoices = pgTable("invoices", {
 // ───────────────────────── Creators ─────────────────────────
 export const creatorProfiles = pgTable("creator_profiles", {
   userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
-  status: varchar("status", { length: 12 }).notNull().default("applied"), // applied|active|suspended
+  status: varchar("status", { length: 12 }).notNull().default("applied"), // applied|active|suspended|revoked
+  applicationId: uuid("application_id"),
+  decidedBy: uuid("decided_by").references(() => users.id, { onDelete: "set null" }),
+  decidedAt: ts("decided_at"),
   category: varchar("category", { length: 40 }),
   subscriptionPriceCoins: integer("subscription_price_coins"),
   payoutEligible: boolean("payout_eligible").notNull().default(false),
@@ -1357,6 +1375,86 @@ export const creatorSubscriptions = pgTable("creator_subscriptions", {
   cancelled: boolean("cancelled").notNull().default(false),
   createdAt: createdAt(),
 }, (t) => [primaryKey({ columns: [t.creatorId, t.subscriberId] })]);
+
+/** طلبات الانضمام إلى استوديو المبدعين: لا عضوية قبل تسجيل قرار القبول هنا */
+export const creatorApplications = pgTable("creator_applications", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  displayName: varchar("display_name", { length: 64 }).notNull(),
+  country: varchar("country", { length: 2 }),
+  profileUrl: varchar("profile_url", { length: 300 }).notNull(),
+  category: varchar("category", { length: 40 }).notNull(),
+  activity: varchar("activity", { length: 1000 }).notNull(),
+  description: varchar("description", { length: 600 }).notNull(),
+  followerCount: integer("follower_count").notNull().default(0),
+  viewCount: big("view_count").notNull().default(0),
+  acceptedTerms: boolean("accepted_terms").notNull().default(false),
+  status: varchar("status", { length: 12 }).notNull().default("new"), // new|in_review|approved|rejected|needs_info|withdrawn
+  eligibility: jsonb("eligibility").$type<Record<string, unknown>>().notNull().default({}),
+  infoRequest: varchar("info_request", { length: 1000 }),
+  infoResponse: varchar("info_response", { length: 2000 }),
+  adminNote: varchar("admin_note", { length: 2000 }),
+  decisionReason: varchar("decision_reason", { length: 1000 }),
+  autoDecided: boolean("auto_decided").notNull().default(false),
+  reviewerId: uuid("reviewer_id").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+  decidedAt: ts("decided_at"),
+}, (t) => [
+  index("capp_status_idx").on(t.status, t.createdAt),
+  index("capp_user_idx").on(t.userId, t.createdAt),
+  uniqueIndex("capp_open_uq").on(t.userId).where(sql`${t.status} IN ('new','in_review','needs_info')`),
+]);
+
+// ───────────────────────── Identity & discovery ─────────────────────────
+/** مكتبة صور WHSTO: صور البروفايل (ذكور/إناث/عامة) وصور حالات الحساب منفصلة بالنوع */
+export const avatarAssets = pgTable("avatar_assets", {
+  id: id(),
+  kind: varchar("kind", { length: 8 }).notNull(), // avatar|status
+  category: varchar("category", { length: 24 }).notNull(), // avatar: male|female|neutral — status: banned|suspended|...
+  key: varchar("key", { length: 120 }).notNull(), // builtin:avatars/m/m01.webp أو upload:<name>
+  url: text("url").notNull(),
+  active: boolean("active").notNull().default(true),
+  sort: integer("sort").notNull().default(0),
+  usageCount: integer("usage_count").notNull().default(0),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("avatar_key_uq").on(t.key), index("avatar_pick_idx").on(t.kind, t.category, t.active, t.usageCount)]);
+
+export const countryChangeRequests = pgTable("country_change_requests", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  fromCountry: varchar("from_country", { length: 2 }),
+  toCountry: varchar("to_country", { length: 2 }).notNull(),
+  reason: varchar("reason", { length: 1000 }).notNull(),
+  status: varchar("status", { length: 10 }).notNull().default("pending"), // pending|approved|rejected|cancelled
+  reviewerId: uuid("reviewer_id").references(() => users.id, { onDelete: "set null" }),
+  reviewNote: varchar("review_note", { length: 1000 }),
+  createdAt: createdAt(),
+  decidedAt: ts("decided_at"),
+}, (t) => [
+  index("ccr_status_idx").on(t.status, t.createdAt),
+  index("ccr_user_idx").on(t.userId, t.createdAt),
+  uniqueIndex("ccr_pending_uq").on(t.userId).where(sql`${t.status} = 'pending'`),
+]);
+
+/** اقتراحات أخفاها المستخدم فلا تعود للظهور */
+export const suggestionDismissals = pgTable("suggestion_dismissals", {
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  targetId: uuid("target_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  createdAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.userId, t.targetId] })]);
+
+/** مزامنة جهات الاتصال (اختيارية): تُحفظ بصمات HMAC للأرقام فقط، لا الأرقام نفسها */
+export const contactHashes = pgTable("contact_hashes", {
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  hash: varchar("hash", { length: 64 }).notNull(),
+  createdAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.userId, t.hash] }), index("chash_hash_idx").on(t.hash)]);
+export const contactMatches = pgTable("contact_matches", {
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  matchId: uuid("match_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  createdAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.userId, t.matchId] })]);
 
 // ───────────────────────── AI ─────────────────────────
 export const aiSettings = pgTable("ai_settings", {

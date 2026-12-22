@@ -24,6 +24,7 @@
     "@fastify/static": "^11.0.0",
     "@ffprobe-installer/ffprobe": "^2.1.2",
     "@node-rs/argon2": "^2.2.2",
+    "@whsto/svga": "workspace:*",
     "dotenv": "^18.0.10",
     "drizzle-orm": "^0.45.4",
     "fastify": "^5.12.8",
@@ -32,6 +33,7 @@
     "google-auth-library": "^11.3.4",
     "ioredis": "^6.1.1",
     "jose": "^6.3.0",
+    "libphonenumber-js": "^1.13.19",
     "livekit-server-sdk": "^2.20.1",
     "nodemailer": "^10.6.3",
     "otplib": "^13.6.0",
@@ -40,8 +42,7 @@
     "sharp": "^0.35.6",
     "socket.io": "^4.8.4",
     "stripe": "^23.2.0",
-    "zod": "^4.6.7",
-    "@whsto/svga": "workspace:*"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

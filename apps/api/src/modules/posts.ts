@@ -1,3 +1,5 @@
+import { getSetting, regionCountries, RECO_DEFAULTS } from "../lib/identity.js";
+import type { FeedScope } from "../db/schema.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { and, desc, eq, inArray, isNotNull, isNull, lt, or, sql, ne } from "drizzle-orm";
@@ -217,11 +219,28 @@ export default async function postRoutes(app: FastifyInstance) {
     const uid = req.user?.id ?? null;
     let personalize = !!uid;
     let interests: string[] = [];
+    let scope: FeedScope = { local: true, regional: true, global: true, language: true };
+    let vc: string | null = null, vl: string | null = null;
     if (uid) {
       const [s] = await db.select().from(schema.userSettings).where(eq(schema.userSettings.userId, uid));
       personalize = s?.personalization !== false;
       interests = s?.interests ?? [];
+      if (s?.feedScope) scope = s.feedScope;
+      const [v] = await db.select({ country: schema.users.country, locale: schema.users.locale }).from(schema.users).where(eq(schema.users.id, uid));
+      vc = v?.country ?? null; vl = v?.locale ?? null;
     }
+    // انتشار متعدد المستويات: بلد المشاهد ← الدول القريبة ← العالم. الدولة ترفع الأولوية ولا تمنع الانتشار العالمي.
+    const w = await getSetting("reco.weights", RECO_DEFAULTS);
+    const region = vc ? regionCountries(vc) : [];
+    const regionParam = sql.param(region);
+    const geoFactor = vc ? sql`* (CASE WHEN au.country = ${vc} THEN ${w.local}::float WHEN au.country = ANY(${regionParam}::text[]) THEN ${w.regional}::float ELSE 1 END)` : sql``;
+    const langFactor = vl && scope.language ? sql`* (CASE WHEN au.locale = ${vl} THEN ${w.language}::float ELSE 1 END)` : sql``;
+    // فرصة عادلة للحسابات الجديدة
+    const newFactor = sql`* (CASE WHEN au.created_at > now() - make_interval(days => ${w.newCreatorDays}::int) THEN ${w.newCreator}::float ELSE 1 END)`;
+    const scopeWhere = vc ? sql`
+        ${scope.local ? sql`` : sql`AND au.country IS DISTINCT FROM ${vc}`}
+        ${scope.regional ? sql`` : sql`AND NOT (au.country IS NOT NULL AND au.country <> ${vc} AND au.country = ANY(${regionParam}::text[]))`}
+        ${scope.global ? sql`` : sql`AND (au.country = ${vc} OR au.country = ANY(${regionParam}::text[]))`}` : sql``;
     // مصفوفة كمعامل واحد (وإلا يفكّها Drizzle إلى قائمة معاملات فتفشل ANY)
     const interestsParam = sql.param(interests);
     const typeList = sql.join(types.map((t) => sql`${t}`), sql`, `);
@@ -231,6 +250,7 @@ export default async function postRoutes(app: FastifyInstance) {
           + CASE WHEN p.view_count > 0 THEN 10.0 * (SELECT count(*) FILTER (WHERE completed)::float / greatest(count(*),1) FROM post_views pv WHERE pv.post_id = p.id) ELSE 0 END
           + 1) / power(extract(epoch FROM (now() - p.published_at))/3600 + 2, 1.4)
         * (CASE WHEN p.is_featured THEN 2 ELSE 1 END)
+        ${geoFactor} ${langFactor} ${newFactor}
         ${personalize && uid ? sql`
         * (1 + CASE WHEN EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ${uid} AND f.followee_id = p.author_id AND f.status='accepted') THEN 1.5 ELSE 0 END
              + CASE WHEN EXISTS (SELECT 1 FROM follows f1 JOIN follows f2 ON f2.follower_id = f1.followee_id WHERE f1.follower_id = ${uid} AND f2.followee_id = p.author_id) THEN 0.5 ELSE 0 END
@@ -242,11 +262,13 @@ export default async function postRoutes(app: FastifyInstance) {
           WHEN EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ${uid} AND f.followee_id = p.author_id AND f.status='accepted') THEN 'you_follow_author'
           WHEN EXISTS (SELECT 1 FROM post_hashtags ph JOIN hashtags h ON h.id = ph.hashtag_id WHERE ph.post_id = p.id AND h.tag = ANY(${interestsParam}::text[])) THEN 'matches_your_interests'
           WHEN EXISTS (SELECT 1 FROM follows f1 JOIN follows f2 ON f2.follower_id = f1.followee_id WHERE f1.follower_id = ${uid} AND f2.followee_id = p.author_id) THEN 'followed_by_people_you_follow'
+          ${vc ? sql`WHEN au.country = ${vc} THEN 'popular_in_your_country'` : sql``}
           ELSE 'popular' END` : sql`'popular'`} AS reason
       FROM posts p JOIN users au ON au.id = p.author_id AND au.status = 'active'
       WHERE p.status = 'published' AND p.deleted_at IS NULL AND p.community_id IS NULL AND p.type IN (${typeList})
         AND p.visibility = 'public' AND NOT au.is_private
         AND p.published_at > now() - interval '30 days'
+        ${scopeWhere}
         ${uid ? sql`AND p.author_id <> ${uid}
           AND NOT EXISTS (SELECT 1 FROM not_interested ni WHERE ni.user_id = ${uid} AND ni.post_id = p.id)
           AND NOT EXISTS (SELECT 1 FROM mutes m WHERE m.user_id = ${uid} AND m.muted_id = p.author_id)

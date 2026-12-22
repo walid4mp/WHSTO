@@ -1,3 +1,4 @@
+import { suggestPeople } from "./discovery.js";
 import type { FastifyInstance } from "fastify";
 import { MESSAGE_TONES, RINGTONES } from "../lib/tones.js";
 import { z } from "zod";
@@ -204,6 +205,9 @@ export default async function userRoutes(app: FastifyInstance) {
       sensitiveContentFilter: z.boolean(), shareFriendActivity: z.boolean(), adPersonalization: z.boolean(),
       notificationPrefs: z.record(z.string(), z.boolean()), interests: z.array(z.string().max(32)).max(30),
       ringtone: z.enum(RINGTONES), messageTone: z.enum(MESSAGE_TONES), vibrate: z.boolean(),
+      feedScope: z.object({ local: z.boolean(), regional: z.boolean(), global: z.boolean(), language: z.boolean() })
+        .refine((v) => v.local || v.regional || v.global, "feed_scope_empty"),
+      suggestNotifications: z.boolean(),
     }).partial(), req.body);
     const [s] = await db.update(schema.userSettings).set({ ...b, updatedAt: new Date() }).where(eq(schema.userSettings.userId, me(req).id)).returning();
     return { settings: s };
@@ -428,26 +432,8 @@ export default async function userRoutes(app: FastifyInstance) {
     return { items: rows };
   });
 
-  app.get("/suggestions/users", { preHandler: requireAuth }, async (req) => {
-    const uid = me(req).id;
-    // أصدقاء الأصدقاء ومتابَعو المتابَعين، ثم الحسابات الرائجة. شفافية: نعيد سبب الاقتراح.
-    const rows = await db.execute(sql`
-      WITH mine AS (SELECT followee_id AS id FROM follows WHERE follower_id = ${uid} AND status='accepted'),
-      cand AS (
-        SELECT f2.followee_id AS id, count(*)::int AS score, 'followed_by_people_you_follow' AS reason
-        FROM follows f1 JOIN follows f2 ON f2.follower_id = f1.followee_id AND f2.status='accepted'
-        WHERE f1.follower_id = ${uid} AND f1.status='accepted' GROUP BY f2.followee_id
-        UNION ALL
-        SELECT id, 0, 'popular' FROM (SELECT id FROM users WHERE status='active' ORDER BY follower_count DESC LIMIT 50) p
-      )
-      SELECT u.id, u.username, u.display_name AS "displayName", u.avatar_url AS "avatarUrl", u.verified_type AS "verifiedType",
-        u.follower_count AS "followerCount", max(c.score) AS score, (array_agg(c.reason ORDER BY c.score DESC))[1] AS reason
-      FROM cand c JOIN users u ON u.id = c.id
-      WHERE u.id <> ${uid} AND u.status='active' AND u.id NOT IN (SELECT id FROM mine)
-        AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id=u.id AND b.blocked_id=${uid}) OR (b.blocker_id=${uid} AND b.blocked_id=u.id))
-      GROUP BY u.id ORDER BY max(c.score) DESC, u.follower_count DESC LIMIT 20`);
-    return { items: rows.rows };
-  });
+  // واجهة قديمة (إصدارات سابقة من التطبيق): نفس محرك «أصدقاء قد تعرفهم»
+  app.get("/suggestions/users", { preHandler: requireAuth }, async (req) => ({ items: await suggestPeople(me(req).id, { limit: 20 }) }));
 
   // ── الإبلاغ ──
   app.post("/reports", { preHandler: requireAuth, config: { rateLimit: { max: 30, timeWindow: "1 hour" } } }, async (req) => {

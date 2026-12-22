@@ -14,6 +14,7 @@ export const PERMISSIONS = [
   "ai.view", "ai.manage",
   "site.manage", "flags.manage", "audit.view", "announcements.manage",
   "stats.adjust",
+  "identity.manage", "country.review", "creators.manage", "reco.manage",
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -21,12 +22,12 @@ const ROLE_PERMS: Record<string, readonly Permission[]> = {
   super_admin: PERMISSIONS,
   // تعديل الأرقام المعروضة (مشاهدات/متابعون) للمدير العام وحده
   admin: PERMISSIONS.filter((p) => p !== "users.roles" && p !== "stats.adjust"),
-  moderator: ["dashboard.view", "users.view", "users.ban", "content.view", "content.moderate", "reports.handle", "live.monitor", "live.moderate", "games.monitor", "games.manage"],
-  support: ["dashboard.view", "users.view", "content.view", "reports.handle", "finance.view", "verification.view"],
+  moderator: ["dashboard.view", "users.view", "users.ban", "country.review", "content.view", "content.moderate", "reports.handle", "live.monitor", "live.moderate", "games.monitor", "games.manage"],
+  support: ["dashboard.view", "users.view", "content.view", "reports.handle", "finance.view", "verification.view", "country.review"],
   finance_manager: ["dashboard.view", "users.view", "finance.view", "finance.manage", "finance.refund", "payouts.manage", "gifts.manage", "audit.view"],
   ads_manager: ["dashboard.view", "users.view", "promotions.review", "ads.view", "ads.manage", "ads.review", "content.view"],
   verification_manager: ["dashboard.view", "users.view", "verification.view", "verification.decide", "verification.documents"],
-  content_manager: ["dashboard.view", "content.view", "content.moderate", "content.feature", "stickers.manage", "competitions.manage", "games.monitor", "games.manage", "site.manage", "announcements.manage", "reports.handle"],
+  content_manager: ["dashboard.view", "identity.manage", "creators.manage", "reco.manage", "content.view", "content.moderate", "content.feature", "stickers.manage", "competitions.manage", "games.monitor", "games.manage", "site.manage", "announcements.manage", "reports.handle"],
 };
 
 export const permissionsFor = (role: string | null | undefined): Permission[] => (role ? [...(ROLE_PERMS[role] ?? [])] : []);

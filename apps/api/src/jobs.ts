@@ -17,6 +17,7 @@ import { sweepExpiredPerks } from "./lib/profile-perks.js";
 const LOCK_ID = 774_211; // معرف ثابت لقفل المهام
 
 let lastMediaSweep = 0;
+let lastSuggestSweep = 0;
 export async function runJobsOnce(log?: FastifyBaseLogger, opts: { force?: boolean } = {}) {
   const client = await pool.connect();
   try {
@@ -95,6 +96,11 @@ export async function runJobsOnce(log?: FastifyBaseLogger, opts: { force?: boole
       return (a.rowCount ?? 0) + (b.rowCount ?? 0);
     });
     // 10) ملفات رُفعت لمنشور أو قصة أو رسالة ولم تُنشر خلال 48 ساعة: تُحذف من التخزين (مرة كل ساعة على الأكثر)
+    // 11) إشعارات «أصدقاء قد تعرفهم» (كل 6 ساعات، وبحد أقصى مرة كل 3 أيام لكل مستخدم)
+    if (opts.force || Date.now() - lastSuggestSweep > 6 * 60 * 60_000) {
+      lastSuggestSweep = Date.now();
+      await step("friendSuggestions", async () => (await import("./modules/discovery.js")).notifyFriendSuggestions());
+    }
     if (opts.force || Date.now() - lastMediaSweep > 60 * 60_000) {
       lastMediaSweep = Date.now();
       await step("abandonedMedia", () => purgeMedia(null, "abandoned_upload"));

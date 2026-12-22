@@ -14,6 +14,8 @@ import { activeOtp, consumeOtp, issueOtp } from "../lib/otp.js";
 import { audit, securityEvent } from "../lib/audit.js";
 import { encrypt, decrypt, randomToken, sha256 } from "../lib/crypto.js";
 import { sendMail } from "../lib/mailer.js";
+import { GENDERS, detectCountry, pickAvatar } from "../lib/identity.js";
+import { matchNewPhone } from "./discovery.js";
 
 const U = schema.users;
 const otpLimit = { config: { rateLimit: { max: 10, timeWindow: "15 minutes" } } };
@@ -54,6 +56,7 @@ export function publicSelf(u: typeof U.$inferSelect) {
     isPrivate: u.isPrivate, verifiedType: u.verifiedType, adminRole: u.adminRole, isVip: u.isVip,
     xp: u.xp, level: u.level, followerCount: u.followerCount + (u.followerBoost ?? 0), followingCount: u.followingCount,
     postCount: u.postCount, birthDate: u.birthDate, createdAt: u.createdAt, hasPassword: !!u.passwordHash,
+    gender: u.gender, country: u.country, countrySource: u.countrySource, avatarAssetId: u.avatarAssetId,
   };
 }
 
@@ -72,6 +75,9 @@ export default async function authRoutes(app: FastifyInstance) {
       locale: zLocale.default("ar"),
       deviceName: z.string().max(120).optional(),
       acceptTerms: z.literal(true),
+      // اختياريان لتوافق إصدارات التطبيق القديمة
+      gender: z.enum(GENDERS).optional(),
+      deviceRegion: z.string().trim().length(2).optional(),
     }).refine((v) => v.email || v.phone, "email_or_phone_required"), req.body);
     if (ageFrom(b.birthDate) < 13) throw badRequest("age_requirement", "Minimum age is 13");
     const channel = b.email ? "email" : "sms";
@@ -92,7 +98,7 @@ export default async function authRoutes(app: FastifyInstance) {
       const verification = await issueOtp({ target: (b.email ?? b.phone)!, purpose: b.email ? "verify_email" : "verify_phone", userId: existing.id, locale: b.locale, channel, skipIfRecent: true });
       let u = existing;
       try {
-        [u] = await db.update(U).set({ username: b.username, displayName: b.displayName, birthDate: b.birthDate, locale: b.locale, updatedAt: new Date() }).where(eq(U.id, existing.id)).returning();
+        [u] = await db.update(U).set({ username: b.username, displayName: b.displayName, birthDate: b.birthDate, locale: b.locale, ...(b.gender && !existing.gender ? { gender: b.gender } : {}), updatedAt: new Date() }).where(eq(U.id, existing.id)).returning();
       } catch (e) { if (uniqueViolation(e) !== null) throw conflict("username_taken"); throw e; }
       await bootstrapUserRows(u.id);
       await securityEvent(u.id, "register_resumed", req.ip, req.headers["user-agent"]);
@@ -109,11 +115,15 @@ export default async function authRoutes(app: FastifyInstance) {
     const superadmin = !!(b.email && config.BOOTSTRAP_SUPERADMIN_EMAIL && b.email.toLowerCase() === config.BOOTSTRAP_SUPERADMIN_EMAIL.toLowerCase());
     let created: { u: typeof U.$inferSelect; verification: Awaited<ReturnType<typeof issueOtp>> };
     try {
+      const geo = detectCountry(req, b.deviceRegion);
       created = await db.transaction(async (tx) => {
+        const av = await pickAvatar(b.gender, tx);
         const [u] = await tx.insert(U).values({
           email: b.email ?? null, phone: b.phone ?? null, passwordHash, username: b.username,
           displayName: b.displayName, birthDate: b.birthDate, locale: b.locale,
           adminRole: superadmin ? "super_admin" : null,
+          gender: b.gender ?? null, country: geo.country, countrySource: geo.source,
+          avatarUrl: av?.url ?? null, avatarAssetId: av?.id ?? null,
         }).returning();
         await bootstrapUserRows(u.id, tx);
         const verification = await issueOtp({ target: (b.email ?? b.phone)!, purpose: b.email ? "verify_email" : "verify_phone", userId: u.id, locale: b.locale, channel, tx });
@@ -142,6 +152,7 @@ export default async function authRoutes(app: FastifyInstance) {
     if (!target) throw badRequest("no_contact");
     await consumeOtp(target, channel === "email" ? "verify_email" : "verify_phone", b.code);
     await db.update(U).set(channel === "email" ? { emailVerifiedAt: new Date() } : { phoneVerifiedAt: new Date() }).where(eq(U.id, u.id));
+    if (channel === "phone" && u.phone) matchNewPhone(u.id, u.phone).catch(() => {});
     return { ok: true };
   });
   app.post("/auth/resend-verification", { preHandler: requireAuth, ...otpLimit }, async (req) => {
@@ -204,7 +215,7 @@ export default async function authRoutes(app: FastifyInstance) {
 
   // ── Google ──
   app.post("/auth/google", loginLimit, async (req) => {
-    const b = parse(z.object({ idToken: z.string(), deviceName: z.string().max(120).optional(), birthDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), locale: zLocale.default("ar") }), req.body);
+    const b = parse(z.object({ idToken: z.string(), deviceName: z.string().max(120).optional(), birthDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), locale: zLocale.default("ar"), gender: z.enum(GENDERS).optional(), deviceRegion: z.string().trim().length(2).optional() }), req.body);
     const audiences = config.GOOGLE_CLIENT_IDS?.split(",").map((s) => s.trim()).filter(Boolean);
     if (!audiences?.length) throw badRequest("google_not_configured", "GOOGLE_CLIENT_IDS is not set");
     const client = new OAuth2Client();
@@ -227,9 +238,12 @@ export default async function authRoutes(app: FastifyInstance) {
           if (!taken) break;
           username = `${base.slice(0, 22)}${Math.floor(Math.random() * 9000 + 1000)}`;
         }
+        const geo = detectCountry(req, b.deviceRegion);
+        const av = await pickAvatar(b.gender);
         [u] = await db.insert(U).values({
           email: payload.email, googleSub: payload.sub, username, displayName: (payload.name ?? username).slice(0, 64),
-          avatarUrl: payload.picture ?? null, emailVerifiedAt: new Date(), birthDate: b.birthDate, locale: b.locale,
+          avatarUrl: payload.picture ?? av?.url ?? null, avatarAssetId: av?.id ?? null, emailVerifiedAt: new Date(), birthDate: b.birthDate, locale: b.locale,
+          gender: b.gender ?? null, country: geo.country, countrySource: geo.source,
         }).returning();
         await bootstrapUserRows(u.id);
       }
@@ -383,6 +397,7 @@ export default async function authRoutes(app: FastifyInstance) {
       await db.update(U).set(b.email ? { email: b.email, emailVerifiedAt: new Date() } : { phone: b.phone, phoneVerifiedAt: new Date() }).where(eq(U.id, me(req).id));
     } catch { throw conflict(b.email ? "email_taken" : "phone_taken"); }
     await securityEvent(me(req).id, b.email ? "email_changed" : "phone_changed", req.ip);
+    if (b.phone) matchNewPhone(me(req).id, b.phone).catch(() => {});
     if (old.email && b.email) sendMail(old.email, "security_alert", { event: "email changed" }, old.locale).catch(() => {});
     return { ok: true };
   });

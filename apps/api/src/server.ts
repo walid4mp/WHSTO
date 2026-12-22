@@ -8,6 +8,8 @@ import { startJobs } from "./jobs.js";
 await runMigrations();
 // بيانات الكتالوج الأساسية (هدايا، باقات، صفحات، ألعاب...) تُضاف إن كانت ناقصة فقط
 await seedCatalog().catch((e) => console.error("catalog seed failed", e));
+// صور WHSTO المضمنة (البروفايل وحالات الحساب) تُسجل في المكتبة إن كانت ناقصة
+await import("./lib/identity.js").then(({ syncBuiltinAssets }) => syncBuiltinAssets()).catch((e) => console.error("avatar assets sync failed", e));
 const app = await buildApp();
 await app.ready();
 initRealtime(app.server);

@@ -1,6 +1,8 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { and, desc, eq, gt, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
+import { getSetting } from "../lib/identity.js";
+import { audit } from "../lib/audit.js";
 import { db, schema } from "../db/index.js";
 import { config } from "../config.js";
 import { requireAuth, requireVerified, me } from "../lib/auth.js";
@@ -11,34 +13,119 @@ import { notify } from "../lib/notify.js";
 
 const CP = schema.creatorProfiles, CS = schema.creatorSubscriptions;
 
-/** معايير الأهلية لبرنامج المبدعين — شفافة ومحسوبة من بيانات حقيقية */
+/** شروط الأهلية الافتراضية — تعدّلها الإدارة من لوحة التحكم (site_settings: creator.rules) دون تعديل الكود */
+export const CREATOR_RULE_DEFAULTS = {
+  autoApprove: false,
+  minFollowers: { enabled: true, value: 100 },
+  minViews: { enabled: false, value: 1000 },
+  minAccountAgeDays: { enabled: true, value: 30 },
+  minPosts: { enabled: true, value: 5 },
+  minRecentPosts: { enabled: false, value: 3 }, // نشاط الحساب: منشورات آخر 30 يوماً
+  verifiedContact: { enabled: true },
+  goodStanding: { enabled: true }, // الالتزام بسياسات WHSTO: لا مخالفات مثبتة خلال 90 يوماً
+  countries: { enabled: false, value: [] as string[] },
+  extra: { enabled: false, text: "" }, // شرط إضافي نصي يُعرض للمتقدم ويُراجع يدوياً
+};
+export type CreatorRules = typeof CREATOR_RULE_DEFAULTS;
+export const creatorRules = () => getSetting<CreatorRules>("creator.rules", CREATOR_RULE_DEFAULTS);
+/** للتوافق مع الشيفرة القديمة */
 export const CREATOR_CRITERIA = { minFollowers: 100, minAccountAgeDays: 30, minPosts: 5, requireVerifiedContact: true, maxOpenViolations: 0 };
 
-async function eligibility(uid: string) {
+export async function eligibility(uid: string, rules?: CreatorRules) {
+  const r = rules ?? await creatorRules();
   const [u] = await db.select().from(schema.users).where(eq(schema.users.id, uid));
   const ageDays = Math.floor((Date.now() - u.createdAt.getTime()) / 86400_000);
-  const [{ n: violations }] = (await db.execute(sql`SELECT count(*)::int AS n FROM reports WHERE target_type = 'user' AND target_id = ${uid} AND status = 'actioned' AND created_at > now() - interval '90 days'`)).rows as Array<{ n: number }>;
-  const checks = {
-    followers: { value: u.followerCount, required: CREATOR_CRITERIA.minFollowers, ok: u.followerCount >= CREATOR_CRITERIA.minFollowers },
-    accountAgeDays: { value: ageDays, required: CREATOR_CRITERIA.minAccountAgeDays, ok: ageDays >= CREATOR_CRITERIA.minAccountAgeDays },
-    posts: { value: u.postCount, required: CREATOR_CRITERIA.minPosts, ok: u.postCount >= CREATOR_CRITERIA.minPosts },
-    verifiedContact: { value: !!(u.emailVerifiedAt || u.phoneVerifiedAt), required: true, ok: !!(u.emailVerifiedAt || u.phoneVerifiedAt) },
-    goodStanding: { value: violations, required: 0, ok: violations === 0 && u.status === "active" },
+  const [st] = (await db.execute(sql`SELECT
+      (SELECT count(*)::int FROM reports WHERE target_type = 'user' AND target_id = ${uid} AND status = 'actioned' AND created_at > now() - interval '90 days') AS violations,
+      (SELECT COALESCE(sum(view_count), 0)::bigint FROM posts WHERE author_id = ${uid} AND status = 'published' AND deleted_at IS NULL) AS views,
+      (SELECT count(*)::int FROM posts WHERE author_id = ${uid} AND status = 'published' AND deleted_at IS NULL AND created_at > now() - interval '30 days') AS recent`)).rows as Array<{ violations: number; views: string; recent: number }>;
+  const views = Number(st.views);
+  const checks: Record<string, { value: unknown; required: unknown; ok: boolean }> = {};
+  if (r.minFollowers.enabled) checks.followers = { value: u.followerCount, required: r.minFollowers.value, ok: u.followerCount >= r.minFollowers.value };
+  if (r.minViews.enabled) checks.views = { value: views, required: r.minViews.value, ok: views >= r.minViews.value };
+  if (r.minAccountAgeDays.enabled) checks.accountAgeDays = { value: ageDays, required: r.minAccountAgeDays.value, ok: ageDays >= r.minAccountAgeDays.value };
+  if (r.minPosts.enabled) checks.posts = { value: u.postCount, required: r.minPosts.value, ok: u.postCount >= r.minPosts.value };
+  if (r.minRecentPosts.enabled) checks.recentPosts = { value: st.recent, required: r.minRecentPosts.value, ok: st.recent >= r.minRecentPosts.value };
+  if (r.verifiedContact.enabled) checks.verifiedContact = { value: !!(u.emailVerifiedAt || u.phoneVerifiedAt), required: true, ok: !!(u.emailVerifiedAt || u.phoneVerifiedAt) };
+  if (r.goodStanding.enabled) checks.goodStanding = { value: st.violations, required: 0, ok: st.violations === 0 && u.status === "active" };
+  if (r.countries.enabled && r.countries.value.length) checks.country = { value: u.country, required: r.countries.value, ok: !!u.country && r.countries.value.includes(u.country) };
+  return {
+    eligible: Object.values(checks).every((c) => c.ok), checks,
+    stats: { followers: u.followerCount, views, posts: u.postCount, accountAgeDays: ageDays, country: u.country },
+    autoApprove: r.autoApprove, extra: r.extra.enabled ? r.extra.text : null,
   };
-  return { eligible: Object.values(checks).every((c) => c.ok), checks };
 }
+
+const CA = schema.creatorApplications;
+const OPEN = ["new", "in_review", "needs_info"];
 
 export default async function creatorRoutes(app: FastifyInstance) {
   app.get("/creator/eligibility", { preHandler: requireAuth }, async (req) => eligibility(me(req).id));
 
-  app.post("/creator/apply", { preHandler: requireVerified }, async (req) => {
-    const { category } = parse(z.object({ category: z.string().trim().min(2).max(40) }), req.body);
-    const e = await eligibility(me(req).id);
+  /** حالتي في الاستوديو: آخر طلب والعضوية إن وجدت */
+  app.get("/creator/application", { preHandler: requireAuth }, async (req) => {
+    const uid = me(req).id;
+    const [application] = await db.select().from(CA).where(eq(CA.userId, uid)).orderBy(desc(CA.createdAt)).limit(1);
+    const [membership] = await db.select().from(CP).where(eq(CP.userId, uid));
+    return { application: application ?? null, membership: membership ?? null };
+  });
+
+  app.post("/creator/apply", { preHandler: requireVerified, config: { rateLimit: { max: 10, timeWindow: "1 day" } } }, async (req) => {
+    const uid = me(req).id;
+    const b = parse(z.object({
+      category: z.string().trim().min(2).max(40),
+      displayName: z.string().trim().min(1).max(64).optional(),
+      profileUrl: z.string().trim().url().max(300).optional(),
+      activity: z.string().trim().min(10).max(1000).optional(),
+      description: z.string().trim().min(10).max(600).optional(),
+      acceptTerms: z.literal(true).optional(),
+    }), req.body);
+    const legacy = !b.activity; // إصدار تطبيق قديم يرسل الفئة فقط
+    if (!legacy && !b.acceptTerms) throw badRequest("terms_required");
+    const [cp] = await db.select().from(CP).where(eq(CP.userId, uid));
+    if (cp?.status === "active") throw conflict("already_creator");
+    if (cp?.status === "suspended" || cp?.status === "revoked") throw forbidden("creator_membership_" + cp.status);
+    const [open] = await db.select({ id: CA.id }).from(CA).where(and(eq(CA.userId, uid), inArray(CA.status, OPEN)));
+    if (open) throw conflict("application_pending");
+    const rules = await creatorRules();
+    const e = await eligibility(uid, rules);
     if (!e.eligible) throw forbidden("not_eligible", JSON.stringify(e.checks));
-    // التفعيل تلقائي عند استيفاء المعايير؛ السحب يتطلب لاحقاً KYC ومراجعة الإدارة
-    const [cp] = await db.insert(CP).values({ userId: me(req).id, category, status: "active" }).onConflictDoNothing().returning();
-    if (!cp) throw conflict("already_creator");
-    return { creator: cp };
+    const [u] = await db.select().from(schema.users).where(eq(schema.users.id, uid));
+    const auto = rules.autoApprove;
+    const result = await db.transaction(async (tx) => {
+      const [a] = await tx.insert(CA).values({
+        userId: uid, displayName: b.displayName ?? u.displayName, country: u.country, category: b.category,
+        profileUrl: b.profileUrl ?? `https://www.whsto.com/u/${u.username}`, activity: b.activity ?? b.category, description: b.description ?? "",
+        followerCount: u.followerCount, viewCount: e.stats.views, acceptedTerms: !!b.acceptTerms || legacy,
+        eligibility: e as unknown as Record<string, unknown>, status: auto ? "approved" : "new", autoDecided: auto, decidedAt: auto ? new Date() : null,
+      }).returning();
+      let creator = null;
+      if (auto) {
+        // قرار القبول يُسجَّل أولاً في الطلب ثم تُمنح العضوية في نفس المعاملة
+        [creator] = await tx.insert(CP).values({ userId: uid, category: b.category, status: "active", applicationId: a.id, decidedAt: new Date() })
+          .onConflictDoUpdate({ target: CP.userId, set: { status: "active", category: b.category, applicationId: a.id, decidedAt: new Date(), decidedBy: null } }).returning();
+        await audit({ actorId: null, action: "creator.auto_approve", targetType: "user", targetId: uid, after: { applicationId: a.id, checks: e.checks } }, tx);
+      }
+      return { application: a, creator };
+    });
+    if (auto) await notify({ userId: uid, type: "creator_application", entityType: "creator_application", entityId: result.application.id, data: { status: "approved" } });
+    return result;
+  });
+
+  /** الرد على طلب معلومات إضافية من الإدارة */
+  app.post("/creator/application/:id/respond", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const { response } = parse(z.object({ response: z.string().trim().min(3).max(2000) }), req.body);
+    const [a] = await db.update(CA).set({ infoResponse: response, status: "in_review", updatedAt: new Date() })
+      .where(and(eq(CA.id, id), eq(CA.userId, me(req).id), eq(CA.status, "needs_info"))).returning();
+    if (!a) throw notFound();
+    return { application: a };
+  });
+  app.post("/creator/application/:id/withdraw", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const [a] = await db.update(CA).set({ status: "withdrawn", updatedAt: new Date() }).where(and(eq(CA.id, id), eq(CA.userId, me(req).id), inArray(CA.status, OPEN))).returning();
+    if (!a) throw notFound();
+    return { application: a };
   });
 
   app.patch("/creator/settings", { preHandler: requireVerified }, async (req) => {

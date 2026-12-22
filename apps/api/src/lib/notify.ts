@@ -7,6 +7,7 @@ export const NOTIF_CATEGORY: Record<string, string> = {
   message: "messages", friend_request: "friends", friend_accept: "friends", follow: "followers", follow_request: "followers",
   like: "likes", comment: "comments", reply: "comments", mention: "mentions", story_reply: "stories", story_reaction: "stories",
   perk_granted: "rewards", perk_revoked: "rewards",
+  friend_suggestion: "suggestions", contact_joined: "suggestions", country_request: "account", creator_application: "account",
   live_started: "live", gift_received: "gifts", competition: "competitions", reward: "rewards", verification: "verification",
   recharge: "recharge", promotion: "promotions", campaign: "advertising", security: "security", announcement: "announcements",
   relationship: "friends", call_missed: "messages", room_invite: "live", game_invite: "other",
