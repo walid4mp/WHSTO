@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Linking, Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Linking, Platform, Pressable, Text, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
 import { router } from "expo-router";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
@@ -8,20 +8,32 @@ import { useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
 import Svg, { Path } from "react-native-svg";
 import { C, FONT } from "../../lib/theme";
 import { Icon } from "../Icon";
-import { RATIO, VB_H, VB_W, audioSrc, linkHost, mediaSrc, parseBackground, strokePath, type MediaLite, type Overlay, type Sticker, type StoryData } from "./model";
+import { RATIO, VB_H, VB_W, WHSTO_STICKERS, audioSrc, linkHost, mediaSrc, parseBackground, strokePath, type MediaLite, type Overlay, type Sticker, type StoryData } from "./model";
+
+/** خطوط النص (نفس الأسماء في الموقع) */
+export function fontStyle(o: Overlay, fs: number): TextStyle {
+  switch (o.font) {
+    case "serif": return { fontFamily: Platform.select({ ios: "Georgia", android: "serif", default: "Georgia, serif" }), fontWeight: "700" };
+    case "mono": return { fontFamily: Platform.select({ ios: "Courier", android: "monospace", default: "ui-monospace, monospace" }), fontWeight: "700" };
+    case "hand": return { fontFamily: FONT.semibold, fontStyle: "italic" };
+    case "neon": return { fontFamily: FONT.bold, textShadowColor: o.color, textShadowRadius: fs * 0.35, textShadowOffset: { width: 0, height: 0 } };
+    case "bold": return { fontFamily: FONT.bold, fontWeight: "900" };
+    default: return { fontFamily: FONT.bold };
+  }
+}
 
 /** موضع عنصر بمركزه عند (x, y) داخل الإطار دون قياسه: صندوق ثابت يتوسّط النقطة */
 export function centeredBox(x: number, y: number, w: number, h: number, boxW = 0.9, boxH = 0.5): ViewStyle {
   return { position: "absolute", left: x * w - (boxW * w) / 2, top: y * h - (boxH * h) / 2, width: boxW * w, height: boxH * h, alignItems: "center", justifyContent: "center" };
 }
 
-export function OverlayText({ o, w, selected }: { o: Overlay; w: number; selected?: boolean }) {
+export function OverlayText({ o, w, selected, text }: { o: Overlay; w: number; selected?: boolean; text?: string }) {
   const bg = o.bg === "solid" ? (o.color.toLowerCase() === "#ffffff" ? "#000000cc" : "#ffffffee") : o.bg === "soft" ? "rgba(0,0,0,0.45)" : "transparent";
   const fs = o.size * w;
   return (
     <View style={{ transform: [{ rotate: `${o.rotation || 0}deg` }], maxWidth: "100%", borderRadius: fs * 0.3, backgroundColor: bg, paddingHorizontal: o.bg === "none" ? 0 : fs * 0.4, paddingVertical: o.bg === "none" ? 0 : fs * 0.15, borderWidth: selected ? 2 : 0, borderColor: C.gold, borderStyle: "dashed" }}>
-      <Text style={{ color: o.color, fontSize: fs, lineHeight: fs * 1.25, fontFamily: o.type === "emoji" ? undefined : FONT.bold, textAlign: "center", textShadowColor: o.bg === "none" && o.type === "text" ? "rgba(0,0,0,0.6)" : undefined, textShadowRadius: o.bg === "none" && o.type === "text" ? 4 : 0 }}>
-        {o.text || "…"}
+      <Text style={[{ color: o.color, fontSize: fs, lineHeight: fs * 1.25, fontFamily: o.type === "emoji" ? undefined : FONT.bold, textAlign: o.align ?? "center", textShadowColor: o.bg === "none" && o.type === "text" ? "rgba(0,0,0,0.6)" : undefined, textShadowRadius: o.bg === "none" && o.type === "text" ? 4 : 0 }, o.type === "text" && o.font && o.font !== "default" ? fontStyle(o, fs) : null]}>
+        {text ?? o.text ?? "…"}
       </Text>
     </View>
   );
@@ -46,6 +58,18 @@ export function StaticSticker({ s, inert, results }: { s: Sticker; inert?: boole
       </View>
     );
   }
+  if (s.type === "whsto") {
+    const d = WHSTO_STICKERS.find((x) => x.key === s.key) ?? WHSTO_STICKERS[0];
+    const k = s.scale ?? 1;
+    return (
+      <LinearGradient colors={d.colors} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ flexDirection: "row", alignItems: "center", gap: 6 * k, paddingVertical: 6 * k, paddingHorizontal: 12 * k, borderRadius: 16 * k, borderWidth: 1.5, borderColor: "#E9A317" }}>
+        {d.key === "logo" ? <Image source={require("../../../assets/logo.png")} style={{ width: 28 * k, height: 28 * k, borderRadius: 8 * k }} /> : <Text style={{ fontSize: 20 * k }}>{d.emoji}</Text>}
+        <Text style={{ color: "#fff", fontFamily: FONT.bold, fontSize: 16 * k, letterSpacing: 1 }}>{d.label ?? "WHSTO"}</Text>
+      </LinearGradient>
+    );
+  }
+  if (s.type === "gif") return <Image source={{ uri: s.url }} style={{ width: 140 * (s.scale ?? 1), height: 140 * (s.scale ?? 1) }} contentFit="contain" accessibilityLabel="GIF" />;
+  if (s.type === "location") return <View style={st.tag}><Icon name="location" size={14} color={C.purple} /><Text style={st.tagT} numberOfLines={1}>{s.name}</Text></View>;
   if (s.type === "question") return <View style={st.card}><Text style={st.q}>{s.prompt}</Text><View style={st.ph}><Text style={{ color: "#6b6480", fontSize: 13, textAlign: "center" }}>…</Text></View></View>;
   const label = s.type === "mention" ? `@${s.username ?? "…"}` : s.type === "hashtag" ? `#${s.tag}` : linkHost(s.url);
   const go = inert ? undefined : s.type === "mention" ? (s.username ? () => router.push(`/u/${s.username}`) : undefined) : s.type === "hashtag" ? () => router.push(`/tag/${encodeURIComponent(s.tag)}`) : () => { void Linking.openURL(s.url); };

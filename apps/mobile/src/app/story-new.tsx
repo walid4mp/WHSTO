@@ -14,7 +14,8 @@ import { C, FONT, R, S } from "../lib/theme";
 import { Button, Chip, Field, Row, Sheet, SwitchRow, Txt, useToast } from "../components/ui";
 import { Icon } from "../components/Icon";
 import { fetchStories } from "../components/Stories";
-import { OverlayText, StaticSticker, StoryCanvas, centeredBox } from "../components/stories/StoryCanvas";
+import { OverlayText, StaticSticker, StoryCanvas } from "../components/stories/StoryCanvas";
+import { Draggable, StickerForm } from "../components/stories/EditorParts";
 import { Slider } from "../components/stories/Slider";
 import { PeoplePicker, PrivacyFields, type Privacy } from "../components/stories/Privacy";
 import { BACKGROUNDS, COLORS, EMOJIS, LIMITS, RATIO, STICKER_SPOTS, VB_H, VB_W, clamp, parseBackground, type Overlay, type Sticker, type StoryData, type Stroke } from "../components/stories/model";
@@ -22,21 +23,6 @@ import { BACKGROUNDS, COLORS, EMOJIS, LIMITS, RATIO, STICKER_SPOTS, VB_H, VB_W, 
 type Tool = null | "text" | "emoji" | "draw" | "music" | "stickers" | "video";
 type Up = { state: "uploading" | "processing" | "ready" | "error"; p: number; media?: MediaRef; error?: unknown };
 type Music = { uri: string; name: string; title: string; start: number; volume: number };
-
-/** عنصر يُسحب داخل الإطار (نص أو رمز أو ملصق) ويُختار بلمسة */
-function Draggable({ x, y, w, h, boxW, boxH, onMove, onSelect, children, testID }: { x: number; y: number; w: number; h: number; boxW: number; boxH: number; onMove: (x: number, y: number) => void; onSelect: () => void; children: ReactNode; testID?: string }) {
-  const st = useRef({ px: 0, py: 0, x: 0, y: 0 });
-  return (
-    <View pointerEvents="box-none" style={centeredBox(x, y, w, h, boxW, boxH)}>
-      <View testID={testID}
-        onStartShouldSetResponder={() => true} onMoveShouldSetResponder={() => true} onResponderTerminationRequest={() => false}
-        onResponderGrant={(e) => { st.current = { px: e.nativeEvent.pageX, py: e.nativeEvent.pageY, x, y }; onSelect(); }}
-        onResponderMove={(e) => onMove(clamp(st.current.x + (e.nativeEvent.pageX - st.current.px) / w), clamp(st.current.y + (e.nativeEvent.pageY - st.current.py) / h))}>
-        {children}
-      </View>
-    </View>
-  );
-}
 
 /**
  * إنشاء قصة (نفس أدوات الموقع): التقاط أو اختيار صورة/فيديو أو قصة نصية، نصوص ورموز ورسم وملصقات وموسيقى،
@@ -344,32 +330,5 @@ export default function NewStory() {
       </KeyboardAvoidingView>
       {stickerForm && <StickerForm kind={stickerForm} pos={STICKER_SPOTS[stickers.length % STICKER_SPOTS.length]} onAdd={addSticker} onClose={() => setStickerForm(null)} />}
     </View>
-  );
-}
-
-function StickerForm({ kind, pos, onAdd, onClose }: { kind: "poll" | "question" | "mention" | "hashtag" | "link"; pos: { x: number; y: number }; onAdd: (s: Sticker) => void; onClose: () => void }) {
-  const { t } = useI18n();
-  const [q, setQ] = useState("");
-  const [opts, setOpts] = useState(["", ""]);
-  if (kind === "mention") return <PeoplePicker single title={t("stories.mentionWho")} initial={[]} onDone={(u) => u[0] && onAdd({ type: "mention", userId: u[0].id, username: u[0].username, ...pos })} onClose={onClose} />;
-  const valid = kind === "poll" ? !!q.trim() && opts.filter((o) => o.trim()).length >= 2 : kind === "link" ? /^https?:\/\/[^\s.]+\.[^\s]+$/i.test(q.trim()) : !!q.trim();
-  const add = () => {
-    if (!valid) return;
-    const v = q.trim();
-    if (kind === "poll") onAdd({ type: "poll", question: v.slice(0, 100), options: [...new Set(opts.map((o) => o.trim().slice(0, 40)).filter(Boolean))].slice(0, 4), ...pos });
-    else if (kind === "question") onAdd({ type: "question", prompt: v.slice(0, 100), ...pos });
-    else if (kind === "hashtag") onAdd({ type: "hashtag", tag: v.replace(/^#/, "").replace(/\s+/g, "_").slice(0, 60), ...pos });
-    else onAdd({ type: "link", url: v, ...pos });
-  };
-  const label = kind === "poll" ? t("stories.pollQuestion") : kind === "question" ? t("stories.questionPrompt") : kind === "hashtag" ? t("stories.hashtag") : t("stories.link");
-  return (
-    <Sheet title={t(`stories.sticker_${kind}`)} onClose={onClose}>
-      <Field autoFocus placeholder={label} accessibilityLabel={label} value={q} onChangeText={setQ} maxLength={kind === "link" ? 300 : 100} autoCapitalize={kind === "link" ? "none" : "sentences"} keyboardType={kind === "link" ? "url" : "default"} testID="sticker-q" />
-      {kind === "poll" && opts.map((o, i) => (
-        <Field key={i} placeholder={t("stories.pollOption", { n: i + 1 })} value={o} maxLength={40} testID="sticker-opt"
-          onChangeText={(v) => setOpts((l) => { const n = l.map((x, j) => (j === i ? v : x)); return n.length < 4 && n.every((x) => x.trim()) ? [...n, ""] : n; })} />
-      ))}
-      <Button full icon="plus" title={t("stories.addSticker")} disabled={!valid} onPress={add} testID="sticker-add" />
-    </Sheet>
   );
 }

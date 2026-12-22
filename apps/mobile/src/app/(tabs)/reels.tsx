@@ -3,7 +3,7 @@ import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View, useWind
 import { Image } from "expo-image";
 import { useVideoPlayer, VideoView, type VideoPlayer } from "expo-video";
 import { useEvent } from "expo";
-import { router, useIsFocused } from "expo-router";
+import { router, useIsFocused, useLocalSearchParams } from "expo-router";
 import { useBottomTabBarHeight } from "expo-router/tabs";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Animated, { useAnimatedStyle, useSharedValue, withDelay, withSequence, withSpring, withTiming } from "react-native-reanimated";
@@ -20,6 +20,9 @@ import { Avatar, Empty, ErrorState, Loading, Screen, Verified, useToast } from "
 import { Burst, Pop, Pressy } from "../../components/motion";
 import { Icon } from "../../components/Icon";
 import { C, FONT, R, S } from "../../lib/theme";
+import { ReelStage, webLocked } from "../../components/reels/ReelStage";
+import { useReelStickers } from "../../components/reels/Interactive";
+import type { ReelEdit } from "../../components/reels/model";
 
 type Media = { id: string; kind: string; status: string; urls: Record<string, string>; durationMs?: number | null };
 const WHITE = "#FFFFFF";
@@ -40,10 +43,10 @@ const setMuted = (p: VideoPlayer, v: boolean) => { p.muted = v; };
 function ReelVideo({ m, playing, muted, active }: { m: Media; playing: boolean; muted: boolean; active: boolean }) {
   const { t } = useI18n();
   const src = abs(m.urls.mp4 ?? m.urls.video) ?? null;
-  const player = useVideoPlayer(src, (p) => { p.loop = true; p.muted = muted; p.timeUpdateEventInterval = 0.25; });
+  const player = useVideoPlayer(src, (p) => { p.loop = true; p.muted = muted || webLocked(); p.timeUpdateEventInterval = 0.25; });
   const st = useEvent(player, "statusChange", { status: player.status });
   useEffect(() => { if (playing) player.play(); else player.pause(); }, [playing, player]);
-  useEffect(() => { setMuted(player, muted); }, [muted, player]);
+  useEffect(() => { setMuted(player, muted || webLocked()); }, [muted, player]);
   const status = st?.status ?? player.status;
   const poster = m.urls.poster;
   return (
@@ -143,30 +146,40 @@ const Reel = memo(function Reel({ post, h, active, near, muted, topInset, onTogg
   // القلب الكبير عند النقر المزدوج
   const ho = useSharedValue(0);
   const hs = useSharedValue(0.4);
+  const stickerTouch = useRef<() => boolean>(() => false);
   const double = useTapGesture({
     numberOfTaps: 2, maxDelay: 260, runOnJS: true,
     onActivate: () => {
+      if (stickerTouch.current()) return;
       if (!user) { router.push("/login"); return; }
       like(true);
       ho.value = withSequence(withTiming(1, { duration: 110 }), withDelay(reduced ? 380 : 480, withTiming(0, { duration: 240 })));
       if (!reduced) { hs.value = 0.4; hs.value = withSpring(1, SPRING.pop); }
     },
   });
-  const single = useTapGesture({ numberOfTaps: 1, runOnJS: true, onActivate: () => { if (active) { haptic.select(); setPaused((x) => !x); } } });
+  const single = useTapGesture({ numberOfTaps: 1, runOnJS: true, onActivate: () => { if (active && !stickerTouch.current()) { haptic.select(); setPaused((x) => !x); } } });
   const taps = useExclusiveGestures(double, single);
   const heart = useAnimatedStyle(() => ({ opacity: ho.value, transform: [{ scale: reduced ? 1 : hs.value }] }));
 
   const caption: string = post.body ?? "";
   const longCaption = caption.length > 90 || caption.split("\n").length > 2;
-  const sound = post.audioTitle ? t("reels.sound", { title: post.audioTitle }) : t("reels.originalSound", { name: a.displayName ?? a.username ?? "" });
+  const sound = post.music?.title ? t("reels.sound", { title: [post.music.title, post.music.artist].filter(Boolean).join(" · ") }) : post.audioTitle ? t("reels.sound", { title: post.audioTitle }) : t("reels.originalSound", { name: a.displayName ?? a.username ?? "" });
   const followState: string | null = post.viewer?.follow ?? null;
   const ready = m && m.status === "ready";
+  // الريل المحرَّر (نصوص، ملصقات، فلتر، سرعة، قص، موسيقى): يُعرض بنفس مسرح المحرر
+  const edit: ReelEdit | null = post.edit ?? null;
+  const musicUrl: string | null = post.music?.url ?? null;
+  const advanced = !!edit || !!musicUrl;
+  const { width: winW } = useWindowDimensions();
+  const stickers = useReelStickers(realId, active, !!edit?.stickers?.some((x) => x.type === "poll" || x.type === "question"));
+  useEffect(() => { stickerTouch.current = stickers.recentlyTouched; });
 
   return (
     <View style={{ height: h, backgroundColor: "#000", overflow: "hidden" }}>
       <GestureDetector gesture={taps}>
         <View style={StyleSheet.absoluteFill} accessible accessibilityRole="button" accessibilityLabel={paused ? t("reels.play") : t("reels.pause")} accessibilityHint={t("reels.hint")}>
-          {ready && near ? <ReelVideo m={m!} playing={playing} muted={muted} active={active} />
+          {ready && near && advanced ? <ReelStage src={abs(m!.urls.mp4 ?? m!.urls.video) ?? null} poster={m!.urls.poster} edit={edit} musicUrl={musicUrl ? abs(musicUrl) ?? null : null} playing={playing} muted={muted} active={active} w={winW} h={h} showProgress renderSticker={stickers.render} />
+            : ready && near ? <ReelVideo m={m!} playing={playing} muted={muted} active={active} />
             : ready && m!.urls.poster ? <Image source={{ uri: abs(m!.urls.poster) }} style={StyleSheet.absoluteFill} contentFit="cover" />
             : <View style={[StyleSheet.absoluteFill, styles.center]}><Text style={[styles.white, { opacity: 0.8 }]}>{t("feed.processing")}</Text></View>}
           {/* تظليل خفيف أسفل الشاشة لقراءة النص فوق أي فيديو */}
@@ -226,6 +239,7 @@ const Reel = memo(function Reel({ post, h, active, near, muted, topInset, onTogg
         </View>
       </View>
       {menu.node}
+      {stickers.sheet}
       {editing && <EditPost post={post} onClose={() => setEditing(false)} onSaved={(p) => { setEditing(false); setPost((x) => ({ ...x, body: p.body, visibility: p.visibility })); toast(t("postMenu.updated")); }} />}
     </View>
   );
@@ -259,15 +273,20 @@ export default function Reels() {
   const [active, setActive] = useState(0);
   const [muted, setMuted] = useState(false);
 
+  // ‎/reels?start=<id>: فتح ريل بعينه (مشاركة، إشعار، ملف شخصي) ثم متابعة التمرير في باقي الريلز
+  const { start } = useLocalSearchParams<{ start?: string }>();
   const load = useCallback(async (p: number) => {
     if (p) setState("more"); // الحالة الابتدائية "loading" أصلاً
     try {
-      const r = await api<{ items: Post[]; nextPage: number | null }>("/feed/reels", { query: { page: p } });
-      setItems((x) => (p ? [...x, ...r.items.filter((i) => !x.some((y) => y.id === i.id))] : r.items));
+      const [r, first] = await Promise.all([
+        api<{ items: Post[]; nextPage: number | null }>("/feed/reels", { query: { page: p } }),
+        !p && start ? api<{ post: Post }>(`/posts/${start}`).then((x) => (x.post.type === "reel" ? x.post : null), () => null) : Promise.resolve(null),
+      ]);
+      setItems((x) => (p ? [...x, ...r.items.filter((i) => !x.some((y) => y.id === i.id))] : first ? [first, ...r.items.filter((i) => (i.postId ?? i.id) !== first.id)] : r.items));
       setPage(r.nextPage); setState("ready");
     } catch (e) { setError(e); setState("error"); }
-  }, []);
-  useEffect(() => { load(0); }, [load]);
+  }, [start]);
+  useEffect(() => { setActive(0); load(0); }, [load]);
   // تعثّر التحميل بسبب الشبكة؟ يُعاد تلقائياً حين يعود الاتصال (من حيث توقف)
   const stalled = state === "error" && isTransientError(error);
   const hasItems = items.length > 0;

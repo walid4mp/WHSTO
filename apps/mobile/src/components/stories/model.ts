@@ -1,14 +1,28 @@
 /** بيانات القصة كما يرسلها الخادم: نفس الأنواع المستعملة في الموقع، فتظهر القصة بالشكل نفسه على الجهازين */
 import { abs } from "../../lib/api";
 
-export type Overlay = { type: "text" | "emoji"; text: string; x: number; y: number; size: number; color: string; bg: "none" | "solid" | "soft"; rotation: number };
+/** start/end (بالثواني) وخط ومحاذاة وحركة: خاصة بالريلز، والقصص تتجاهلها (نفس صيغة الخادم) */
+export type Timing = { start?: number; end?: number };
+export type Overlay = { type: "text" | "emoji"; text: string; x: number; y: number; size: number; color: string; bg: "none" | "solid" | "soft"; rotation: number;
+  font?: "default" | "bold" | "serif" | "mono" | "hand" | "neon"; align?: "left" | "center" | "right"; animation?: "none" | "fade" | "pop" | "slide" | "bounce" | "typewriter" } & Timing;
 export type Stroke = { color: string; width: number; points: Array<[number, number]> };
-export type Sticker =
+export type Sticker = (
   | { type: "poll"; question: string; options: string[]; x: number; y: number }
   | { type: "question"; prompt: string; x: number; y: number }
   | { type: "mention"; userId: string; username?: string; x: number; y: number }
   | { type: "hashtag"; tag: string; x: number; y: number }
-  | { type: "link"; url: string; x: number; y: number };
+  | { type: "link"; url: string; x: number; y: number }
+  | { type: "location"; name: string; x: number; y: number }
+  | { type: "whsto"; key: string; scale?: number; x: number; y: number }
+  | { type: "gif"; url: string; scale?: number; x: number; y: number }
+) & Timing;
+/** ملصقات WHSTO (تصميم أصلي بألوان الهوية: بنفسجي، ذهبي، أسود، أزرق) */
+export const WHSTO_STICKERS: Array<{ key: string; emoji?: string; label?: string; colors: [string, string] }> = [
+  { key: "logo", colors: ["#7652D6", "#E9A317"] }, { key: "crown", emoji: "👑", label: "WHSTO", colors: ["#2a1257", "#E9A317"] },
+  { key: "love", emoji: "💜", label: "WHSTO", colors: ["#7652D6", "#FF4D8D"] }, { key: "fire", emoji: "🔥", label: "HOT", colors: ["#16131F", "#E9A317"] },
+  { key: "new", emoji: "✨", label: "NEW", colors: ["#4285E8", "#7652D6"] }, { key: "live", emoji: "🔴", label: "LIVE", colors: ["#16131F", "#7652D6"] },
+  { key: "vip", emoji: "💎", label: "VIP", colors: ["#0b0a10", "#4285E8"] }, { key: "wow", emoji: "🤩", label: "WOW", colors: ["#E9A317", "#FF4D8D"] },
+];
 export type MediaLite = { id: string; kind: string; urls: Record<string, string>; durationMs?: number | null; width?: number | null; height?: number | null };
 export type StoryData = {
   id: string; authorId?: string; type: "image" | "video" | "text"; text?: string | null; background?: string | null; media?: MediaLite | null;

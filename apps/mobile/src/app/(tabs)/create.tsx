@@ -10,6 +10,7 @@ import { useI18n } from "../../lib/i18n";
 import { errorText } from "../../lib/errors";
 import { Button, Field, IconButton, Notice, Row, Screen, SwitchRow, Tabs, Txt, useToast, Header } from "../../components/ui";
 import { C, R, S } from "../../lib/theme";
+import { Icon } from "../../components/Icon";
 
 type Kind = "post" | "reel" | "poll";
 const VIS = ["public", "followers", "friends", "private"] as const;
@@ -125,6 +126,13 @@ export default function Create() {
                 {Platform.OS !== "web" && <Button kind="ghost" icon="camera" title={t("upload.camera")} onPress={() => pick("camera")} />}
               </Row>
               {kind === "reel" && <Txt variant="faint">{t("upload.videoHint")}</Txt>}
+              {kind === "reel" && (
+                <Pressable onPress={() => router.push("/reel-new")} accessibilityRole="button" testID="open-reel-editor"
+                  style={{ flexDirection: "row", alignItems: "center", gap: S(1.5), padding: S(1.5), borderRadius: R.md, borderWidth: 1, borderColor: C.gold, backgroundColor: C.purple + "22" }}>
+                  <Icon name="spark" size={22} color={C.gold} />
+                  <View style={{ flex: 1 }}><Txt variant="bold">{t("re.open")}</Txt><Txt variant="faint">{t("re.openHint")}</Txt></View>
+                </Pressable>
+              )}
             </View>
           )}
           <View style={{ gap: S(1) }}>
