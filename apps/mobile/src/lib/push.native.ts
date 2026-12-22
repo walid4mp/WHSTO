@@ -1,11 +1,14 @@
 /**
  * تسجيل الجهاز لإشعارات الهاتف:
- *  - Android: رمز FCM (يتطلب google-services.json عند البناء).
- *  - iOS: رمز APNs الأصلي، والخادم يرسل إليه مباشرة عبر APNs.
+ *  - الأساس: Expo Push Token (الخادم يرسل عبر Expo Push Service، وExpo يسلّم إلى FCM بمفتاح FCM V1 المرفوع في Expo).
+ *    يتطلب google-services.json عند البناء (متغير GOOGLE_SERVICES_JSON في EAS) ومعرّف مشروع EAS.
+ *  - احتياط: إن تعذّر رمز Expo يُسجَّل رمز FCM/APNs الأصلي، والخادم يرسل إليه مباشرة.
+ * رمز واحد فقط لكل جهاز: عند تغيّر الرمز يُحذف القديم من الحساب كي لا يصل الإشعار مرتين.
  * إن لم يُهيأ المزود يفشل التسجيل بصمت ويبقى التطبيق يعمل بإشعارات داخلية فقط.
  */
 import { useEffect } from "react";
 import { Platform } from "react-native";
+import Constants from "expo-constants";
 import * as Device from "expo-device";
 import * as Notifications from "expo-notifications";
 import { router, type Href } from "expo-router";
@@ -25,7 +28,26 @@ Notifications.setNotificationHandler({
 const K = "whsto.pushToken";
 async function register(token: string) {
   await api("/me/push-tokens", { body: { token, platform: Platform.OS === "ios" ? "ios" : "android" } });
+  const old = await store.get(K);
+  if (old && old !== token) await api("/me/push-tokens", { method: "DELETE", body: { token: old } }).catch(() => {});
   await store.set(K, token);
+}
+
+const projectId = (): string | undefined =>
+  (Constants.expoConfig?.extra as { eas?: { projectId?: string } } | undefined)?.eas?.projectId ?? Constants.easConfig?.projectId;
+
+/** Expo Push Token أولاً، ثم الرمز الأصلي إن فشل (مثلاً بلا اتصال بخدمة Expo) */
+export async function currentPushToken(): Promise<{ token: string; kind: "expo" | "native" }> {
+  try {
+    const pid = projectId();
+    if (pid) {
+      const tk = await Notifications.getExpoPushTokenAsync({ projectId: pid });
+      if (tk.data) return { token: tk.data, kind: "expo" };
+    }
+  } catch (e) { console.warn("[push] expo token failed, using native:", (e as Error).message); }
+  const tk = await Notifications.getDevicePushTokenAsync();
+  if (typeof tk.data !== "string") throw new Error("no_device_token");
+  return { token: tk.data, kind: "native" };
 }
 
 function routeFor(data: Record<string, unknown> | undefined): Href | null {
@@ -71,11 +93,12 @@ export function usePushRegistration(enabled: boolean) {
         let perm = await Notifications.getPermissionsAsync();
         if (!perm.granted && perm.canAskAgain) perm = await Notifications.requestPermissionsAsync();
         if (!perm.granted || !alive) return;
-        const tk = await Notifications.getDevicePushTokenAsync();
-        if (alive && typeof tk.data === "string") await register(tk.data);
+        const { token } = await currentPushToken();
+        if (alive) await register(token);
       } catch (e) { console.warn("[push] registration skipped:", (e as Error).message); }
     })();
-    const tokenSub = Notifications.addPushTokenListener((tk) => { if (typeof tk.data === "string") register(tk.data).catch(() => {}); });
+    // تغيّر رمز FCM (نادر): نعيد اشتقاق رمز Expo منه بدل تسجيل الرمز الأصلي فيتكرر الجهاز
+    const tokenSub = Notifications.addPushTokenListener(() => { currentPushToken().then((x) => register(x.token)).catch(() => {}); });
     const tapSub = Notifications.addNotificationResponseReceivedListener(openResponse);
     // فُتح التطبيق المغلق بالضغط على إشعار: نفتح الشاشة المعنية بعد تركيب التنقل، ثم نمسح الضغطة كي لا تتكرر
     const last = Notifications.getLastNotificationResponse();

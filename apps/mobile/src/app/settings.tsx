@@ -16,6 +16,7 @@ import { useAppearance, type AppearancePref } from "../lib/appearance";
 import { useMotion, type MotionPref } from "../lib/motion";
 import { Pressy } from "../components/motion";
 import { Icon } from "../components/Icon";
+import { PushTest } from "../components/PushTest";
 import { ContactsSyncSection, CountryCard, FeedScopeSection, GenderCard, type FeedScope } from "../components/Identity";
 import { MESSAGE_TONES, RINGTONES, playSound, setTonePrefs, type MessageTone, type Ringtone } from "../lib/tones";
 
@@ -163,6 +164,7 @@ export default function SettingsScreen() {
             <View testID="suggest-notif"><Toggle label={t("idn.sugg.notify")} hint={t("idn.sugg.notifyHint")} value={v.suggestNotifications !== false} onChange={(x) => save({ suggestNotifications: x })} /></View>
             {NOTIF_PREFS.map(({ category, label }) => <Toggle key={category} label={t(`settings.notif.${label}`)} value={v.notificationPrefs[category] !== false} onChange={(x) => save({ notificationPrefs: { ...v.notificationPrefs, [category]: x } })} />)}
           </Section>
+          <Section title={t("pushTest.title")}><PushTest /></Section>
           <Section title={t("chat.sounds")}><SoundPrefs v={v} save={save} /></Section>
         </>}
         <Section title={t("settings.sessions")}>

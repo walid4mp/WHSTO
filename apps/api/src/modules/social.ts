@@ -360,8 +360,10 @@ export default async function socialRoutes(app: FastifyInstance) {
   app.get("/admin/notifications/overview", { preHandler: requirePermission("announcements.manage") }, async () => {
     const { firebaseInfo } = await import("../lib/firebase.js");
     const byType = (await db.execute(sql`SELECT type, count(*)::int AS n, count(*) FILTER (WHERE read_at IS NULL)::int AS unread FROM notifications WHERE created_at > now() - interval '7 days' GROUP BY 1 ORDER BY 2 DESC`)).rows;
-    const tokens = (await db.execute(sql`SELECT platform, count(*)::int AS n, count(DISTINCT user_id)::int AS users, max(created_at) AS "lastAt" FROM push_tokens GROUP BY 1`)).rows;
-    return { byType, tokens, firebase: firebaseInfo() };
+    const { expoStats } = await import("../lib/expo-push.js");
+    const tokens = (await db.execute(sql`SELECT platform, CASE WHEN token LIKE 'ExponentPushToken[%' OR token LIKE 'ExpoPushToken[%' THEN 'expo' ELSE 'native' END AS kind,
+      count(*)::int AS n, count(DISTINCT user_id)::int AS users, max(created_at) AS "lastAt" FROM push_tokens GROUP BY 1, 2 ORDER BY 1, 2`)).rows;
+    return { byType, tokens, firebase: firebaseInfo(), expo: expoStats() };
   });
   void isNull;
 }

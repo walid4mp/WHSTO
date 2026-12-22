@@ -467,6 +467,28 @@ export default async function userRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
+  // أجهزة هذا الحساب المسجّلة للإشعارات (بلا الرموز نفسها)
+  app.get("/me/push-tokens", { preHandler: requireAuth }, async (req) => {
+    const { isExpoToken } = await import("../lib/expo-push.js");
+    const rows = await db.select().from(schema.pushTokens).where(eq(schema.pushTokens.userId, me(req).id));
+    return { items: rows.map((r) => ({ id: r.id, platform: r.platform, kind: isExpoToken(r.token) ? "expo" : "native", createdAt: r.createdAt })) };
+  });
+  // إشعار تجريبي إلى أجهزة صاحب الحساب فقط. delaySec يسمح بإغلاق التطبيق قبل وصوله لاختبار الخلفية والإغلاق الكامل
+  app.post("/me/push-test", { preHandler: requireAuth, config: { rateLimit: { max: 5, timeWindow: "10 minutes" } } }, async (req) => {
+    const b = parse(z.object({ delaySec: z.number().int().min(0).max(60).default(0) }), req.body ?? {});
+    const { sendPush } = await import("../lib/push.js");
+    const uid = me(req).id;
+    const n = { type: "test", entityType: null, entityId: null };
+    const devices = (await db.select({ id: schema.pushTokens.id }).from(schema.pushTokens).where(eq(schema.pushTokens.userId, uid))).length;
+    if (!devices) return { devices: 0, results: [] };
+    if (b.delaySec > 0) {
+      setTimeout(() => { sendPush(uid, n).catch((e) => console.error("[push-test]", (e as Error).message)); }, b.delaySec * 1000).unref();
+      return { devices, scheduled: true, delaySec: b.delaySec };
+    }
+    const results = await sendPush(uid, n);
+    return { devices, results: results.map((r) => ({ via: r.via, ok: r.ok, error: r.error ?? null })) };
+  });
+
   // ── تصدير البيانات (حق الوصول) ──
   app.get("/me/export", { preHandler: requireAuth, config: { rateLimit: { max: 3, timeWindow: "1 hour" } } }, async (req) => {
     const uid = me(req).id;

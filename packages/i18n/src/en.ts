@@ -45,6 +45,7 @@ const en: Dict = {
       account_suspended: "This account is suspended", account_banned: "This account is banned", rate_limited: "Too many requests. Wait a moment and try again.",
     },
   },
+  pushTest: { title: "Test notifications", hint: "Sends a test notification to your own devices only. Choose “In 15 seconds”, then close the app to test delivery while it is closed.", now: "Send now", later: "In 15 seconds", devices: "Registered devices: {n}", noDevice: "This device is not registered for notifications yet. Allow notifications, then reopen the app.", sent: "Sent to {ok} of {n} devices", failed: "Could not send: {e}", scheduled: "The notification will arrive in {s} seconds — close the app now" },
   re: {
     title: "Reel editor", open: "Open reel editor", openHint: "Text, music, stickers, trim and filters before posting", pickVideo: "Pick a video", camera: "Record", noVideo: "Pick a video to start editing",
     drafts: "Drafts", draftsEmpty: "No drafts", saveDraft: "Save draft", draftSaved: "Draft saved", draftDeleted: "Draft deleted", deleteDraft: "Delete draft", draftUpdated: "{d}",

@@ -61,6 +61,9 @@ const schema = z.object({
   // Firebase Admin: حساب خدمة كنص JSON/Base64 أو مسار ملف؛ وإلا يُبحث عنه في Render Secret Files (/etc/secrets)
   FIREBASE_SERVICE_ACCOUNT: z.string().optional(),
   FIREBASE_SERVICE_ACCOUNT_FILE: z.string().optional(),
+  // Expo Push Service: رمز الوصول اختياري (فقط مع Enhanced push security)، والعنوان قابل للتغيير للاختبار
+  EXPO_ACCESS_TOKEN: z.string().optional(),
+  EXPO_PUSH_URL: z.string().url().optional(),
   GEMINI_API_KEY: z.string().optional(),
   GEMINI_MODEL: z.string().optional(),
   AI_PROVIDER: z.enum(["gemini", "anthropic"]).optional(),

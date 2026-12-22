@@ -66,7 +66,7 @@ export async function buildApp(opts: { logger?: boolean } = {}): Promise<Fastify
       storage: await (await import("./lib/storage.js")).storageHealth(),
       mail: await (await import("./lib/mailer.js")).mailHealth(),
       ai: await (await import("./lib/ai.js")).aiHealth(),
-      push: { android: await (await import("./lib/firebase.js")).fcmHealth() },
+      push: { android: await (await import("./lib/firebase.js")).fcmHealth(), expo: await (await import("./lib/expo-push.js")).expoHealth() },
       time: new Date().toISOString(),
     };
     svcCache = { at: Date.now(), body };

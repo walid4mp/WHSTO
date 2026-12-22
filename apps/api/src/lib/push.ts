@@ -5,6 +5,7 @@ import type { Message } from "firebase-admin/messaging";
 import { db, schema } from "../db/index.js";
 import { config } from "../config.js";
 import { messaging } from "./firebase.js";
+import { isExpoToken, sendExpo, type ExpoMessage, type ExpoResult } from "./expo-push.js";
 
 /**
  * إشعارات الهاتف الفورية:
@@ -47,6 +48,7 @@ const LABELS: Record<string, Record<Loc, string>> = {
   recharge: L("تمت إضافة الرصيد إلى محفظتك", "Coins were added to your wallet", "Des pièces ont été ajoutées à votre portefeuille"),
   verification: L("تحديث على طلب التوثيق", "Update on your verification request", "Mise à jour de votre demande de vérification"),
   security: L("تنبيه أمني على حسابك", "Security alert on your account", "Alerte de sécurité sur votre compte"),
+  test: L("إشعار تجريبي: الإشعارات تعمل على هذا الجهاز", "Test notification: push works on this device", "Notification de test : les notifications fonctionnent sur cet appareil"),
   other: L("لديك إشعار جديد", "You have a new notification", "Vous avez une nouvelle notification"),
 };
 
@@ -83,6 +85,12 @@ export function buildAndroidMessage(token: string, n: PushInput, content: { titl
       notification: { channelId: androidChannel(n.type), color: "#7652D6", sound: "default", defaultVibrateTimings: true, visibility: "private", ...(tag ? { tag } : {}) },
     },
   };
+}
+
+/** نفس محتوى رسالة FCM لكن بصيغة Expo Push (القناة، الأولوية، ومدة الصلاحية بالثواني) */
+export function buildExpoMessage(token: string, n: PushInput, content: { title: string; body: string }, data: Record<string, string>): ExpoMessage {
+  const call = n.type === "call_incoming";
+  return { to: token, title: content.title, body: content.body, data, sound: "default", priority: "high", channelId: androidChannel(n.type), ttl: call ? 30 : 2 * 86400 };
 }
 
 /** أخطاء تعني أن الرمز نفسه لم يعد صالحاً (التطبيق أُزيل أو الرمز تغيّر) — عندها يُحذف */
@@ -125,9 +133,11 @@ export function fcmTokenIsDead(status: number, body: unknown): boolean {
   return status === 400 && /registration token/i.test(err.message ?? "");
 }
 
-export async function sendPush(userId: string, n: PushInput) {
-  const tokens = await db.select().from(schema.pushTokens).where(eq(schema.pushTokens.userId, userId));
-  if (!tokens.length) return;
+export type PushReport = { tokenId: string; via: "expo" | "fcm" | "apns"; ok: boolean; error?: string };
+export async function sendPush(userId: string, n: PushInput, opts: { fetchImpl?: typeof fetch; receiptDelayMs?: number } = {}): Promise<PushReport[]> {
+  const report: PushReport[] = [];
+  const all = await db.select().from(schema.pushTokens).where(eq(schema.pushTokens.userId, userId));
+  if (!all.length) return report;
   const [u] = await db.select({ locale: schema.users.locale }).from(schema.users).where(eq(schema.users.id, userId));
   const [actor] = n.actorId ? await db.select({ name: schema.users.displayName, username: schema.users.username }).from(schema.users).where(eq(schema.users.id, n.actorId)) : [];
   const d = (n.data ?? {}) as Record<string, unknown>;
@@ -137,12 +147,22 @@ export async function sendPush(userId: string, n: PushInput) {
   const data = { type: n.type, notificationId: n.id ?? "", entityType: n.entityType ?? "", entityId: n.entityId ?? "", actorUsername: actor?.username ?? "", commentId: typeof d.commentId === "string" ? d.commentId : "" };
   const dead: string[] = [];
 
-  // ── Android (FCM عبر Firebase Admin SDK) ──
+  // ── Expo Push Token (أي منصة) ──
+  const expo = all.filter((t) => isExpoToken(t.token));
+  if (expo.length) {
+    const r: ExpoResult[] = await sendExpo(expo.map((t) => ({ tokenId: t.id, msg: buildExpoMessage(t.token, n, content, data) })), opts);
+    r.forEach((x) => report.push({ ...x, via: "expo" }));
+  }
+  const tokens = all.filter((t) => !isExpoToken(t.token));
+
+  // ── Android (رمز FCM أصلي عبر Firebase Admin SDK) ──
   const android = tokens.filter((t) => t.platform === "android");
   const fcm = android.length ? messaging() : null;
+  if (android.length && !fcm) android.forEach((t) => report.push({ tokenId: t.id, via: "fcm", ok: false, error: "fcm_not_configured" }));
   if (fcm) {
     const res = await fcm.sendEach(android.map((t) => buildAndroidMessage(t.token, n, content, data)));
     res.responses.forEach((r, i) => {
+      report.push({ tokenId: android[i].id, via: "fcm", ok: r.success, ...(r.success ? {} : { error: r.error?.code ?? "unknown" }) });
       if (r.success) return;
       const code = r.error?.code ?? "unknown";
       if (FCM_DEAD.has(code)) dead.push(android[i].id);
@@ -157,8 +177,10 @@ export async function sendPush(userId: string, n: PushInput) {
     const host = config.APNS_PRODUCTION === "true" ? "https://api.push.apple.com" : "https://api.sandbox.push.apple.com";
     for (const t of ios) {
       const r = await apnsSend(host, t.token, jwt, config.APPLE_BUNDLE_ID, { aps: { alert: content, sound: "default" }, ...data });
+      report.push({ tokenId: t.id, via: "apns", ok: r.status === 200, ...(r.status === 200 ? {} : { error: r.reason ?? String(r.status) }) });
       if (r.status === 410 || (r.status === 400 && r.reason === "BadDeviceToken")) dead.push(t.id);
     }
   }
   if (dead.length) await db.delete(schema.pushTokens).where(inArray(schema.pushTokens.id, dead));
+  return report;
 }

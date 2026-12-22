@@ -45,6 +45,7 @@ const fr: Dict = {
       account_suspended: "Ce compte est suspendu", account_banned: "Ce compte est banni", rate_limited: "Trop de requêtes. Patientez un instant.",
     },
   },
+  pushTest: { title: "Tester les notifications", hint: "Envoie une notification de test uniquement à vos appareils. Choisissez « Dans 15 secondes », puis fermez l’application pour tester la réception lorsqu’elle est fermée.", now: "Envoyer maintenant", later: "Dans 15 secondes", devices: "Appareils enregistrés : {n}", noDevice: "Cet appareil n’est pas encore enregistré pour les notifications. Autorisez-les puis rouvrez l’application.", sent: "Envoyée à {ok} appareil(s) sur {n}", failed: "Envoi impossible : {e}", scheduled: "La notification arrivera dans {s} secondes — fermez l’application maintenant" },
   re: {
     title: "Éditeur de reels", open: "Ouvrir l'éditeur de reels", openHint: "Texte, musique, autocollants, découpe et filtres avant de publier", pickVideo: "Choisir une vidéo", camera: "Filmer", noVideo: "Choisissez une vidéo pour commencer",
     drafts: "Brouillons", draftsEmpty: "Aucun brouillon", saveDraft: "Enregistrer le brouillon", draftSaved: "Brouillon enregistré", draftDeleted: "Brouillon supprimé", deleteDraft: "Supprimer le brouillon", draftUpdated: "{d}",
