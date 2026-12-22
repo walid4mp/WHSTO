@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
-import { api } from "../../lib/api";
+import { api, ApiError } from "../../lib/api";
 import { useAuth, type Session } from "../../lib/auth";
 import { useI18n } from "../../lib/i18n";
 import { errorText } from "../../lib/errors";
 import { Button, Field, Header, Notice, Screen, Txt } from "../../components/ui";
 import { S } from "../../lib/theme";
 import { deviceName } from "../../lib/device";
+import { AccountState, stateFromError, type AccountStateKey } from "../../components/Identity";
 
 export default function Login() {
   const { t } = useI18n();
@@ -20,8 +21,10 @@ export default function Login() {
   const [code, setCode] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // حساب محظور/موقوف/مقفل: صورة الحالة ورسالتها بدل نص الخطأ المجرد
+  const [state, setState] = useState<{ key: AccountStateKey; until?: string | null } | null>(null);
   const submit = async () => {
-    setErr(null);
+    setErr(null); setState(null);
     if (!mfa && (!identifier.trim() || !password)) { setErr(t("common.required")); return; }
     setBusy(true);
     try {
@@ -30,7 +33,11 @@ export default function Login() {
         const r = await api<Session & { mfaRequired?: boolean; mfaToken?: string }>("/auth/login", { body: { identifier: identifier.trim(), password, deviceName: deviceName() } });
         if (r.mfaRequired && r.mfaToken) setMfa(r.mfaToken); else await setSession(r);
       }
-    } catch (e) { setErr(errorText(e, t)); } finally { setBusy(false); }
+    } catch (e) {
+      const k = e instanceof ApiError ? stateFromError(e.code) : null;
+      if (k) setState({ key: k, until: (e as ApiError & { details?: { until?: string } }).details?.until ?? null });
+      else setErr(errorText(e, t));
+    } finally { setBusy(false); }
   };
   return (
     <Screen>
@@ -38,6 +45,7 @@ export default function Login() {
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={{ padding: S(3), gap: S(2) }} keyboardShouldPersistTaps="handled">
           <Txt variant="muted">{mfa ? t("auth.twofaSub") : t("auth.loginSub")}</Txt>
+          {state && <AccountState state={state.key} until={state.until} compact />}
           {err && <Notice text={err} />}
           {mfa ? <Field label={t("auth.code")} value={code} onChangeText={setCode} keyboardType="number-pad" autoComplete="one-time-code" textContentType="oneTimeCode" autoFocus maxLength={12} />
             : <>

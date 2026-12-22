@@ -11,6 +11,7 @@ import { useI18n } from "../lib/i18n";
 import { errorText } from "../lib/errors";
 import { Avatar, Button, Field, Header, Notice, Screen, SwitchRow, Txt, useToast } from "../components/ui";
 import { ProfileDecorEditor } from "../components/ProfileDecorEditor";
+import { AvatarPicker } from "../components/Identity";
 import { C, G, R, S } from "../lib/theme";
 
 export default function EditProfile() {
@@ -18,27 +19,12 @@ export default function EditProfile() {
   const { user, reload } = useAuth();
   const toast = useToast();
   const [f, setF] = useState({ displayName: user?.displayName ?? "", bio: user?.bio ?? "", website: user?.website ?? "", location: user?.location ?? "", showProfileViews: !!user?.showProfileViews });
-  const [avatar, setAvatar] = useState<{ uri: string; mediaId?: string; busy: boolean; p?: number } | null>(null);
+  // صورة البروفايل تُحفظ فوراً من لوحة الاختيار (مكتبة WHSTO، عشوائية، معرض، كاميرا مع القص، حذف)
+  const [picker, setPicker] = useState(false);
   // الغلاف: undefined = بلا تغيير، null = إزالة
   const [cover, setCover] = useState<{ uri: string; mediaId?: string; busy: boolean; p?: number } | null | undefined>(undefined);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const pick = async () => {
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) { setErr(t("mobile.photosDenied")); return; }
-    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], allowsEditing: true, aspect: [1, 1], quality: 0.9 });
-    if (r.canceled) return;
-    const file = fileFromAsset(r.assets[0]);
-    const bad = checkFile(file, "avatar", await getLimits());
-    if (bad) { setErr(errorText(bad, t)); return; }
-    setErr(null);
-    setAvatar({ uri: file.uri, busy: true, p: 0 });
-    try {
-      const up = await uploadUri(file, { purpose: "avatar" }, { onProgress: (p) => setAvatar((x) => (x ? { ...x, p } : x)) });
-      await waitReady(up.media.id);
-      setAvatar({ uri: file.uri, mediaId: up.media.id, busy: false });
-    } catch (e) { setAvatar(null); setErr(errorText(e, t)); }
-  };
   const pickCover = async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) { setErr(t("mobile.photosDenied")); return; }
@@ -62,7 +48,7 @@ export default function EditProfile() {
     if (f.website && !/^https?:\/\/\S+\.\S+/.test(f.website)) { setErr(t("errors.validation_error")); return; }
     setBusy(true);
     try {
-      await api("/me/profile", { method: "PATCH", body: { displayName: f.displayName.trim(), bio: f.bio, website: f.website || null, location: f.location.trim() || null, showProfileViews: f.showProfileViews, ...(avatar?.mediaId ? { avatarMediaId: avatar.mediaId } : {}), ...(cover === null ? { coverMediaId: null } : cover?.mediaId ? { coverMediaId: cover.mediaId } : {}) } });
+      await api("/me/profile", { method: "PATCH", body: { displayName: f.displayName.trim(), bio: f.bio, website: f.website || null, location: f.location.trim() || null, showProfileViews: f.showProfileViews, ...(cover === null ? { coverMediaId: null } : cover?.mediaId ? { coverMediaId: cover.mediaId } : {}) } });
       await reload(); toast(t("common.saved")); router.back();
     } catch (e) { setErr(errorText(e, t)); } finally { setBusy(false); }
   };
@@ -83,8 +69,8 @@ export default function EditProfile() {
           </View>
         </View>
         <View style={{ alignItems: "center", gap: S(1) }}>
-          <Pressable onPress={pick} accessibilityRole="button" accessibilityLabel={t("profile.avatar")}><Avatar uri={avatar?.uri ?? user?.avatarUrl} name={user?.displayName} size={96} /></Pressable>
-          <Txt variant="small" style={{ color: C.blue }} onPress={pick}>{avatar?.busy ? (avatar.p !== undefined && avatar.p < 1 ? t("upload.uploading", { p: Math.round(avatar.p * 100) }) : t("upload.processing")) : t("profile.avatar")}</Txt>
+          <Pressable onPress={() => setPicker(true)} accessibilityRole="button" accessibilityLabel={t("idn.avatar.change")} testID="avatar-change"><Avatar uri={user?.avatarUrl} name={user?.displayName} size={96} /></Pressable>
+          <Txt variant="small" style={{ color: C.blue }} onPress={() => setPicker(true)} accessibilityRole="button">{t("idn.avatar.change")}</Txt>
         </View>
         <Field label={t("auth.displayName")} value={f.displayName} onChangeText={(v) => setF({ ...f, displayName: v })} maxLength={64} />
         <Field label={t("profile.bio")} value={f.bio} onChangeText={(v) => setF({ ...f, bio: v })} multiline maxLength={500} style={{ minHeight: 96, textAlignVertical: "top", paddingTop: S(1.5) }} />
@@ -93,8 +79,9 @@ export default function EditProfile() {
         <SwitchRow label={t("profile.showViews")} value={f.showProfileViews} onChange={(v) => setF({ ...f, showProfileViews: v })} />
         {/* الزينة المتحركة تُحفظ فوراً عند تطبيقها، وتظهر فقط لمن منحته الإدارة الصلاحية */}
         {user?.username && <ProfileDecorEditor username={user.username} />}
-        <Button title={avatar?.busy || cover?.busy ? t("upload.uploadingFiles") : t("common.save")} onPress={save} loading={busy} disabled={busy || !!avatar?.busy || !!cover?.busy} />
+        <Button title={cover?.busy ? t("upload.uploadingFiles") : t("common.save")} onPress={save} loading={busy} disabled={busy || !!cover?.busy} />
       </ScrollView>
+      {picker && <AvatarPicker onClose={() => setPicker(false)} />}
     </Screen>
   );
 }

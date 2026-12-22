@@ -9,6 +9,7 @@ import { WEB_URL } from "../../lib/config";
 import { Button, Field, Header, Notice, Row, Screen, Tabs, Txt, useToast } from "../../components/ui";
 import { C, S } from "../../lib/theme";
 import { deviceName } from "../../lib/device";
+import { GenderPicker, deviceRegion, type Gender } from "../../components/Identity";
 
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 function validBirthDate(s: string) {
@@ -26,6 +27,7 @@ export default function Register() {
   const [existing, setExisting] = useState<"pending" | "taken" | null>(null);
   const [mode, setMode] = useState<"email" | "phone">("email");
   const [f, setF] = useState({ email: "", phone: "", password: "", username: "", displayName: "", birthDate: "", acceptTerms: false });
+  const [gender, setGender] = useState<Gender | null>(null);
   const [errs, setErrs] = useState<Record<string, string>>({});
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -48,7 +50,7 @@ export default function Register() {
     if (!f.acceptTerms) { setErr(t("mobile.mustAccept")); return; }
     setBusy(true);
     try {
-      const r = await api<Session & { resumed?: boolean }>("/auth/register", { body: { ...(mode === "email" ? { email: f.email.trim() } : { phone: f.phone.replace(/\s/g, "") }), password: f.password, username: f.username.trim(), displayName: f.displayName.trim(), birthDate: f.birthDate, acceptTerms: true, locale, deviceName: deviceName() } });
+      const r = await api<Session & { resumed?: boolean }>("/auth/register", { body: { ...(mode === "email" ? { email: f.email.trim() } : { phone: f.phone.replace(/\s/g, "") }), password: f.password, username: f.username.trim(), displayName: f.displayName.trim(), birthDate: f.birthDate, acceptTerms: true, locale, deviceName: deviceName(), ...(gender ? { gender } : {}), deviceRegion: deviceRegion() } });
       await setSession(r);
       // حساب سابق غير مؤكد بنفس البيانات: نكمل تأكيده بدل إنشاء حساب مكرر
       if (r.resumed) toast(t("auth.resumed"));
@@ -80,6 +82,11 @@ export default function Register() {
           <Field label={t("auth.displayName")} value={f.displayName} onChangeText={set("displayName")} error={errs.displayName} autoComplete="name" textContentType="name" maxLength={50} />
           <Field label={t("auth.password")} value={f.password} onChangeText={set("password")} error={errs.password} hint={t("auth.passwordHint")} secureTextEntry autoComplete="new-password" textContentType="newPassword" />
           <Field label={t("auth.birthDate")} value={f.birthDate} onChangeText={set("birthDate")} error={errs.birthDate} hint={`${t("mobile.birthFormat")} — ${t("auth.ageHint")}`} placeholder="2000-01-31" keyboardType="numbers-and-punctuation" maxLength={10} autoComplete="birthdate-full" />
+          <View style={{ gap: S(1) }}>
+            <Txt variant="label">{t("idn.gender.title")}</Txt>
+            <GenderPicker value={gender} onChange={setGender} />
+            <Txt variant="faint">{t("idn.gender.hint")}</Txt>
+          </View>
           <Row gap={1.5} style={{ alignItems: "flex-start" }}>
             <View style={Platform.OS === "web" ? { direction: "ltr" } : undefined}>
               <Switch value={f.acceptTerms} onValueChange={set("acceptTerms")} trackColor={{ true: C.purple, false: C.surface2 }} thumbColor={C.text} {...({ activeThumbColor: C.text } as object)} accessibilityLabel={t("auth.acceptTerms")} />

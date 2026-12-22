@@ -31,7 +31,8 @@
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION",
         "android.permission.POST_NOTIFICATIONS",
-        "android.permission.VIBRATE"
+        "android.permission.VIBRATE",
+        "android.permission.READ_CONTACTS"
       ]
     },
     "web": {
@@ -44,6 +45,12 @@
       "expo-secure-store",
       "expo-image",
       "expo-video",
+      [
+        "expo-contacts",
+        {
+          "contactsPermission": "WHSTO uses your contacts only when you choose to sync, to find friends who are already on WHSTO."
+        }
+      ],
       [
         "expo-localization",
         {

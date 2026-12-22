@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Linking, Platform, RefreshControl, ScrollView, View } from "react-native";
+import { AppState, Linking, Platform, RefreshControl, ScrollView, View } from "react-native";
 import { router } from "expo-router";
 import { api } from "../lib/api";
 import { useI18n } from "../lib/i18n";
@@ -11,6 +11,9 @@ import { fmtDate, fmtNum } from "@whsto/i18n";
 import { Button, Card, Empty, ErrorState, Header, Loading, Notice, Row, Screen, Txt, useToast } from "../components/ui";
 import { C, S } from "../lib/theme";
 
+/** وضع الشحن في التطبيق تحدده الإدارة: web_link = رابط الموقع الرسمي، iap = متجر التطبيقات، view_only = عرض فقط */
+type WalletCfg = { mobileMode: "web_link" | "iap" | "view_only"; webRechargeUrl: string | null };
+
 type Wallet = { coins: number; promoCoins: number; diamonds: number; frozen: boolean };
 type Pkg = { id: string; sku: string; coins: number; bonusCoins: number; googleProductId: string | null; appleProductId: string | null };
 type Tx = { id: string; type: string; currency: string; amount: number; createdAt: string };
@@ -21,12 +24,16 @@ export default function WalletScreen() {
   const w = useAsync(() => api<{ wallet: Wallet }>("/wallet"), []);
   const pk = useAsync(() => api<{ items: Pkg[] }>("/wallet/packages"), []);
   const tx = useAsync(() => api<{ items: Tx[] }>("/wallet/transactions", { query: { limit: 30 } }), []);
+  const cfg = useAsync(() => api<WalletCfg>("/wallet/config").catch(() => null), []);
+  // إن تعذّر جلب الإعداد نبقي السلوك السابق (المتجر حيث يتوفر)
+  const mode: WalletCfg["mobileMode"] = cfg.data?.mobileMode ?? (iapSupported ? "iap" : "web_link");
+  const useIap = mode === "iap" && iapSupported;
   const [store, setStore] = useState<{ state: "idle" | "loading" | "ready" | "error"; products: StoreProduct[]; error?: string }>({ state: iapSupported ? "loading" : "idle", products: [] });
   const [buying, setBuying] = useState<string | null>(null);
   const skuOf = (p: Pkg) => (Platform.OS === "ios" ? p.appleProductId : p.googleProductId);
 
   useEffect(() => {
-    if (!iapSupported || !pk.data) return;
+    if (!useIap || !pk.data) return;
     let alive = true;
     (async () => {
       try {
@@ -37,7 +44,7 @@ export default function WalletScreen() {
       } catch (e) { if (alive) setStore({ state: "error", products: [], error: errorText(e, t) }); }
     })();
     return () => { alive = false; };
-  }, [pk.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [pk.data, useIap]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { disconnectStore(); }, []);
   useEffect(() => onPurchase((r) => {
     setBuying(null);
@@ -52,7 +59,10 @@ export default function WalletScreen() {
     setBuying(p.id);
     try { await buy(sku); } catch (e) { setBuying(null); toast(errorText(e, t)); }
   };
-  const reload = () => { w.reload(); pk.reload(); tx.reload(); };
+  const reload = () => { w.reload(); pk.reload(); tx.reload(); cfg.reload(); };
+  // بعد الشحن من الموقع والعودة للتطبيق: نحدّث الرصيد والسجل (الرصيد يتغير فقط بعد تأكيد الخادم عبر Webhook)
+  useEffect(() => { const sub = AppState.addEventListener("change", (st) => { if (st === "active") { w.reload(); tx.reload(); } }); return () => sub.remove(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const openWeb = () => Linking.openURL(cfg.data?.webRechargeUrl ?? `${WEB_URL}/wallet`);
   const wallet = w.data?.wallet;
   return (
     <Screen>
@@ -72,10 +82,15 @@ export default function WalletScreen() {
         </>}
 
         <Txt variant="title">{t("wallet.recharge")}</Txt>
-        {!iapSupported ? (
-          <Card style={{ gap: S(1.5) }}>
-            <Txt variant="muted">{t("wallet.storeOnly")}</Txt>
-            <Button kind="ghost" title={t("mobile.openWebWallet")} onPress={() => Linking.openURL(`${WEB_URL}/wallet`)} />
+        {cfg.loading && !cfg.data ? <Loading /> : mode === "view_only" ? (
+          <Card><Txt variant="muted" testID="wallet-view-only">{t("idn.wallet.viewOnly")}</Txt></Card>
+        ) : !useIap ? (
+          <Card style={{ gap: S(1.5) }} glowing>
+            <View testID="wallet-web-recharge" style={{ gap: S(1.5) }}>
+              <Txt variant="muted">{t("idn.wallet.rechargeWebHint")}</Txt>
+              <Button icon="globe" title={t("idn.wallet.rechargeWeb")} onPress={openWeb} testID="wallet-web-btn" />
+              <Txt variant="faint">{t("idn.wallet.secure")}</Txt>
+            </View>
           </Card>
         ) : pk.loading || store.state === "loading" ? <Loading /> : pk.error ? <ErrorState error={pk.error} onRetry={pk.reload} />
           : store.state === "error" ? <Notice text={`${t("mobile.storeError")} ${store.error ?? ""}`} />

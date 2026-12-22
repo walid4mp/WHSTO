@@ -16,9 +16,10 @@ import { useAppearance, type AppearancePref } from "../lib/appearance";
 import { useMotion, type MotionPref } from "../lib/motion";
 import { Pressy } from "../components/motion";
 import { Icon } from "../components/Icon";
+import { ContactsSyncSection, CountryCard, FeedScopeSection, GenderCard, type FeedScope } from "../components/Identity";
 import { MESSAGE_TONES, RINGTONES, playSound, setTonePrefs, type MessageTone, type Ringtone } from "../lib/tones";
 
-type Settings = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; ringtone?: Ringtone; messageTone?: MessageTone; vibrate?: boolean };
+type Settings = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; ringtone?: Ringtone; messageTone?: MessageTone; vibrate?: boolean; feedScope?: FeedScope; suggestNotifications?: boolean };
 type Sess = { id: string; deviceName: string | null; userAgent: string | null; lastUsedAt: string; current: boolean };
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -141,6 +142,8 @@ export default function SettingsScreen() {
         <Section title={t("settings.account")}>
           <Toggle label={t("settings.privateAccount")} value={!!user?.isPrivate} onChange={setPrivate} />
         </Section>
+        <GenderCard />
+        <CountryCard />
         {s.loading && !v ? <Loading /> : s.error && !v ? <ErrorState error={s.error} onRetry={s.reload} /> : v && <>
           <Section title={t("settings.privacy")}>
             <Toggle label={t("settings.showOnline")} value={v.showOnline} onChange={(x) => save({ showOnline: x })} />
@@ -152,7 +155,12 @@ export default function SettingsScreen() {
             <View style={{ paddingTop: S(1.5), paddingHorizontal: S(1.5) }}><Txt>{t("settings.whoCanMessage")}</Txt></View>
             <Choice value={v.messagesFrom} options={["everyone", "following", "friends", "none"].map((k) => ({ key: k, label: t(`settings.msgFrom.${k}`) }))} onChange={(x) => save({ messagesFrom: x })} />
           </Section>
+          <Section title={t("idn.feed.title")}>
+            <FeedScopeSection value={v.feedScope ?? { local: true, regional: true, global: true, language: true }} onSave={(x) => save({ feedScope: x })} />
+          </Section>
+          <Section title={t("idn.contacts.title")}><ContactsSyncSection /></Section>
           <Section title={t("settings.notifications")}>
+            <View testID="suggest-notif"><Toggle label={t("idn.sugg.notify")} hint={t("idn.sugg.notifyHint")} value={v.suggestNotifications !== false} onChange={(x) => save({ suggestNotifications: x })} /></View>
             {NOTIF_PREFS.map(({ category, label }) => <Toggle key={category} label={t(`settings.notif.${label}`)} value={v.notificationPrefs[category] !== false} onChange={(x) => save({ notificationPrefs: { ...v.notificationPrefs, [category]: x } })} />)}
           </Section>
           <Section title={t("chat.sounds")}><SoundPrefs v={v} save={save} /></Section>

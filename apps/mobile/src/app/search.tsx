@@ -7,9 +7,8 @@ import { useAsync } from "../lib/useAsync";
 import { C, S } from "../lib/theme";
 import { Feed } from "../components/Feed";
 import type { UserLite } from "../components/UserSearch";
+import { PeopleYouMayKnow } from "../components/Identity";
 import { Avatar, Chip, Empty, ErrorState, Field, Header, Loading, Row, Screen, Tabs, Txt, Verified } from "../components/ui";
-
-type Suggested = UserLite & { reason?: string | null };
 
 function UserRow({ u, sub }: { u: UserLite; sub?: string }) {
   return (
@@ -36,8 +35,6 @@ export default function Search() {
   useEffect(() => { const h = setTimeout(() => setTerm(q.trim()), 350); return () => clearTimeout(h); }, [q]);
   const people = useAsync(() => (term && tab === "people" ? api<{ items: UserLite[] }>("/search/users", { query: { q: term } }) : Promise.resolve({ items: [] as UserLite[] })), [term, tab]);
   const tags = useAsync(() => api<{ items: { tag: string; recent: number }[] }>("/hashtags/trending"), []);
-  const sugg = useAsync(() => api<{ items: Suggested[] }>("/suggestions/users"), []);
-  const reason = (r?: string | null) => (r === "followed_by_people_you_follow" || r === "popular" ? t(`explore.reasons.${r}`) : undefined);
   return (
     <Screen>
       <Header title={t("explore.title")} onBack={() => router.back()} />
@@ -62,9 +59,7 @@ export default function Search() {
               {tags.data!.items.map((h) => <Chip key={h.tag} label={`#${h.tag}`} onPress={() => router.push(`/tag/${encodeURIComponent(h.tag)}`)} />)}
             </Row>
           )}
-          <Txt variant="title" accessibilityRole="header" style={{ paddingHorizontal: S(2), marginTop: S(1) }}>{t("explore.suggested")}</Txt>
-          {sugg.error ? <ErrorState error={sugg.error} onRetry={sugg.reload} /> : sugg.loading ? <Loading /> : (sugg.data?.items.length ?? 0) === 0 ? <Txt variant="faint" style={{ paddingHorizontal: S(2) }}>{t("common.empty")}</Txt>
-            : sugg.data!.items.map((u) => <UserRow key={u.id} u={u} sub={reason(u.reason)} />)}
+          <View style={{ marginTop: S(1) }}><PeopleYouMayKnow /></View>
         </ScrollView>
       )}
     </Screen>

@@ -9,8 +9,8 @@ import { useAsync } from "../lib/useAsync";
 import { C, G, R, S } from "../lib/theme";
 import { Button, Card, Chip, ErrorState, Field, Gradient, Header, Loading, Notice, Row, Screen, Sheet, Txt, useToast } from "../components/ui";
 import { Icon } from "../components/Icon";
+import { CreatorApply } from "../components/CreatorApply";
 
-type Check = { value: number | boolean; required: number | boolean; ok: boolean };
 type Dash = {
   creator: { status: string; category: string; subscriptionPriceCoins: number | null; kycStatus: string; payoutEligible: boolean } | null;
   periodDays: number; followersGained: { day: string; n: number }[];
@@ -35,49 +35,21 @@ function Stat({ label, value, sub, width }: { label: string; value: string; sub?
 /** استوديو المبدع (نفس صفحة /creator في الويب): الأهلية، الإحصاءات الحقيقية، الأرباح وطلبات السحب، وسعر الاشتراك */
 export default function Creator() {
   const { t, locale } = useI18n();
-  const toast = useToast();
   const { width } = useWindowDimensions();
   const [days, setDays] = useState(28);
   const dash = useAsync(() => api<Dash>("/creator/dashboard", { query: { days: String(days) } }), [days]);
-  const elig = useAsync(() => api<{ eligible: boolean; checks: Record<string, Check> }>("/creator/eligibility"), []);
-  const [category, setCategory] = useState("");
-  const [applying, setApplying] = useState(false);
   const [payout, setPayout] = useState(false);
-  const apply = async () => {
-    if (category.trim().length < 2) return toast(t("common.required"));
-    setApplying(true);
-    try { await api("/creator/apply", { body: { category: category.trim() } }); dash.reload(); } catch (x) { toast(errorText(x, t)); } finally { setApplying(false); }
-  };
   const w = (width - S(2) * 2 - S(1.5)) / 2;
   const d = dash.data;
   return (
     <Screen>
-      <Header title={t("creator.title")} onBack={() => router.back()} />
+      <Header title={t("idn.creator.studio")} onBack={() => router.back()} />
       <Row gap={1} style={{ paddingHorizontal: S(2), paddingBottom: S(1) }}>
         {[7, 28, 90].map((n) => <Chip key={n} label={`${n} ${t("creator.days")}`} active={days === n} onPress={() => setDays(n)} />)}
       </Row>
       {dash.error ? <ErrorState error={dash.error} onRetry={dash.reload} /> : !d ? <Loading /> : (
         <ScrollView contentContainerStyle={{ padding: S(2), paddingTop: S(0.5), gap: S(1.5), paddingBottom: S(6) }} keyboardShouldPersistTaps="handled">
-          {!d.creator && (
-            <Card style={{ gap: S(1.25) }}>
-              <Txt variant="title" accessibilityRole="header">{t("creator.eligibility")}</Txt>
-              {elig.error ? <ErrorState error={elig.error} onRetry={elig.reload} /> : !elig.data ? <Loading /> : (
-                <>
-                  {Object.entries(elig.data.checks).map(([k, c]) => (
-                    <Row key={k} style={{ justifyContent: "space-between" }}>
-                      <Row gap={0.75} style={{ flex: 1 }}><Icon name={c.ok ? "check" : "x"} size={16} color={c.ok ? C.success : C.danger} /><Txt variant="small" style={{ flex: 1 }}>{t(`creator.checks.${k}`)}</Txt></Row>
-                      <Txt variant={c.ok ? "small" : "muted"}>{typeof c.value === "boolean" ? (c.value ? t("common.yes") : t("common.no")) : `${fmtNum(c.value, locale)} / ${typeof c.required === "number" ? fmtNum(c.required, locale) : ""}`}</Txt>
-                    </Row>
-                  ))}
-                  <Notice kind={elig.data.eligible ? "success" : "info"} text={elig.data.eligible ? t("creator.eligible") : t("creator.notEligible")} />
-                  {elig.data.eligible && <>
-                    <Field label={t("creator.category")} value={category} onChangeText={setCategory} maxLength={40} />
-                    <Button title={t("creator.apply")} loading={applying} onPress={apply} />
-                  </>}
-                </>
-              )}
-            </Card>
-          )}
+          {(!d.creator || d.creator.status !== "active") && <CreatorApply onChanged={dash.reload} />}
           <Row gap={1.5} style={{ flexWrap: "wrap" }}>
             <Stat width={w} label={t("creator.followersGained")} value={fmtNum(d.followersGained.reduce((a, x) => a + Number(x.n), 0), locale)} />
             <Stat width={w} label={t("creator.views")} value={fmtNum(d.content.views, locale)} />

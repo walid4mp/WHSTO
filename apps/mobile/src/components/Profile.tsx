@@ -4,7 +4,7 @@ import Animated, { Extrapolation, interpolate, useAnimatedScrollHandler, useAnim
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import { router, useIsFocused } from "expo-router";
-import { api, abs } from "../lib/api";
+import { api, abs, ApiError } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useI18n } from "../lib/i18n";
 import { errorText } from "../lib/errors";
@@ -14,6 +14,7 @@ import { WEB_URL } from "../lib/config";
 import { fmtNum } from "@whsto/i18n";
 import { HighlightsRow } from "./stories/Highlights";
 import { GiftPicker } from "./Gifts";
+import { AccountState } from "./Identity";
 import { ActionSheet, Avatar, Button, Empty, ErrorState, IconButton, Loading, Row, Tabs, Txt, Verified, VipBadge, useToast, type SheetAction } from "./ui";
 import { Icon } from "./Icon";
 import { Appear, Aurora, Pressy } from "./motion";
@@ -76,6 +77,8 @@ export function ProfileView({ username, header }: { username: string; header?: R
   const share = () => Share.share({ message: `${WEB_URL}/u/${p!.username}` }).catch(() => {});
 
   if (s.loading && !p) return <Loading />;
+  // حساب غير موجود/محظور/حجبك صاحبه: 404 مقصود للخصوصية، يظهر بصورة «غير متاح»
+  if (s.error instanceof ApiError && s.error.status === 404) return <AccountState state="blocked" action={<Button small kind="ghost" title={t("common.back")} onPress={() => router.back()} />} />;
   if (s.error || !p) return <ErrorState error={s.error} onRetry={s.reload} />;
   const self = p.isSelf || p.id === user?.id;
   const menuActions: SheetAction[] = [
@@ -164,7 +167,7 @@ export function ProfileView({ username, header }: { username: string; header?: R
       <ActionSheet visible={menu === "report"} onClose={() => setMenu(null)} title={t("report.title")} actions={REPORT_REASONS.map((r) => ({ label: t(`report.reasons.${r}`), onPress: () => act(() => api("/reports", { body: { targetType: "user", targetId: p.id, reason: r } }), t("report.sent")) }))} />
     </View>
   );
-  if (!p.canSeeContent) return <View style={{ flex: 1 }}>{head}<Empty icon="lock" title={t("profile.privateAccount")} sub={t("profile.privateSub")} /></View>;
+  if (!p.canSeeContent) return <View style={{ flex: 1 }}>{head}<AccountState state="private" compact /></View>;
   const data = tab === "all" ? [...posts.pinned, ...posts.items] : posts.items;
   const pinnedIds = new Set(posts.pinned.map((x) => x.id));
   const removeRepost = async (item: Post) => {
