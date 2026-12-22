@@ -5,12 +5,14 @@ import * as Clipboard from "expo-clipboard";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import { router, useLocalSearchParams } from "expo-router";
-import { api, abs, isCancelled, uploadUri, waitReady, type MediaRef } from "../../lib/api";
+import { api, abs, ApiError, isCancelled, uploadUri, waitReady, type MediaRef } from "../../lib/api";
 import { checkFile, fileFromAsset, getLimits, type PickedFile } from "../../lib/media";
 import { useAuth } from "../../lib/auth";
 import { useI18n } from "../../lib/i18n";
 import { errorText } from "../../lib/errors";
-import { getSocket } from "../../lib/realtime";
+import { focusConversation, getSocket } from "../../lib/realtime";
+import { discard, enqueue, onOutbox, pendingFor, retry, type OutItem } from "../../lib/outbox";
+import { textDir } from "../../lib/textDir";
 import { useAsync } from "../../lib/useAsync";
 import { uuid } from "../../lib/uuid";
 import { timeAgo } from "@whsto/i18n";
@@ -31,7 +33,7 @@ import { Sheet } from "../../components/ui";
 import { viewerStore } from "../../components/stories/viewerStore";
 import type { StoryAuthor, StoryData } from "../../components/stories/model";
 
-type Msg = { id: string; conversationId: string; kind?: string; post?: SharedPost | null; story?: SharedStory | null; body: string | null; createdAt: string; editedAt?: string | null; deleted?: boolean; mine?: boolean; media?: { kind: string; urls: Record<string, string>; durationMs?: number | null } | null; sticker?: { url: string } | null; replyTo?: { id?: string; body: string | null; kind?: string } | null; meta?: Record<string, any> | null; reactions?: { userId: string; type: string }[]; pinned?: boolean; forwarded?: boolean; sender?: { id: string; displayName: string; avatarUrl?: string | null } };
+type Msg = { id: string; clientId?: string | null; pending?: boolean; failed?: string | null; profile?: { id: string; username?: string; displayName?: string; avatarUrl?: string | null; verifiedType?: string | null; unavailable?: boolean } | null; conversationId: string; kind?: string; post?: SharedPost | null; story?: SharedStory | null; body: string | null; createdAt: string; editedAt?: string | null; deleted?: boolean; mine?: boolean; media?: { kind: string; urls: Record<string, string>; durationMs?: number | null } | null; sticker?: { url: string } | null; replyTo?: { id?: string; body: string | null; kind?: string } | null; meta?: Record<string, any> | null; reactions?: { userId: string; type: string }[]; pinned?: boolean; forwarded?: boolean; sender?: { id: string; displayName: string; avatarUrl?: string | null } };
 
 type Member = { id: string; displayName: string; avatarUrl?: string | null };
 /** رسالة هدية → حدث للمسرح المركزي (المعرّف = رقم معاملة الهدية، فلا تُعرض مرتين) */
@@ -124,6 +126,62 @@ function SharedPostCard({ p }: { p: SharedPost | null | undefined }) {
   );
 }
 
+/** دمج صفحة جديدة من الخادم مع ما في الشاشة دون تكرار (بالمعرّف أو بمعرّف العميل) */
+function mergeMsgs(fresh: Msg[], old: Msg[]): Msg[] {
+  const ids = new Set(fresh.map((m) => m.id)), cids = new Set(fresh.map((m) => m.clientId).filter(Boolean));
+  const keep = old.filter((m) => !ids.has(m.id) && !(m.clientId && cids.has(m.clientId)));
+  return [...fresh, ...keep].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+}
+const localMsg = (it: OutItem, me?: string): Msg => ({ id: `local:${it.clientId}`, clientId: it.clientId, conversationId: it.conversationId, kind: "text", body: it.body, createdAt: it.createdAt, mine: true, pending: it.state === "pending", failed: it.state === "failed" ? it.error ?? "network" : null, sender: me ? { id: me, displayName: "" } : undefined });
+
+const fmtDur = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
+/** بطاقة مكالمة داخل المحادثة: الاتجاه والنوع والحالة والمدة، وزر معاودة الاتصال */
+function CallCard({ m, me, onCall }: { m: Msg; me?: string; onCall: (media: "voice" | "video") => void }) {
+  const { t } = useI18n();
+  const meta = m.meta ?? {};
+  const video = meta.media === "video", out = meta.initiatorId === me;
+  const reason: string | undefined = meta.reason;
+  const missed = !out && !meta.answered && (reason === "no_answer" || reason === "cancelled");
+  const status = meta.status === "ringing" ? t("chat.callRinging") : meta.status === "active" ? t("chat.callActive")
+    : missed ? t("chat.callMissed") : reason === "declined" ? t("chat.callDeclined") : reason === "no_answer" ? t("chat.callNoAnswer")
+    : reason === "cancelled" ? t("chat.callCancelled") : reason === "disconnected" ? t("chat.callDisconnected") : "";
+  const dur = Number(meta.durationSec ?? 0);
+  const color = missed || reason === "declined" ? C.danger : C.text;
+  return (
+    <View testID="call-card" style={{ flexDirection: "row", alignItems: "center", gap: S(1.25), minWidth: 200 }}>
+      <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: missed ? "rgba(255,80,80,0.15)" : "rgba(255,255,255,0.12)", alignItems: "center", justifyContent: "center" }}>
+        <Icon name={video ? "video" : "phone"} size={20} color={missed ? C.danger : C.gold} />
+      </View>
+      <View style={{ flex: 1, gap: 2 }}>
+        <Txt variant="bold" style={{ color: m.mine ? "#fff" : color }}>{t(out ? (video ? "chat.callOutVideo" : "chat.callOutVoice") : (video ? "chat.callInVideo" : "chat.callInVoice"))}</Txt>
+        <Txt variant="faint" style={{ color: m.mine ? "#E8E0FF" : C.muted }}>{[status, dur > 0 ? fmtDur(dur) : ""].filter(Boolean).join(" · ")}</Txt>
+      </View>
+      {meta.status !== "ringing" && meta.status !== "active" && (
+        <IconButton testID="call-back" name={video ? "video" : "phone"} size={18} label={t("chat.callBack")} color={m.mine ? "#fff" : C.purple} onPress={() => onCall(video ? "video" : "voice")} />
+      )}
+    </View>
+  );
+}
+/** حساب مُشارَك: يفتح الملف الشخصي بالمعرّف الثابت فيبقى صحيحاً حتى بعد تغيير اسم المستخدم */
+function ProfileCard({ p }: { p: Msg["profile"] }) {
+  const { t } = useI18n();
+  if (!p || p.unavailable) return <Row gap={1}><Icon name="user" size={18} color={C.muted} /><Txt variant="muted">{t("chat.profileUnavailable")}</Txt></Row>;
+  return (
+    <Pressable testID="profile-card" onPress={() => router.push(`/u/${p.username ?? p.id}`)} accessibilityRole="link" accessibilityLabel={`${t("chat.profileShared")}: ${p.displayName}`}
+      style={{ width: 230, borderRadius: R.md, backgroundColor: C.surface, borderWidth: 1, borderColor: C.border, padding: S(1.25), gap: S(1) }}>
+      <Txt variant="faint">{t("chat.profileShared")}</Txt>
+      <Row gap={1}>
+        <Avatar uri={p.avatarUrl} name={p.displayName} size={44} />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Row gap={0.5}><Txt variant="bold" numberOfLines={1} style={{ flexShrink: 1 }}>{p.displayName}</Txt><Verified type={p.verifiedType} size={14} /></Row>
+          {!!p.username && <Txt variant="faint" numberOfLines={1}>@{p.username}</Txt>}
+        </View>
+      </Row>
+      <Txt variant="small" style={{ color: C.violet }}>{t("chat.viewProfile")}</Txt>
+    </Pressable>
+  );
+}
+
 /** ملاحظة نظام داخل المحادثة (تغيير الرسائل المؤقتة…) */
 function SystemNote({ m }: { m: Msg }) {
   const { t } = useI18n();
@@ -148,7 +206,14 @@ export default function Chat() {
   const [cursor, setCursor] = useState<string | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [err, setErr] = useState<unknown>(null);
-  const [text, setText] = useState("");
+  // حقل الكتابة غير متحكَّم فيه: لوحة المفاتيح العربية (والتصحيح التلقائي) تحتفظ بالنص أثناء التركيب
+  // ولا يُعاد ضبطه مع كل حرف؛ النص في مرجع، والحالة لما تحتاجه الواجهة فقط
+  const textRef = useRef("");
+  const [hasText, setHasText] = useState(false);
+  const [seed, setSeed] = useState({ key: 0, value: "" });
+  const [dir, setDir] = useState<"rtl" | "ltr">(rtl ? "rtl" : "ltr");
+  const [delivAt, setDelivAt] = useState<Record<string, string | null>>({});
+  const [presence, setPresence] = useState<Record<string, { online: boolean | null; lastSeenAt: string | null }>>({});
   const [typing, setTyping] = useState(false);
   const [replyTo, setReplyTo] = useState<Msg | null>(null);
   const [editing, setEditing] = useState<Msg | null>(null);
@@ -163,63 +228,121 @@ export default function Chat() {
   const listRef = useRef<FlatList<Msg>>(null);
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
   // ملف قيد الإرسال في المحادثة: نسبة التقدم، الإلغاء، وإعادة المحاولة دون إعادة الاختيار
-  const [upl, setUpl] = useState<{ file: PickedFile | VoiceResult; voice?: VoiceResult; progress: number; state: "uploading" | "processing" | "error"; error?: unknown; ready?: MediaRef } | null>(null);
+  const [upl, setUpl] = useState<{ cid?: string; file: PickedFile | VoiceResult; voice?: VoiceResult; progress: number; state: "uploading" | "processing" | "error"; error?: unknown; ready?: MediaRef } | null>(null);
   const uplCtl = useRef<AbortController | null>(null);
   const lastTyping = useRef(0);
+  const typingStop = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** يضع نصاً في الحقل (بدء تعديل أو استعادة مسودة) */
+  const setComposer = useCallback((v: string, focus = false) => {
+    textRef.current = v; setHasText(!!v.trim()); setDir(textDir(v, rtl));
+    setSeed((x) => ({ key: x.key + 1, value: v }));
+    if (focus) setTimeout(() => input.current?.focus(), 60);
+  }, [rtl]);
+  const clearComposer = () => { textRef.current = ""; setHasText(false); input.current?.clear(); };
+  const stopTyping = useCallback(() => {
+    if (typingStop.current) { clearTimeout(typingStop.current); typingStop.current = null; }
+    if (lastTyping.current) { lastTyping.current = 0; getSocket()?.emit("typing", { conversationId: id, typing: false }); }
+  }, [id]);
   const markRead = useCallback(() => { api(`/conversations/${id}/read`, { method: "POST" }).catch(() => {}); }, [id]);
 
   const load = useCallback(async (c: string | null) => {
     try {
       const r = await api<{ items: Msg[]; nextCursor: string | null }>(`/conversations/${id}/messages`, { query: { cursor: c ?? undefined } });
-      setMsgs((m) => (c ? [...m, ...r.items] : r.items)); setCursor(r.nextCursor); setState("ready");
+      setMsgs((m) => (c ? [...m, ...r.items.filter((x) => !m.some((y) => y.id === x.id))] : mergeMsgs(r.items, m))); setCursor((prev) => (c ? r.nextCursor : prev ?? r.nextCursor)); setState("ready");
       if (!c) markRead();
     } catch (e) { setErr(e); setState("error"); }
   }, [id, markRead]);
   const loadPinned = useCallback(() => { api<{ items: Msg[] }>(`/conversations/${id}/messages`, { query: { pinned: "true", limit: 1 } }).then((r) => setPinnedMsg(r.items[0] ?? null), () => {}); }, [id]);
   useEffect(() => { load(null); loadPinned(); }, [load, loadPinned]); // الحالة تبدأ "loading"، وكل محادثة شاشة مستقلة
-  useEffect(() => { const ms = conv.data?.conversation?.members; if (ms) setReadAt(Object.fromEntries(ms.map((m: any) => [m.id, m.lastReadAt ?? null]))); }, [conv.data]);
+  useEffect(() => {
+    const ms = conv.data?.conversation?.members;
+    if (!ms) return;
+    setReadAt(Object.fromEntries(ms.map((m: any) => [m.id, m.lastReadAt ?? null])));
+    setDelivAt(Object.fromEntries(ms.map((m: any) => [m.id, m.lastDeliveredAt ?? null])));
+    setPresence(Object.fromEntries(ms.map((m: any) => [m.id, { online: m.online ?? null, lastSeenAt: m.lastSeenAt ?? null }])));
+  }, [conv.data]);
+  // المحادثة المفتوحة: لا إشعار هاتف لرسائلها، ورسائل الصادر المحفوظة تظهر بحالتها
+  useEffect(() => {
+    focusConversation(id);
+    void pendingFor(id).then((list) => { if (list.length) setMsgs((x) => mergeMsgs(list.map((it) => localMsg(it, user?.id)), x)); });
+    const off = onOutbox((e) => {
+      if (e.item.conversationId !== id) return;
+      if (e.type === "sent") setMsgs((x) => { const real = { ...e.message, mine: true }; const rest = x.filter((y) => y.clientId !== e.item.clientId && y.id !== real.id); return mergeMsgs([real], rest); });
+      else setMsgs((x) => (x.some((y) => y.clientId === e.item.clientId) ? x.map((y) => (y.clientId === e.item.clientId && y.id.startsWith("local:") ? localMsg(e.item, user?.id) : y)) : mergeMsgs([localMsg(e.item, user?.id)], x)));
+    });
+    return () => { off(); focusConversation(null); stopTyping(); };
+  }, [id, user?.id, stopTyping]);
   useEffect(() => {
     const s = getSocket();
     const onMsg = (m: Msg) => {
       if (m.conversationId !== id) return;
       // هدية من الطرف الآخر: تُعرض على المسرح فور وصولها (هدية المرسل نفسه عُرضت عند الإرسال)
       if (m.kind === "gift" && m.sender?.id !== user?.id) { const ev = giftEventOf(m, membersRef.current); if (ev) fx.play(ev); }
-      setMsgs((x) => (x.some((y) => y.id === m.id) ? x : [{ ...m, mine: m.sender?.id === user?.id }, ...x])); if (m.sender?.id !== user?.id) markRead();
+      // رسالة وصلت عبر الاتصال قبل رد الطلب: تحل محل النسخة المحلية بنفس معرّف العميل
+      setMsgs((x) => (x.some((y) => y.id === m.id) ? x : mergeMsgs([{ ...m, mine: m.sender?.id === user?.id }], x.filter((y) => !(m.clientId && y.clientId === m.clientId && y.id.startsWith("local:"))))));
+      if (m.sender?.id !== user?.id) { markRead(); setTyping(false); }
     };
-    const onTyping = (p: { conversationId: string; typing: boolean }) => { if (p.conversationId === id) { setTyping(p.typing); if (p.typing) setTimeout(() => setTyping(false), 4000); } };
+    let typingTimer: ReturnType<typeof setTimeout> | null = null;
+    const onTyping = (p: { conversationId: string; typing: boolean; userId?: string }) => {
+      if (p.conversationId !== id || p.userId === user?.id) return;
+      setTyping(p.typing);
+      if (typingTimer) clearTimeout(typingTimer);
+      // احتياط إن انقطع اتصال الطرف الآخر قبل إرسال "توقف"
+      if (p.typing) typingTimer = setTimeout(() => setTyping(false), 6000);
+    };
+    const onDelivered = (p: { conversationId: string; userId: string; at: string }) => { if (p.conversationId === id) setDelivAt((r) => ({ ...r, [p.userId]: p.at })); };
+    const onPresence = (p: { userId: string; online: boolean | null; lastSeenAt: string | null }) => { setPresence((r) => (p.userId in r ? { ...r, [p.userId]: { online: p.online, lastSeenAt: p.lastSeenAt } } : r)); if (!p.online) setTyping(false); };
+    // عودة الاتصال بعد انقطاع: جلب ما فات دون تكرار، وتحديث حالة الأعضاء
+    let first = true;
+    const onConnect = () => { if (first) { first = false; if (s?.connected) return; } void load(null); conv.reload(); };
+    if (s?.connected) first = false;
     const onUpd = (m: Msg) => setMsgs((x) => x.map((y) => (y.id === m.id ? { ...y, ...m, mine: y.mine } : y)));
     const onDel = (m: Msg) => setMsgs((x) => x.map((y) => (y.id === m.id ? { ...y, deleted: true, body: null, media: null } : y)));
     const onReact = (p: { id: string; conversationId: string; userId: string; type: string | null }) => { if (p.conversationId !== id) return; setMsgs((x) => x.map((y) => (y.id === p.id ? { ...y, reactions: [...(y.reactions ?? []).filter((r) => r.userId !== p.userId), ...(p.type ? [{ userId: p.userId, type: p.type }] : [])] } : y))); };
     const onPin = (p: { id: string; conversationId: string; pinned: boolean }) => { if (p.conversationId !== id) return; setMsgs((x) => x.map((y) => (y.id === p.id ? { ...y, pinned: p.pinned } : y))); loadPinned(); };
     const onRead = (p: { conversationId: string; userId: string; at: string }) => { if (p.conversationId === id) setReadAt((r) => ({ ...r, [p.userId]: p.at })); };
     s?.on("message:new", onMsg); s?.on("typing", onTyping); s?.on("message:updated", onUpd); s?.on("message:deleted", onDel); s?.on("message:reaction", onReact); s?.on("message:pinned", onPin); s?.on("message:read", onRead);
-    return () => { s?.off("message:new", onMsg); s?.off("typing", onTyping); s?.off("message:updated", onUpd); s?.off("message:deleted", onDel); s?.off("message:reaction", onReact); s?.off("message:pinned", onPin); s?.off("message:read", onRead); };
-  }, [id, user?.id, markRead, fx, loadPinned]);
+    s?.on("message:delivered", onDelivered); s?.on("presence", onPresence); s?.on("connect", onConnect);
+    return () => {
+      if (typingTimer) clearTimeout(typingTimer);
+      s?.off("message:delivered", onDelivered); s?.off("presence", onPresence); s?.off("connect", onConnect); s?.off("message:new", onMsg); s?.off("typing", onTyping); s?.off("message:updated", onUpd); s?.off("message:deleted", onDel); s?.off("message:reaction", onReact); s?.off("message:pinned", onPin); s?.off("message:read", onRead); };
+  }, [id, user?.id, markRead, fx, loadPinned, load]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const send = async (extra: Record<string, unknown> = {}): Promise<boolean> => {
     if (editing && !extra.mediaId) {
-      const m = editing, draft = text.trim();
+      const m = editing, draft = textRef.current.trim();
       if (!draft) return false;
-      setEditing(null); setText("");
+      setEditing(null); clearComposer();
       try { const r = await api<{ message: Msg }>(`/messages/${m.id}`, { method: "PATCH", body: { body: draft } }); setMsgs((x) => x.map((y) => (y.id === m.id ? { ...y, ...r.message, mine: true } : y))); return true; }
-      catch (e) { setEditing(m); setText(draft); toast(errorText(e, t)); return false; }
+      catch (e) { setEditing(m); setComposer(draft, true); toast(errorText(e, t)); return false; }
     }
     const media = !!extra.mediaId;
-    const draft = media && extra.kind === "audio" ? "" : text, reply = replyTo;
+    const draft = media && extra.kind === "audio" ? "" : textRef.current, reply = replyTo;
     if (!draft.trim() && !media) return false;
-    if (draft) setText("");
+    stopTyping();
+    if (!media) {
+      // نص فقط: يظهر فوراً ويُرسل عبر صندوق الصادر (يبقى محفوظاً ويُعاد بنفس المعرّف إن انقطع الاتصال)
+      const clientId = uuid(), createdAt = new Date().toISOString();
+      clearComposer(); setReplyTo(null);
+      setMsgs((x) => [{ ...localMsg({ clientId, conversationId: id, body: draft.trim(), createdAt, state: "pending" }, user?.id), replyTo: reply ? { id: reply.id, body: reply.body, kind: reply.kind } : null }, ...x]);
+      void enqueue({ clientId, conversationId: id, body: draft.trim(), replyToId: reply?.id, createdAt });
+      return true;
+    }
+    if (draft) clearComposer();
     setReplyTo(null);
     try {
       const r = await api<{ message: Msg }>(`/conversations/${id}/messages`, { body: { body: draft.trim() || undefined, clientId: uuid(), replyToId: reply?.id, ...extra } });
       setMsgs((x) => (x.some((y) => y.id === r.message.id) ? x : [{ ...r.message, mine: true }, ...x]));
       return true;
-    } catch (e) { if (draft) setText(draft); setReplyTo(reply); toast(errorText(e, t)); return false; }
+    } catch (e) { if (draft) setComposer(draft); setReplyTo(reply); toast(errorText(e, t)); return false; }
   };
-  const uploadAndSend = async (file: PickedFile | VoiceResult, readyBefore?: MediaRef, voice?: VoiceResult) => {
+  const uploadAndSend = async (file: PickedFile | VoiceResult, readyBefore?: MediaRef, voice?: VoiceResult, cidBefore?: string) => {
     uplCtl.current?.abort();
     const c = new AbortController();
     uplCtl.current = c;
-    setUpl({ file, voice, progress: 0, state: readyBefore ? "processing" : "uploading" });
+    // معرّف ثابت للرسالة: إعادة المحاولة بعد فقدان الرد لا تُنشئ رسالة ثانية
+    const cid = cidBefore ?? uuid();
+    setUpl({ cid, file, voice, progress: 0, state: readyBefore ? "processing" : "uploading" });
     try {
       let ready = readyBefore;
       if (!ready) {
@@ -228,12 +351,12 @@ export default function Chat() {
         ready = up.media.status === "ready" ? up.media : await waitReady(up.media.id, "kind" in file && file.kind === "video" ? 30 * 60_000 : 3 * 60_000, c.signal);
       }
       // الرسالة تُرسل فقط بعد حفظ الملف وتجهيزه؛ وإن فشل الإرسال نعيده بالملف نفسه دون رفع جديد
-      const extra = voice ? { kind: "audio", mediaId: ready.id, waveform: voice.waveform } : { kind: ready.kind === "video" ? "video" : "image", mediaId: ready.id };
+      const extra = voice ? { kind: "audio", mediaId: ready.id, waveform: voice.waveform, clientId: cid } : { kind: ready.kind === "video" ? "video" : "image", mediaId: ready.id, clientId: cid };
       if (await send(extra)) setUpl(null);
-      else setUpl({ file, voice, progress: 1, state: "error", ready });
+      else setUpl({ cid, file, voice, progress: 1, state: "error", ready });
     } catch (e) {
       if (isCancelled(e)) { setUpl(null); return; }
-      setUpl({ file, voice, progress: 0, state: "error", error: e });
+      setUpl({ cid, file, voice, progress: 0, state: "error", error: e });
       toast(errorText(e, t));
     }
   };
@@ -248,7 +371,17 @@ export default function Chat() {
     void uploadAndSend(file);
   };
   const cancelUpload = () => { uplCtl.current?.abort(); setUpl(null); };
-  const onType = (v: string) => { setText(v); if (Date.now() - lastTyping.current > 2500) { lastTyping.current = Date.now(); getSocket()?.emit("typing", { conversationId: id, typing: true }); } };
+  const onType = (v: string) => {
+    textRef.current = v;
+    const has = !!v.trim();
+    if (has !== hasText) setHasText(has);
+    const d = textDir(v, rtl); if (d !== dir) setDir(d);
+    if (!has) { stopTyping(); return; }
+    // "يكتب" يُرسل عبر الاتصال فقط (لا يُخزَّن)، كل 2.5 ثانية على الأكثر، ويتوقف بعد 3 ثوانٍ بلا كتابة
+    if (Date.now() - lastTyping.current > 2500) { lastTyping.current = Date.now(); getSocket()?.emit("typing", { conversationId: id, typing: true }); }
+    if (typingStop.current) clearTimeout(typingStop.current);
+    typingStop.current = setTimeout(stopTyping, 3000);
+  };
   const del = async (m: Msg, scope: "me" | "everyone") => {
     try {
       await api(`/messages/${m.id}`, { method: "DELETE", query: { for: scope } });
@@ -265,7 +398,7 @@ export default function Chat() {
   const act = async (m: Msg, a: MenuAction) => {
     if (a === "reply") { setReplyTo(m); setEditing(null); setTimeout(() => input.current?.focus(), 50); }
     else if (a === "copy") { await Clipboard.setStringAsync(m.body ?? "").catch(() => {}); toast(t("chat.copied")); }
-    else if (a === "edit") { setEditing(m); setReplyTo(null); setText(m.body ?? ""); setTimeout(() => input.current?.focus(), 50); }
+    else if (a === "edit") { setEditing(m); setReplyTo(null); setComposer(m.body ?? "", true); }
     else if (a === "pin") { try { await api(`/messages/${m.id}/pin`, { body: { pinned: !m.pinned } }); } catch (e) { toast(errorText(e, t)); } }
     else if (a === "forward") setForward(m.id);
     else if (a === "deleteMe") void del(m, "me");
@@ -291,17 +424,20 @@ export default function Chat() {
   const title = c ? convName({ ...c, members: others }) : "";
   membersRef.current = (c?.members ?? []) as Member[];
   const readers = others.map((m: any) => readAt[m.id] ?? null);
+  const delivered = others.map((m: any) => delivAt[m.id] ?? null);
+  const peer = others.length === 1 ? presence[others[0].id] : undefined;
+  const status = typing ? t("messages.typing") : peer?.online ? t("messages.online") : peer?.lastSeenAt ? t("chat.lastSeen", { time: timeAgo(peer.lastSeenAt, t) }) : "";
   const bgLight = isLightBg(c?.me?.background);
   const openGift = () => { if (others.length === 1) setGiftTo(others[0]); else setChooseGift(true); };
   const canEdit = (m: Msg) => !!m.mine && (m.kind ?? "text") === "text" && !m.deleted && Date.now() - new Date(m.createdAt).getTime() < 15 * 60_000;
   const busy = !!upl && upl.state !== "error";
-  const showMic = !text.trim() && !editing;
+  const showMic = !hasText && !editing;
   return (
     <Screen>
       <Row style={{ paddingHorizontal: S(1), height: 60, borderBottomWidth: 1, borderBottomColor: C.border }} gap={0.5}>
         <IconButton name="arrow" label={t("common.back")} onPress={() => router.back()} />
         {c && <Pressable style={{ flex: 1, minWidth: 0 }} onPress={() => others.length === 1 && router.push(`/u/${others[0].username}`)}>
-          <Row><Avatar uri={c.avatarUrl ?? others[0]?.avatarUrl} name={title} size={40} online={others[0]?.online} /><View style={{ flex: 1, minWidth: 0 }}><Txt variant="bold" numberOfLines={1}>{title}</Txt><Txt variant="faint" numberOfLines={1}>{typing ? t("messages.typing") : others[0]?.online ? t("messages.online") : ""}</Txt></View></Row>
+          <Row><Avatar uri={c.avatarUrl ?? others[0]?.avatarUrl} name={title} size={40} online={others.length === 1 ? !!peer?.online : others[0]?.online} /><View style={{ flex: 1, minWidth: 0 }}><Txt variant="bold" numberOfLines={1}>{title}</Txt><Txt testID="chat-status" variant="faint" numberOfLines={1} style={typing ? { color: C.gold } : undefined}>{status}</Txt></View></Row>
         </Pressable>}
         {c && others.length > 0 && <>
           <IconButton testID="chat-search" name="search" size={20} label={t("chat.searchIn")} onPress={() => setSearch((s) => (s ? null : { q: "", items: null }))} />
@@ -356,7 +492,7 @@ export default function Chat() {
                 const voice = m.media?.kind === "audio";
                 return (
                   <View style={{ alignSelf: mine ? "flex-end" : "flex-start", maxWidth: "82%", gap: 2 }}>
-                    <Pressable testID="msg" onLongPress={() => !m.deleted && setMenu(mm)} delayLongPress={350} accessibilityHint={t("chat.actions")}
+                    <Pressable testID="msg" onLongPress={() => !m.deleted && !m.id.startsWith("local:") && setMenu(mm)} delayLongPress={350} accessibilityHint={t("chat.actions")}
                       style={{ backgroundColor: mine ? C.purple : C.surface2, borderRadius: R.lg, padding: S(1.5), gap: 4, borderWidth: flash === m.id ? 2 : 0, borderColor: C.gold, ...(bgLight && !mine ? { borderWidth: 1, borderColor: "#0001" } : null) }}>
                       {m.forwarded && !m.deleted && <Row gap={0.5}><Icon name="forward" size={12} color={mine ? "#E8E0FF" : C.muted} /><Txt variant="faint" style={{ color: mine ? "#E8E0FF" : C.muted, fontStyle: "italic" }}>{t("chat.forwardedTag")}</Txt></Row>}
                       {m.replyTo && (
@@ -372,17 +508,26 @@ export default function Chat() {
                         {m.kind === "gif" && m.meta?.gifUrl && <Image source={{ uri: m.meta.gifUrl }} style={{ width: 220, height: 160, borderRadius: R.md }} contentFit="cover" />}
                         {m.kind === "gift" && <GiftBubble m={m} members={membersRef.current} onReplay={() => { const ev = giftEventOf(m, membersRef.current, true); if (ev) fx.play(ev); }} />}
                         {m.kind === "post_share" && <SharedPostCard p={m.post} />}
+                        {m.kind === "call" && <CallCard m={mm} me={user?.id} onCall={(media) => calls.start(id, media)} />}
+                        {m.kind === "profile_share" && <ProfileCard p={m.profile} />}
                         {(m.kind === "story_share" || m.kind === "story_reply") && <SharedStoryCard st={m.story} reply={m.kind === "story_reply"} />}
-                        {!!m.body && m.kind !== "gift" && <Txt style={mine ? { color: "#fff" } : undefined}>{m.body}</Txt>}
+                        {!!m.body && m.kind !== "gift" && m.kind !== "call" && <Txt style={[mine ? { color: "#fff" } : null, { writingDirection: textDir(m.body, rtl), textAlign: textDir(m.body, rtl) === "rtl" ? "right" : "left" }]}>{m.body}</Txt>}
                       </>}
                       <Row gap={0.75} style={{ alignSelf: "flex-end" }}>
                         {m.pinned && <Icon name="pin" size={11} color={mine ? "#E8E0FF" : C.faint} />}
                         <Txt variant="faint" style={{ color: mine ? "#E8E0FF" : C.faint }}>{timeAgo(m.createdAt, t)}{m.editedAt ? ` · ${t("messages.edited")}` : ""}</Txt>
-                        {mine && !m.deleted && <Ticks m={m} readers={readers} />}
-                        {!m.deleted && <Pressable testID="msg-more" onPress={() => setMenu(mm)} accessibilityRole="button" accessibilityLabel={t("chat.actions")} hitSlop={10}><Icon name="more" size={14} color={mine ? "#E8E0FF" : C.faint} /></Pressable>}
+                        {mine && !m.deleted && <Ticks m={m} readers={readers} delivered={delivered} />}
+                        {!m.deleted && !m.id.startsWith("local:") && <Pressable testID="msg-more" onPress={() => setMenu(mm)} accessibilityRole="button" accessibilityLabel={t("chat.actions")} hitSlop={10}><Icon name="more" size={14} color={mine ? "#E8E0FF" : C.faint} /></Pressable>}
                       </Row>
                     </Pressable>
-                    <Reactions m={m} me={user?.id} mine={mine} onToggle={(e) => void react(m, e)} />
+                    {m.failed && m.clientId && (
+                      <Row testID="msg-failed" gap={1} style={{ alignSelf: "flex-end" }}>
+                        <Txt variant="faint" style={{ color: C.danger }}>{m.failed === "network" ? t("chat.queued") : `${t("chat.failed")} · ${errorText(new ApiError(400, m.failed, ""), t)}`}</Txt>
+                        <Pressable testID="msg-retry" onPress={() => void retry(m.clientId!)} accessibilityRole="button" hitSlop={8}><Txt variant="small" style={{ color: C.violet }}>{t("chat.retry")}</Txt></Pressable>
+                        <Pressable onPress={() => { void discard(m.clientId!); setMsgs((x) => x.filter((y) => y.id !== m.id)); }} accessibilityRole="button" hitSlop={8}><Txt variant="small" style={{ color: C.muted }}>{t("chat.discard")}</Txt></Pressable>
+                      </Row>
+                    )}
+                    {!m.id.startsWith("local:") && <Reactions m={m} me={user?.id} mine={mine} onToggle={(e) => void react(m, e)} />}
                   </View>
                 );
               }}
@@ -393,7 +538,7 @@ export default function Chat() {
           <Row testID={editing ? "editing-bar" : "reply-bar"} style={{ paddingHorizontal: S(2), paddingVertical: S(1), borderTopWidth: 1, borderTopColor: C.border, backgroundColor: C.surface }}>
             <Icon name={editing ? "edit" : "reply"} size={16} color={C.violet} />
             <Txt variant="muted" numberOfLines={1} style={{ flex: 1 }}>{editing ? t("chat.editing") : (replyTo?.body ?? t(`messages.preview.${replyTo?.kind ?? "file"}`))}</Txt>
-            <IconButton name="x" size={18} label={t("common.cancel")} onPress={() => { if (editing) setText(""); setReplyTo(null); setEditing(null); }} />
+            <IconButton name="x" size={18} label={t("common.cancel")} onPress={() => { if (editing) clearComposer(); setReplyTo(null); setEditing(null); }} />
           </Row>
         )}
         {upl && (
@@ -407,7 +552,7 @@ export default function Chat() {
               </Txt>
               {upl.state !== "error" && <View style={{ height: 3, borderRadius: 2, backgroundColor: C.surface2, overflow: "hidden" }}><View style={{ height: 3, width: `${upl.state === "processing" ? 100 : Math.max(4, Math.round(upl.progress * 100))}%`, backgroundColor: upl.state === "processing" ? C.gold : C.purple }} /></View>}
             </View>
-            {upl.state === "error" && <IconButton name="refresh" label={t("upload.retry")} onPress={() => void uploadAndSend(upl.file, upl.ready, upl.voice)} />}
+            {upl.state === "error" && <IconButton name="refresh" label={t("upload.retry")} onPress={() => void uploadAndSend(upl.file, upl.ready, upl.voice, upl.cid)} />}
             <IconButton name="x" size={18} label={upl.state === "error" ? t("common.delete") : t("upload.cancel")} onPress={cancelUpload} />
           </Row>
         )}
@@ -415,8 +560,8 @@ export default function Chat() {
           {!recording && <>
             {others.length > 0 && <IconButton testID="chat-gift" name="gift" label={t("gifts.send")} color={C.gold} onPress={openGift} />}
             <IconButton name="image" label={t("feed.addMedia")} onPress={sendMedia} disabled={busy} />
-            <TextInput ref={input} value={text} onChangeText={onType} placeholder={t("messages.typeMessage")} placeholderTextColor={C.faint} multiline maxLength={4000} accessibilityLabel={t("messages.typeMessage")} testID="composer"
-              style={{ flex: 1, minWidth: 0, maxHeight: 120, minHeight: 44, color: C.text, fontSize: 16, backgroundColor: C.surface2, borderRadius: R.lg, paddingHorizontal: S(2), paddingVertical: S(1.25), textAlign: rtl ? "right" : "left" }} />
+            <TextInput key={seed.key} ref={input} defaultValue={seed.value} onChangeText={onType} onBlur={stopTyping} textAlignVertical="center" placeholder={t("messages.typeMessage")} placeholderTextColor={C.faint} multiline maxLength={4000} accessibilityLabel={t("messages.typeMessage")} testID="composer"
+              style={{ flex: 1, minWidth: 0, maxHeight: 120, minHeight: 44, color: C.text, fontSize: 16, backgroundColor: C.surface2, borderRadius: R.lg, paddingHorizontal: S(2), paddingVertical: S(1.25), textAlign: dir === "rtl" ? "right" : "left", writingDirection: dir }} />
           </>}
           {showMic
             ? <VoiceRecorder disabled={busy} onActive={setRecording} onError={(msg) => toast(msg)} onSend={(r) => void uploadAndSend(r, undefined, r)} />

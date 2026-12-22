@@ -37,11 +37,16 @@ export function Reactions({ m, me, onToggle, mine }: { m: Msg; me?: string; onTo
 }
 
 /** ✓ أُرسلت، ✓✓ قُرئت (حين يتجاوز وقت قراءة طرف آخر وقت الرسالة؛ يحترم إعداد إيصالات القراءة على الخادم) */
-export function Ticks({ m, readers }: { m: Msg; readers: Array<string | null> }) {
+/** حالة الرسالة: قيد الإرسال ← أُرسلت ✓ ← وصلت ✓✓ ← قُرئت ✓✓ (ملونة) */
+export function Ticks({ m, readers, delivered = [] }: { m: Msg & { pending?: boolean; failed?: string | null }; readers: Array<string | null>; delivered?: Array<string | null> }) {
   const { t } = useI18n();
+  if (m.failed) return <View testID="tick-failed" accessibilityLabel={t("chat.failed")}><Icon name="alert" size={14} color="#FF8A8A" /></View>;
+  if (m.pending) return <View testID="tick-pending" accessibilityLabel={t("chat.sending")}><Icon name="clock" size={13} color="#E8E0FF" /></View>;
   const at = new Date(m.createdAt).getTime();
   const read = readers.some((r) => r && new Date(r).getTime() >= at);
-  return <View testID={read ? "tick-read" : "tick-sent"} accessibilityLabel={read ? t("chat.read") : t("chat.sent")}><Icon name={read ? "check-double" : "check"} size={14} color={read ? "#7FE3FF" : "#E8E0FF"} /></View>;
+  const got = read || delivered.some((r) => r && new Date(r).getTime() >= at);
+  const id = read ? "tick-read" : got ? "tick-delivered" : "tick-sent";
+  return <View testID={id} accessibilityLabel={read ? t("chat.read") : got ? t("chat.delivered") : t("chat.sent")}><Icon name={got ? "check-double" : "check"} size={14} color={read ? "#7FE3FF" : "#E8E0FF"} /></View>;
 }
 
 export type MenuAction = "reply" | "copy" | "edit" | "pin" | "forward" | "deleteMe" | "deleteAll";

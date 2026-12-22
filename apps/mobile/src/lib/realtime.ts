@@ -20,9 +20,17 @@ export function getSocket(): Socket | null {
     path: "/realtime",
     transports: ["websocket"],
     // بعد غياب طويل يكون الرمز منتهياً: نجدده قبل المصافحة بدل أن يرفضها الخادم
-    auth: (cb) => { ensureAccess().catch(() => "transient").finally(() => cb({ token: tokens.access ?? "" })); },
+    // active: هل التطبيق في المقدمة؟ الخادم يرسل إشعار الهاتف لمن ليس في المقدمة حتى لو بقي متصلاً
+    auth: (cb) => { ensureAccess().catch(() => "transient").finally(() => cb({ token: tokens.access ?? "", active: foreground() })); },
   });
-  s.on("connect", () => { failures = 0; });
+  s.on("connect", () => {
+    failures = 0;
+    // عودة الاتصال: إرسال ما بقي في صندوق الصادر، وإعادة إعلام الخادم بالمحادثة المفتوحة
+    void import("./outbox").then((m) => m.flushOutbox()).catch(() => {});
+    if (focused) s.emit("conv:focus", { conversationId: focused });
+  });
+  // وصول الرسالة إلى الجهاز = "تم التسليم" للمرسل (حتى قبل فتح المحادثة)
+  s.on("message:new", (m: { conversationId?: string; mine?: boolean }) => { if (m?.conversationId) s.emit("message:delivered", { conversationId: m.conversationId }); });
   s.on("connect_error", (err) => {
     // إن رفض الخادم المصافحة يتوقف الاتصال التلقائي (active = false): نجدد الرمز ونعيد المحاولة بتباعد متزايد
     if (s.active || socket !== s || retryTimer) return;
@@ -36,6 +44,13 @@ export function getSocket(): Socket | null {
   });
   socket = s;
   return s;
+}
+
+let focused: string | null = null;
+/** المحادثة المفتوحة الآن (لا يُرسل إشعار هاتف لرسائلها) */
+export function focusConversation(id: string | null) {
+  focused = id;
+  socket?.emit("conv:focus", { conversationId: id });
 }
 
 export function closeSocket() {
@@ -57,6 +72,8 @@ export function holdSocket() {
 if (native) {
   AppState.addEventListener("change", (st) => {
     if (!socket) return;
+    if (socket.connected) socket.emit("app:state", { active: st === "active" });
+    if (st === "active") void import("./outbox").then((m) => m.flushOutbox()).catch(() => {});
     if (st === "active") {
       // العودة إلى التطبيق: إعادة الاتصال فوراً (والمصافحة تجدد الرمز إن انتهى)
       if (!socket.connected) { failures = 0; socket.connect(); }
