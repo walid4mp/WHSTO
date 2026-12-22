@@ -16,10 +16,15 @@ export type Post = Record<string, any>;
 type MediaItem = { id: string; kind: string; status: string; urls: Record<string, string>; width?: number | null; height?: number | null; alt?: string | null };
 
 /** يحول الوسوم والإشارات والروابط إلى روابط قابلة للنقر بأمان (بدون HTML خام) */
-export function RichText({ text }: { text: string }) {
+/** إشارة مخزنة في الخادم: النص المكتوب ← الحساب الحالي (يبقى صحيحاً بعد تغيير اسم المستخدم) */
+export type Mention = { handle: string; id: string; username: string };
+export function RichText({ text, mentions }: { text: string; mentions?: Mention[] }) {
+  const map = new Map((mentions ?? []).map((m) => [m.handle.toLowerCase(), m]));
   const parts = text.split(/((?:^|\s)[#@][\p{L}\p{N}_.]+|https?:\/\/\S+)/gu);
   return <>{parts.map((p, i) => {
     const m = p.match(/^(\s?)([#@])([\p{L}\p{N}_.]+)$/u);
+    const stored = m && m[2] === "@" ? map.get(m[3].toLowerCase()) : undefined;
+    if (stored) return <span key={i}>{m![1]}<Link className="mention" to={`/u/${stored.username}`}><bdi dir="ltr">@{stored.username}</bdi></Link></span>;
     if (m) return <span key={i}>{m[1]}<Link to={m[2] === "#" ? `/tag/${encodeURIComponent(m[3].toLowerCase())}` : `/u/${m[3]}`}>{m[2]}{m[3]}</Link></span>;
     if (/^https?:\/\//.test(p)) return <a key={i} href={p} target="_blank" rel="noopener noreferrer nofollow ugc">{p.replace(/^https?:\/\//, "").slice(0, 40)}</a>;
     return <span key={i}>{p}</span>;

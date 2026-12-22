@@ -780,3 +780,18 @@ a.shared-post:hover { border-color: var(--violet); }
   .bubble-wrap { max-width: 88%; }
   .msg-menu { min-width: min(260px, calc(100vw - 16px)); }
 }
+
+/* ── التعليقات والإشارات ── */
+.mention-wrap { position: relative; flex: 1; min-width: 0; }
+.mention-wrap textarea { width: 100%; }
+.mention-suggest { position: absolute; inset-inline: 0; bottom: calc(100% + 6px); max-height: 240px; overflow: auto; padding: 4px; z-index: 30; }
+.mention-opt { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; background: none; color: inherit; border-radius: 8px; text-align: start; cursor: pointer; }
+.mention-opt.on, .mention-opt:hover { background: var(--surface-2, rgba(255,255,255,.06)); }
+a.mention { color: var(--violet, #a78bfa); font-weight: 600; }
+.cm-pinned { border-color: var(--gold, #f5c542) !important; }
+.cm-pin-tag { color: var(--gold, #f5c542); font-size: 12px; display: inline-flex; gap: 4px; align-items: center; }
+.cm-react-wrap { position: relative; display: inline-flex; }
+.cm-react-pop { position: absolute; bottom: calc(100% + 6px); inset-inline-start: 0; display: flex; gap: 2px; padding: 6px; border-radius: 999px; z-index: 20; white-space: nowrap; }
+.cm-react-pop button { font-size: 22px; background: none; border: 0; cursor: pointer; padding: 2px 4px; border-radius: 8px; transition: transform .12s; }
+.cm-react-pop button:hover, .cm-react-pop button.on { transform: scale(1.25); background: var(--surface-2, rgba(255,255,255,.08)); }
+.cm-reactions { font-size: 13px; display: inline-flex; gap: 4px; align-items: center; }

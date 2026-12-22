@@ -45,6 +45,7 @@ const ar = {
       account_suspended: "تم تعليق هذا الحساب", account_banned: "تم حظر هذا الحساب", rate_limited: "طلبات كثيرة. انتظر قليلاً ثم حاول مجدداً.",
     },
   },
+  cm: { sortNew: "الأحدث", sortTop: "الأكثر تفاعلاً", sortOld: "الأقدم", pinned: "تعليق مثبت", pin: "تثبيت التعليق", unpin: "إلغاء تثبيت التعليق", pinnedToast: "ثُبّت التعليق أعلى المنشور", unpinnedToast: "أُلغي التثبيت", react: "تفاعل", loadMore: "عرض تعليقات أخرى", moreReplies: "عرض ردود أخرى", mentionSearch: "إشارة إلى شخص", noMatches: "لا نتائج", copy: "نسخ التعليق", copied: "تم النسخ", reactions: { like: "إعجاب", love: "حب", haha: "ضحك", wow: "مذهل", sad: "حزين", angry: "غاضب", fire: "نار", clap: "تصفيق" } },
   feed: {
     following: "المتابَعون", forYou: "لك", trending: "الرائج", whatsNew: "بماذا تفكر؟", post: "نشر", publishing: "جارٍ النشر…",
     emptyFollowing: "تابع أشخاصاً لتظهر منشوراتهم هنا", emptyDiscover: "لا توجد منشورات بعد. كن أول من ينشر!", why: "لماذا أرى هذا؟",

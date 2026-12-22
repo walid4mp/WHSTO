@@ -45,6 +45,7 @@ const en: Dict = {
       account_suspended: "This account is suspended", account_banned: "This account is banned", rate_limited: "Too many requests. Wait a moment and try again.",
     },
   },
+  cm: { sortNew: "Newest", sortTop: "Top", sortOld: "Oldest", pinned: "Pinned comment", pin: "Pin comment", unpin: "Unpin comment", pinnedToast: "Comment pinned to the top", unpinnedToast: "Comment unpinned", react: "React", loadMore: "View more comments", moreReplies: "View more replies", mentionSearch: "Mention someone", noMatches: "No results", copy: "Copy comment", copied: "Copied", reactions: { like: "Like", love: "Love", haha: "Haha", wow: "Wow", sad: "Sad", angry: "Angry", fire: "Fire", clap: "Clap" } },
   feed: {
     following: "Following", forYou: "For you", trending: "Trending", whatsNew: "What's on your mind?", post: "Post", publishing: "Publishing…",
     emptyFollowing: "Follow people to see their posts here", emptyDiscover: "No posts yet. Be the first to post!", why: "Why am I seeing this?",

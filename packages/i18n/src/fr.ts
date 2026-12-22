@@ -45,6 +45,7 @@ const fr: Dict = {
       account_suspended: "Ce compte est suspendu", account_banned: "Ce compte est banni", rate_limited: "Trop de requêtes. Patientez un instant.",
     },
   },
+  cm: { sortNew: "Plus récents", sortTop: "Pertinents", sortOld: "Plus anciens", pinned: "Commentaire épinglé", pin: "Épingler le commentaire", unpin: "Désépingler le commentaire", pinnedToast: "Commentaire épinglé en haut", unpinnedToast: "Commentaire désépinglé", react: "Réagir", loadMore: "Voir plus de commentaires", moreReplies: "Voir plus de réponses", mentionSearch: "Mentionner quelqu’un", noMatches: "Aucun résultat", copy: "Copier le commentaire", copied: "Copié", reactions: { like: "J’aime", love: "J’adore", haha: "Haha", wow: "Wouah", sad: "Triste", angry: "En colère", fire: "Feu", clap: "Bravo" } },
   feed: {
     following: "Abonnements", forYou: "Pour vous", trending: "Tendances", whatsNew: "Quoi de neuf ?", post: "Publier", publishing: "Publication…",
     emptyFollowing: "Suivez des personnes pour voir leurs publications ici", emptyDiscover: "Aucune publication pour l'instant. Soyez le premier !", why: "Pourquoi je vois ceci ?",
