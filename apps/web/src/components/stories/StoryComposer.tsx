@@ -10,7 +10,7 @@ import { PrivacyFields, Toggle, type Privacy } from "./StorySettings";
 import { PeoplePicker } from "./PeoplePicker";
 import { CameraCapture } from "./CameraCapture";
 
-const EMOJIS = ["😀", "😂", "🥰", "😍", "😎", "🤩", "🥳", "😭", "😡", "🤔", "🙏", "👏", "💪", "🔥", "✨", "💜", "💛", "❤️", "💯", "🎉", "🎂", "⚽", "🌙", "☀️", "🌹", "🍀", "☕", "🎵", "📸", "✈️", "🏆", "👑"];
+export const EMOJIS = ["😀", "😂", "🥰", "😍", "😎", "🤩", "🥳", "😭", "😡", "🤔", "🙏", "👏", "💪", "🔥", "✨", "💜", "💛", "❤️", "💯", "🎉", "🎂", "⚽", "🌙", "☀️", "🌹", "🍀", "☕", "🎵", "📸", "✈️", "🏆", "👑"];
 type Tool = null | "text" | "emoji" | "draw" | "music" | "stickers" | "video";
 type Up = { state: "uploading" | "processing" | "ready" | "error"; p: number; media?: MediaRef; error?: unknown };
 type Src = { kind: "image" | "video"; url: string; file: File; duration: number | null };
@@ -339,9 +339,11 @@ export function StoryComposer({ onClose, onPublished, initialFile }: { onClose: 
 }
 
 /** مواضع افتراضية متباعدة للملصقات الجديدة (يمكن سحبها بعد ذلك) */
-const STICKER_SPOTS = [{ x: 0.5, y: 0.62 }, { x: 0.5, y: 0.3 }, { x: 0.5, y: 0.82 }, { x: 0.3, y: 0.46 }, { x: 0.7, y: 0.46 }];
+export const STICKER_SPOTS = [{ x: 0.5, y: 0.62 }, { x: 0.5, y: 0.3 }, { x: 0.5, y: 0.82 }, { x: 0.3, y: 0.46 }, { x: 0.7, y: 0.46 }];
 
-function StickerForm({ kind, pos, onAdd, onClose }: { kind: "poll" | "question" | "mention" | "hashtag" | "link"; pos: { x: number; y: number }; onAdd: (s: Sticker) => void; onClose: () => void }) {
+export type StickerKind = "poll" | "question" | "mention" | "hashtag" | "link" | "location";
+/** نموذج إضافة ملصق: مشترك بين محرر القصص ومحرر الريلز */
+export function StickerForm({ kind, pos, onAdd, onClose }: { kind: StickerKind; pos: { x: number; y: number }; onAdd: (s: Sticker) => void; onClose: () => void }) {
   const { t } = useI18n();
   const [q, setQ] = useState("");
   const [opts, setOpts] = useState(["", ""]);
@@ -353,11 +355,12 @@ function StickerForm({ kind, pos, onAdd, onClose }: { kind: "poll" | "question" 
     if (kind === "poll") onAdd({ type: "poll", question: v.slice(0, 100), options: [...new Set(opts.map((o) => o.trim().slice(0, 40)).filter(Boolean))].slice(0, 4), ...pos });
     else if (kind === "question") onAdd({ type: "question", prompt: v.slice(0, 100), ...pos });
     else if (kind === "hashtag") onAdd({ type: "hashtag", tag: v.replace(/^#/, "").replace(/\s+/g, "_").slice(0, 60), ...pos });
+    else if (kind === "location") onAdd({ type: "location", name: v.slice(0, 80), ...pos });
     else onAdd({ type: "link", url: v, ...pos });
   };
-  const label = kind === "poll" ? t("stories.pollQuestion") : kind === "question" ? t("stories.questionPrompt") : kind === "hashtag" ? t("stories.hashtag") : t("stories.link");
+  const label = kind === "poll" ? t("stories.pollQuestion") : kind === "question" ? t("stories.questionPrompt") : kind === "hashtag" ? t("stories.hashtag") : kind === "location" ? t("re.locationPh") : t("stories.link");
   return (
-    <Sheet title={t(`stories.sticker_${kind}`)} onClose={onClose} footer={<button className="btn btn-primary btn-block" disabled={!valid} onClick={add} data-testid="sticker-add"><Icon name="plus" size={18} />{t("stories.addSticker")}</button>}>
+    <Sheet title={kind === "location" ? t("re.stickerKinds.location") : t(`stories.sticker_${kind}`)} onClose={onClose} footer={<button className="btn btn-primary btn-block" disabled={!valid} onClick={add} data-testid="sticker-add"><Icon name="plus" size={18} />{t("stories.addSticker")}</button>}>
       <div className="stack">
         <input className="input" autoFocus placeholder={label} aria-label={label} value={q} onChange={(e) => setQ(e.target.value)} maxLength={kind === "link" ? 300 : 100} dir={kind === "link" ? "ltr" : "auto"} type={kind === "link" ? "url" : "text"} data-testid="sticker-q" />
         {kind === "poll" && opts.map((o, i) => (

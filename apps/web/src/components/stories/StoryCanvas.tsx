@@ -4,14 +4,32 @@ import { absUrl } from "../../lib/api";
 import { Icon } from "../Icon";
 
 /** عرض القصة: الخلفية أو الصورة أو الفيديو، ثم الرسم، ثم النصوص والملصقات. كل المواضع نسبية (0..1) فتظهر بالشكل نفسه في أي حجم. */
-export type Overlay = { type: "text" | "emoji"; text: string; x: number; y: number; size: number; color: string; bg: "none" | "solid" | "soft"; rotation: number };
+/** start/end بالثواني وخط ومحاذاة وحركة: للريلز (القصص تتجاهلها) — نفس صيغة الخادم والتطبيق */
+export type Timing = { start?: number; end?: number };
+export type Overlay = { type: "text" | "emoji"; text: string; x: number; y: number; size: number; color: string; bg: "none" | "solid" | "soft"; rotation: number;
+  font?: "default" | "bold" | "serif" | "mono" | "hand" | "neon"; align?: "left" | "center" | "right"; animation?: "none" | "fade" | "pop" | "slide" | "bounce" | "typewriter" } & Timing;
 export type Stroke = { color: string; width: number; points: Array<[number, number]> };
-export type Sticker =
+export type Sticker = (
   | { type: "poll"; question: string; options: string[]; x: number; y: number }
   | { type: "question"; prompt: string; x: number; y: number }
   | { type: "mention"; userId: string; username?: string; x: number; y: number }
   | { type: "hashtag"; tag: string; x: number; y: number }
-  | { type: "link"; url: string; x: number; y: number };
+  | { type: "link"; url: string; x: number; y: number }
+  | { type: "location"; name: string; x: number; y: number }
+  | { type: "whsto"; key: string; scale?: number; x: number; y: number }
+  | { type: "gif"; url: string; scale?: number; x: number; y: number }
+) & Timing;
+/** ملصقات WHSTO (نفس التطبيق) */
+export const WHSTO_STICKERS: Array<{ key: string; emoji?: string; label?: string; colors: [string, string] }> = [
+  { key: "logo", colors: ["#7652D6", "#E9A317"] }, { key: "crown", emoji: "👑", label: "WHSTO", colors: ["#2a1257", "#E9A317"] },
+  { key: "love", emoji: "💜", label: "WHSTO", colors: ["#7652D6", "#FF4D8D"] }, { key: "fire", emoji: "🔥", label: "HOT", colors: ["#16131F", "#E9A317"] },
+  { key: "new", emoji: "✨", label: "NEW", colors: ["#4285E8", "#7652D6"] }, { key: "live", emoji: "🔴", label: "LIVE", colors: ["#16131F", "#7652D6"] },
+  { key: "vip", emoji: "💎", label: "VIP", colors: ["#0b0a10", "#4285E8"] }, { key: "wow", emoji: "🤩", label: "WOW", colors: ["#E9A317", "#FF4D8D"] },
+];
+const FONT_CSS: Record<string, CSSProperties> = {
+  bold: { fontWeight: 900 }, serif: { fontFamily: "Georgia, 'Times New Roman', serif" }, mono: { fontFamily: "ui-monospace, 'Courier New', monospace" },
+  hand: { fontStyle: "italic", fontWeight: 600 }, neon: {},
+};
 export type MediaLite = { id: string; kind: string; urls: Record<string, string>; durationMs?: number | null; width?: number | null; height?: number | null };
 export type StoryData = {
   id: string; authorId?: string; type: "image" | "video" | "text"; text?: string | null; background?: string | null; media?: MediaLite | null;
@@ -38,7 +56,9 @@ export function overlayStyle(o: Overlay): CSSProperties {
   return {
     position: "absolute", left: `${o.x * 100}%`, top: `${o.y * 100}%`, transform: `translate(-50%, -50%) rotate(${o.rotation || 0}deg)`,
     fontSize: `${o.size * 100}cqw`, color: fg, background: bg, padding: o.bg === "none" ? 0 : "0.15em 0.4em", borderRadius: "0.3em",
-    fontWeight: 700, lineHeight: 1.2, whiteSpace: "pre-wrap", textAlign: "center", maxWidth: "90%", textShadow: o.bg === "none" && o.type === "text" ? "0 1px 4px rgba(0,0,0,.6)" : undefined,
+    fontWeight: 700, lineHeight: 1.2, whiteSpace: "pre-wrap", textAlign: o.align ?? "center", maxWidth: "90%", textShadow: o.bg === "none" && o.type === "text" ? "0 1px 4px rgba(0,0,0,.6)" : undefined,
+    ...(o.type === "text" && o.font ? FONT_CSS[o.font] : null),
+    ...(o.type === "text" && o.font === "neon" ? { textShadow: `0 0 0.2em ${o.color}, 0 0 0.45em ${o.color}` } : null),
   };
 }
 
@@ -138,6 +158,16 @@ export function StaticSticker({ s, inert, results }: { s: Sticker; inert?: boole
       </div>
     );
   }
+  if (s.type === "whsto") {
+    const d = WHSTO_STICKERS.find((x) => x.key === s.key) ?? WHSTO_STICKERS[0];
+    return (
+      <span className="story-sticker whsto" style={{ background: `linear-gradient(135deg, ${d.colors[0]}, ${d.colors[1]})`, fontSize: `${(s.scale ?? 1) * 16}px` }}>
+        {d.key === "logo" ? <img src="/brand/whsto-icon-64.png" alt="" width={28} height={28} /> : <span aria-hidden="true">{d.emoji}</span>}<b>{d.label ?? "WHSTO"}</b>
+      </span>
+    );
+  }
+  if (s.type === "gif") return <img className="story-gif" src={s.url} alt="GIF" style={{ width: 140 * (s.scale ?? 1) }} />;
+  if (s.type === "location") return <span className="story-sticker tag"><Icon name="location" size={14} /> <span dir="auto">{s.name}</span></span>;
   if (s.type === "question") return <div className="story-sticker question"><b dir="auto">{s.prompt}</b><span className="q-ph">…</span></div>;
   if (s.type === "mention") return inert || !s.username ? <span className="story-sticker tag">@{s.username ?? "…"}</span> : <Link className="story-sticker tag" to={`/u/${s.username}`} onPointerDown={(e) => e.stopPropagation()}>@{s.username}</Link>;
   if (s.type === "hashtag") return inert ? <span className="story-sticker tag">#{s.tag}</span> : <Link className="story-sticker tag" to={`/tag/${encodeURIComponent(s.tag)}`} onPointerDown={(e) => e.stopPropagation()}>#{s.tag}</Link>;

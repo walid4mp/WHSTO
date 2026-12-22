@@ -795,3 +795,42 @@ a.mention { color: var(--violet, #a78bfa); font-weight: 600; }
 .cm-react-pop button { font-size: 22px; background: none; border: 0; cursor: pointer; padding: 2px 4px; border-radius: 8px; transition: transform .12s; }
 .cm-react-pop button:hover, .cm-react-pop button.on { transform: scale(1.25); background: var(--surface-2, rgba(255,255,255,.08)); }
 .cm-reactions { font-size: 13px; display: inline-flex; gap: 4px; align-items: center; }
+
+/* ── الريلز المحرَّرة: الأبعاد، الفلاتر، التأثيرات، حركة النصوص ── */
+.reel-canvas { background: #000; }
+.reel-video-box { position: absolute; inset: 0; margin: auto; max-width: 100%; max-height: 100%; overflow: hidden; }
+.reel-video-box .reel-video { object-fit: cover; }
+.reel-fx { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+.reel-fx-vignette { background: radial-gradient(ellipse at center, transparent 45%, rgba(0,0,0,.7) 100%); }
+.reel-fx-glow { background: linear-gradient(to bottom, rgba(118,82,214,.45), transparent 32%, transparent 68%, rgba(233,163,23,.35)); mix-blend-mode: screen; }
+.reel-fx-grain { opacity: .18; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); animation: reel-grain .4s steps(3) infinite; }
+.reel-fx-sparkle { background-image: radial-gradient(circle, rgba(255,215,120,.95) 0 2px, transparent 3px), radial-gradient(circle, rgba(255,255,255,.9) 0 1.5px, transparent 2.5px); background-size: 120px 140px, 90px 110px; background-position: 10px 20px, 50px 70px; animation: reel-sparkle 1.6s ease-in-out infinite alternate; }
+@keyframes reel-grain { 0% { transform: translate(0,0) } 33% { transform: translate(-2%,1%) } 66% { transform: translate(1%,-2%) } }
+@keyframes reel-sparkle { from { opacity: .25 } to { opacity: .9 } }
+.reel-anim-fade { animation: reel-fade .45s ease-out both; }
+.reel-anim-pop { animation: reel-pop .45s cubic-bezier(.34,1.56,.64,1) both; }
+.reel-anim-slide { animation: reel-slide .45s ease-out both; }
+.reel-anim-bounce { animation: reel-bounce .7s ease-in-out infinite; }
+@keyframes reel-fade { from { opacity: 0 } }
+@keyframes reel-pop { from { opacity: 0; scale: .5 } }
+@keyframes reel-slide { from { opacity: 0; translate: 0 5cqh } }
+@keyframes reel-bounce { 50% { translate: 0 -1.5cqh } }
+@media (prefers-reduced-motion: reduce) { .reel-anim-pop, .reel-anim-slide, .reel-anim-bounce, .reel-fx-grain, .reel-fx-sparkle { animation: none; } }
+.story-sticker.whsto { flex-direction: row; align-items: center; gap: .4em; min-width: 0; padding: .35em .8em; color: #fff; border: 1.5px solid #E9A317; border-radius: 1em; letter-spacing: 1px; }
+.story-sticker.whsto img { width: 1.75em; height: 1.75em; border-radius: .5em; }
+.story-gif { display: block; max-width: 100%; }
+.reel-editor .composer-frame { container-type: size; }
+.re-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.re-pill { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: var(--r-full); border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: var(--fs-sm); cursor: pointer; }
+.re-pill.on { background: var(--purple); border-color: var(--gold); color: #fff; }
+.re-pill i { width: 12px; height: 12px; border-radius: 50%; }
+.re-track { display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: var(--r-md); background: var(--surface); }
+.re-track.on { outline: 1px solid var(--gold); }
+.re-len { position: absolute; top: 12px; inset-inline-end: 12px; z-index: 4; padding: 4px 10px; border-radius: var(--r-full); background: rgba(0,0,0,.5); color: #fff; font-size: var(--fs-xs); font-weight: 700; }
+.re-len.bad { background: var(--danger); }
+.re-dim { opacity: .35; }
+/* الريل المحرَّر: الملصقات التفاعلية فوق طبقة النقر، والنقر على باقي الإطار يوقف/يشغّل كالعادة */
+.reel-media .story-canvas { border-radius: var(--r-lg); }
+.reel-tap.under-stickers { z-index: 0; }
+.reel-media:has(.story-canvas) { z-index: 1; pointer-events: none; }
+.reel-media .story-sticker-pos :is(button, a, .poll) { pointer-events: auto; }

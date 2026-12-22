@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, isTransientError, onReconnected } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useI18n } from "../lib/i18n";
@@ -12,6 +12,10 @@ import { usePostMenu } from "../components/PostMenu";
 import { Avatar, Empty, ErrorState, Modal, Spinner, Verified, useToast } from "../components/ui";
 import { Burst } from "../components/motion";
 import { Icon } from "../components/Icon";
+import { ReelStage } from "../components/reels/ReelStage";
+import { ReelEditor } from "../components/reels/ReelEditor";
+import { useReelStickers } from "../components/reels/Interactive";
+import type { ReelEdit, ReelMusicView } from "../components/reels/model";
 
 type Media = { id: string; kind: string; status: string; urls: Record<string, string>; durationMs?: number | null; width?: number | null; height?: number | null };
 /** المقطع العمودي يملأ الإطار، والأفقي يظهر كاملاً بحواف سوداء بدل قصّ أطرافه */
@@ -158,9 +162,15 @@ const Reel = memo(function Reel({ post, index, active, near, muted, visible, onT
     tap.current = { t: e.timeStamp, x: e.clientX, y: e.clientY, timer: window.setTimeout(() => { tap.current = null; if (active) setPaused((x) => !x); }, 260) };
   };
 
+  // الريل المحرَّر (نصوص وملصقات بتوقيت، فلتر، سرعة، قص، موسيقى) يُعرض بنفس مسرح المحرر
+  const edit: ReelEdit | null = post.edit ?? null;
+  const music: ReelMusicView | null = post.music ?? null;
+  const advanced = !!edit || !!music?.url;
+  const stickers = useReelStickers(realId, active, !!edit?.stickers?.some((x) => x.type === "poll" || x.type === "question"));
+  const [prog, setProg] = useState(0);
   const caption: string = post.body ?? "";
   const longCaption = caption.length > 90 || caption.split("\n").length > 2;
-  const sound = post.audioTitle ? t("reels.sound", { title: post.audioTitle }) : t("reels.originalSound", { name: a.displayName ?? a.username ?? "" });
+  const sound = music?.title ? t("reels.sound", { title: [music.title, music.artist].filter(Boolean).join(" · ") }) : post.audioTitle ? t("reels.sound", { title: post.audioTitle }) : t("reels.originalSound", { name: a.displayName ?? a.username ?? "" });
   const followState: string | null = post.viewer?.follow ?? null;
   const ready = m && m.status === "ready";
   const popIcon = (name: string, icon: React.ReactNode) => { const p = pops[name]; return <span key={p?.k ?? 0} className={p ? (p.on ? "pop-in" : "pop-out") : undefined} style={{ display: "inline-grid" }}>{icon}</span>; };
@@ -175,11 +185,15 @@ const Reel = memo(function Reel({ post, index, active, near, muted, visible, onT
     <section className="reel" data-reel data-index={index} aria-label={`${a.displayName ?? ""}${caption ? `: ${caption.slice(0, 80)}` : ""}`}>
       <div className="reel-stage">
         <div className="reel-media">
-          {ready && near ? <ReelVideo m={m!} playing={playing} muted={muted} active={active} onSoundBlocked={onSoundBlocked} />
+          {ready && near && advanced ? (<>
+              <ReelStage src={m!.urls.mp4 ?? m!.urls.video ?? null} poster={m!.urls.poster} edit={edit} musicUrl={music?.url ?? null} playing={playing} muted={muted} onSoundBlocked={onSoundBlocked} onProgress={active ? setProg : undefined} renderSticker={stickers.render} />
+              {active && <div className="reel-progress" aria-hidden="true"><i style={{ width: `${prog * 100}%` }} /></div>}
+            </>)
+            : ready && near ? <ReelVideo m={m!} playing={playing} muted={muted} active={active} onSoundBlocked={onSoundBlocked} />
             : ready && m!.urls.poster ? <img className={videoClass(m!)} src={m!.urls.poster} alt="" loading="lazy" />
             : <div className="reel-center"><span className="reel-text">{t("feed.processing")}</span></div>}
         </div>
-        <button type="button" className="reel-tap" onClick={onStage} aria-label={paused ? t("reels.play") : t("reels.pause")} title={t("reels.hint")} />
+        <button type="button" className={`reel-tap${advanced ? " under-stickers" : ""}`} onClick={onStage} aria-label={paused ? t("reels.play") : t("reels.pause")} title={t("reels.hint")} />
         <div className="reel-shade" aria-hidden="true" />
         {paused && active && <div className="reel-center" aria-hidden="true"><span className="reel-bigplay"><Icon name="play" size={40} fill /></span></div>}
         {hearts.map((k) => <span key={k} className="dt-heart" data-testid="reel-heart" aria-hidden="true"><Icon name="heart" fill size={110} /></span>)}
@@ -220,6 +234,7 @@ const Reel = memo(function Reel({ post, index, active, near, muted, visible, onT
         </div>
       </div>
       {menu.node}
+      {stickers.sheet}
     </section>
   );
 });
@@ -238,15 +253,22 @@ export default function Reels() {
   const [creating, setCreating] = useState(false);
   const [pauseKey, setPauseKey] = useState(0);
   const scroller = useRef<HTMLDivElement>(null);
+  // ‎/reels?start=<id> يفتح ريلاً بعينه أولاً، و?draft=<id> يفتح مسودة في المحرر
+  const [params, setParams] = useSearchParams();
+  const start = params.get("start");
+  const [editor, setEditor] = useState<{ draft?: string } | null>(() => (params.get("draft") ? { draft: params.get("draft")! } : null));
 
   const load = useCallback(async (p: number) => {
     if (p) setState("more");
     try {
-      const r = await api<{ items: Post[]; nextPage: number | null }>("/feed/reels", { query: { page: p } });
-      setItems((x) => (p ? [...x, ...r.items.filter((i) => !x.some((y) => y.id === i.id))] : r.items));
+      const [r, first] = await Promise.all([
+        api<{ items: Post[]; nextPage: number | null }>("/feed/reels", { query: { page: p } }),
+        !p && start ? api<{ post: Post }>(`/posts/${start}`).then((x) => (x.post.type === "reel" ? x.post : null), () => null) : Promise.resolve(null),
+      ]);
+      setItems((x) => (p ? [...x, ...r.items.filter((i) => !x.some((y) => y.id === i.id))] : first ? [first, ...r.items.filter((i) => (i.postId ?? i.id) !== first.id)] : r.items));
       setPage(r.nextPage); setState("ready");
     } catch (e) { setError(e); setState("error"); }
-  }, []);
+  }, [start]);
   useEffect(() => { void load(0); }, [load]);
   // تعثّر التحميل بسبب الشبكة؟ يُعاد تلقائياً حين يعود الاتصال (من حيث توقف)
   const stalled = state === "error" && isTransientError(error);
@@ -306,7 +328,8 @@ export default function Reels() {
             <button className="icon-btn reels-step" onClick={() => go(Math.max(active - 1, 0))} disabled={active === 0} aria-label={t("reels.prev")} aria-keyshortcuts="ArrowUp"><Icon name="arrow" size={18} /></button>
             <button className="icon-btn reels-step" onClick={() => go(Math.min(active + 1, items.length - 1))} disabled={active >= items.length - 1} aria-label={t("reels.next")} aria-keyshortcuts="ArrowDown"><Icon name="chevron" size={18} /></button>
           </>}
-          {user && <button className="btn btn-primary btn-sm" onClick={() => setCreating(true)}><Icon name="plus" size={16} />{t("reels.create")}</button>}
+          {user && <button className="btn btn-sm" onClick={() => setCreating(true)} data-testid="reel-quick">{t("reels.create")}</button>}
+          {user && <button className="btn btn-primary btn-sm" onClick={() => setEditor({})} data-testid="open-reel-editor"><Icon name="spark" size={16} />{t("re.title")}</button>}
         </div>
       </div>
       {state === "loading" ? <div className="reels-state"><Spinner /></div>
@@ -315,13 +338,14 @@ export default function Reels() {
         : (
           <div className="reels-scroll" ref={scroller}>
             {items.map((p, i) => (
-              <Reel key={p.id} post={p} index={i} active={i === active} near={Math.abs(i - active) <= 1} muted={muted} visible={visible && !creating}
+              <Reel key={p.id} post={p} index={i} active={i === active} near={Math.abs(i - active) <= 1} muted={muted} visible={visible && !creating && !editor}
                 onToggleMute={toggleMute} onSoundBlocked={soundBlocked} update={update} remove={remove} hideAuthor={hideAuthor} pauseKey={pauseKey} />
             ))}
             {state === "more" && <div className="reels-more"><Spinner /></div>}
             {state === "error" && <div className="reels-more"><button className="btn btn-sm" onClick={() => page != null && load(page)}>{t("common.retry")}</button></div>}
           </div>
         )}
+      {editor && <ReelEditor draftId={editor.draft} onClose={() => { setEditor(null); if (params.get("draft")) { params.delete("draft"); setParams(params, { replace: true }); } }} onPublished={(p) => posted(p as Post)} />}
       {creating && <Modal title={t("reels.create")} onClose={() => setCreating(false)}><Composer reel onPosted={posted} /></Modal>}
     </main>
   );
