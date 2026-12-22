@@ -18,6 +18,7 @@ import { hasPermission } from "../lib/rbac.js";
 import { injectSponsored } from "../lib/ads.js";
 import { moderateText } from "../lib/moderation.js";
 import { purgeLater } from "../lib/media-cleanup.js";
+import { makeReelCover } from "../lib/reel-cover.js";
 import { sendDirectMessage, sendMessage } from "./messages.js";
 import { mediaView } from "./media.js";
 import type { AppError } from "../lib/errors.js";
@@ -211,6 +212,10 @@ export default async function postRoutes(app: FastifyInstance) {
     if (post.status === "published") await publishSideEffects(post);
     if (b.draftId) await db.delete(schema.postDrafts).where(and(eq(schema.postDrafts.id, b.draftId), eq(schema.postDrafts.userId, uid)));
     if (musicTrackId) await db.update(schema.musicTracks).set({ usageCount: sql`${schema.musicTracks.usageCount} + 1` }).where(eq(schema.musicTracks.id, musicTrackId));
+    // غلاف مختار: يُستخرج الإطار في الخلفية (لا يؤخر النشر)
+    const coverTime = (edit as { coverTime?: number } | undefined)?.coverTime;
+    if (post.type === "reel" && typeof coverTime === "number" && coverTime > 0 && b.mediaIds[0])
+      void makeReelCover(b.mediaIds[0], coverTime).catch((e) => req.log.warn({ err: (e as Error).message?.slice(0, 160) }, "reel_cover_failed"));
     // ملصقات الإشارة في الريلز: إشعار من أُشير إليه
     for (const st of (edit.stickers as Array<{ type: string; userId?: string }> | undefined) ?? []) if (st.type === "mention" && st.userId && post.status === "published")
       await notify({ userId: st.userId, type: "mention", actorId: uid, entityType: "post", entityId: post.id });

@@ -44,6 +44,9 @@ export function mediaView(m: typeof M.$inferSelect) {
   const url = (v: string) => (m.isPrivate ? signedMediaUrl(m.id, v) : publicMediaUrl(m.id, v));
   const urls: Record<string, string> = {};
   for (const k of Object.keys(m.variants ?? {})) urls[k] = url(k);
+  // غلاف الريلز المختار من المحرر يحل محل الإطار التلقائي
+  const cv = Object.keys(m.variants ?? {}).filter((k) => /^cv[a-z0-9]+$/.test(k)).sort().pop();
+  if (cv) { urls.poster = urls[cv]; delete urls[cv]; }
   // سبب الفشل للعميل: تعذّر الحفظ في الخادم (ليس ذنب الملف) أو ملف لم تمكن معالجته
   const failReason = m.status === "failed" ? (m.error?.startsWith("storage:") ? "storage_unavailable" : m.error?.startsWith("media_lost") ? "media_lost" : m.error?.startsWith("not_animated") ? "not_animated" : m.error?.startsWith("animation_too_long") ? "animation_too_long" : "media_failed") : undefined;
   return { id: m.id, kind: m.kind, status: m.status, mime: m.mime, width: m.width, height: m.height, durationMs: m.durationMs, urls, ...(failReason ? { failReason } : {}) };

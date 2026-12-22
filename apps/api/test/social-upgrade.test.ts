@@ -78,6 +78,17 @@ describe("محرر الريلز والموسيقى والمسودات", () => {
     expect((await api("GET", "/me/reel-drafts", { token: b.token })).body.items.some((d: { id: string }) => d.id === draft.id)).toBe(false);
     expect((await api("POST", `/posts/${post.id}/interact`, { token: a.token, body: { stickerIndex: 0, value: "y" } })).body.results).toEqual([{ value: "y", n: 1 }]);
     expect((await api("POST", `/posts/${post.id}/interact`, { token: a.token, body: { stickerIndex: 0, value: "x" } })).status).toBe(400);
+    // الغلاف المختار: إطار من الفيديو يصبح صورة الغلاف
+    const vid2 = await readyMedia(b.token, fixture("clip.mp4"), "c2.mp4");
+    const before = vid2.urls.poster;
+    const p2 = (await api("POST", "/posts", { token: b.token, body: { type: "reel", body: "cover", mediaIds: [vid2.id], edit: { coverTime: 1.2 } } })).body.post;
+    let poster = before;
+    for (let i = 0; i < 60 && poster === before; i++) { await new Promise((r) => setTimeout(r, 100)); poster = (await api("GET", `/media/${vid2.id}`, { token: b.token })).body.media.urls.poster; }
+    expect(poster).not.toBe(before);
+    expect(poster).toMatch(/\/cv[a-z0-9]+$/);
+    const served = await api("GET", `/media/${vid2.id}/${poster.split("/").pop()}`, { token: b.token });
+    expect(served.status).toBe(200);
+    expect(p2.type).toBe("reel");
     // تحرير على منشور نصي مرفوض
     expect((await api("POST", "/posts", { token: b.token, body: { type: "text", body: "t", edit } })).status).toBe(400);
   });
