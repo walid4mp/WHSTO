@@ -13,6 +13,7 @@ import { MESSAGE_TONES, RINGTONES, playSound, setTonePrefs, type MessageTone, ty
 import { Async, Field, Tabs, useAsync, useToast } from "../components/ui";
 import { waitReady } from "../components/Composer";
 import { Icon } from "../components/Icon";
+import { UsernameCard } from "../components/UsernameCard";
 
 type S = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; feedScope: FeedScope; suggestNotifications: boolean; ringtone: Ringtone; messageTone: MessageTone; vibrate: boolean };
 
@@ -56,6 +57,7 @@ function Account() {
   };
   return (
     <div className="stack">
+    <UsernameCard />
     <div className="card stack">
       <div className="row between small"><span>{t("auth.email")}</span><span dir="ltr" className="muted">{user?.email ?? "—"}</span></div>
       <div className="row between small"><span>{t("auth.phone")}</span><span dir="ltr" className="muted">{user?.phone ?? "—"}</span></div>

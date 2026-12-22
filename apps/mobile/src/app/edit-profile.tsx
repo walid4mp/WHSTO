@@ -11,6 +11,7 @@ import { useI18n } from "../lib/i18n";
 import { errorText } from "../lib/errors";
 import { Avatar, Button, Field, Header, Notice, Screen, SwitchRow, Txt, useToast } from "../components/ui";
 import { ProfileDecorEditor } from "../components/ProfileDecorEditor";
+import { UsernameSection } from "../components/UsernameSection";
 import { AvatarPicker } from "../components/Identity";
 import { C, G, R, S } from "../lib/theme";
 
@@ -72,6 +73,7 @@ export default function EditProfile() {
           <Pressable onPress={() => setPicker(true)} accessibilityRole="button" accessibilityLabel={t("idn.avatar.change")} testID="avatar-change"><Avatar uri={user?.avatarUrl} name={user?.displayName} size={96} /></Pressable>
           <Txt variant="small" style={{ color: C.blue }} onPress={() => setPicker(true)} accessibilityRole="button">{t("idn.avatar.change")}</Txt>
         </View>
+        <UsernameSection />
         <Field label={t("auth.displayName")} value={f.displayName} onChangeText={(v) => setF({ ...f, displayName: v })} maxLength={64} />
         <Field label={t("profile.bio")} value={f.bio} onChangeText={(v) => setF({ ...f, bio: v })} multiline maxLength={500} style={{ minHeight: 96, textAlignVertical: "top", paddingTop: S(1.5) }} />
         <Field label={t("profile.website")} value={f.website} onChangeText={(v) => setF({ ...f, website: v })} autoCapitalize="none" keyboardType="url" placeholder="https://" />

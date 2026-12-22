@@ -15,6 +15,7 @@ import GiftsAdmin from "./GiftsAdmin";
 import BoostsAdmin from "./BoostsAdmin";
 import IdentityAdmin from "./IdentityAdmin";
 import CreatorsAdmin from "./CreatorsAdmin";
+import { CallLogAdmin, MusicAdmin, NotificationsHealthAdmin, SocialSettingsAdmin, UsernamesAdmin } from "./SocialAdmin";
 import { AccountState } from "../../components/Identity";
 
 const ROLES = ["super_admin", "admin", "moderator", "support", "finance_manager", "ads_manager", "verification_manager", "content_manager"];
@@ -37,6 +38,11 @@ const SECTIONS: Array<{ path: string; key: string; icon: string; perm: Perm }> =
   { path: "ai", key: "ai", icon: "spark", perm: "ai.view" },
   { path: "identity", key: "identity", icon: "globe", perm: "country.review" },
   { path: "creators", key: "creators", icon: "star", perm: "creators.manage" },
+  { path: "social", key: "social", icon: "comment", perm: "social.manage" },
+  { path: "usernames", key: "usernames", icon: "user", perm: "usernames.review" },
+  { path: "music", key: "music", icon: "music", perm: "music.manage" },
+  { path: "call-log", key: "callLog", icon: "phone", perm: "live.monitor" },
+  { path: "notifications", key: "notifs", icon: "bell", perm: "announcements.manage" },
   { path: "site", key: "site", icon: "globe", perm: "site.manage" },
   { path: "audit", key: "audit", icon: "shield", perm: "audit.view" },
 ];
@@ -79,6 +85,11 @@ export default function Admin() {
           <Route path="ads" element={guard("ads.view", <AdsAdmin can={can} />)} />
           <Route path="competitions" element={guard("competitions.manage", <CompetitionsAdmin />)} />
           <Route path="ai" element={guard("ai.view", <AiAdmin can={can} />)} />
+          <Route path="social" element={guard("social.manage", <SocialSettingsAdmin />)} />
+          <Route path="usernames" element={guard("usernames.review", <UsernamesAdmin can={can} />)} />
+          <Route path="music" element={guard("music.manage", <MusicAdmin />)} />
+          <Route path="call-log" element={guard("live.monitor", <CallLogAdmin />)} />
+          <Route path="notifications" element={guard("announcements.manage", <NotificationsHealthAdmin />)} />
           <Route path="site" element={guard("site.manage", <SiteAdmin can={can} />)} />
           <Route path="audit" element={guard("audit.view", <Audit />)} />
           <Route path="*" element={<Navigate to="/admin" replace />} />
