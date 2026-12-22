@@ -13,6 +13,9 @@ import GamesAdmin from "./GamesAdmin";
 import PerksAdmin, { UserPerksPanel } from "./PerksAdmin";
 import GiftsAdmin from "./GiftsAdmin";
 import BoostsAdmin from "./BoostsAdmin";
+import IdentityAdmin from "./IdentityAdmin";
+import CreatorsAdmin from "./CreatorsAdmin";
+import { AccountState } from "../../components/Identity";
 
 const ROLES = ["super_admin", "admin", "moderator", "support", "finance_manager", "ads_manager", "verification_manager", "content_manager"];
 
@@ -32,6 +35,8 @@ const SECTIONS: Array<{ path: string; key: string; icon: string; perm: Perm }> =
   { path: "ads", key: "ads", icon: "megaphone", perm: "ads.view" },
   { path: "competitions", key: "competitions", icon: "trophy", perm: "competitions.manage" },
   { path: "ai", key: "ai", icon: "spark", perm: "ai.view" },
+  { path: "identity", key: "identity", icon: "globe", perm: "country.review" },
+  { path: "creators", key: "creators", icon: "star", perm: "creators.manage" },
   { path: "site", key: "site", icon: "globe", perm: "site.manage" },
   { path: "audit", key: "audit", icon: "shield", perm: "audit.view" },
 ];
@@ -40,13 +45,13 @@ export default function Admin() {
   const { t } = useI18n();
   const { user } = useAuth();
   const me = useAsync(() => api<{ role: string; permissions: Perm[] }>("/admin/me"), [user?.id]);
-  if (!user?.adminRole) return <main className="page"><Empty icon="lock" title={t("admin.noAccess")} /></main>;
+  if (!user?.adminRole) return <main className="page"><AccountState state="access_denied" /></main>;
   if (me.loading && !me.data) return <main className="page"><Loading /></main>;
   if (me.error) return <main className="page"><ErrorState error={me.error} onRetry={me.reload} /></main>;
   const perms = new Set(me.data!.permissions);
   const can = (p: Perm) => perms.has(p);
-  const visible = SECTIONS.filter((s) => can(s.perm));
-  const guard = (p: Perm, el: ReactNode) => can(p) ? el : <Empty icon="lock" title={t("admin.noAccess")} />;
+  const visible = SECTIONS.filter((s) => can(s.perm) || (s.key === "identity" && (can("identity.manage") || can("reco.manage"))));
+  const guard = (p: Perm, el: ReactNode) => can(p) ? el : <AccountState state="access_denied" />;
   return (
     <div className="admin-shell">
       <aside className="admin-nav">
@@ -65,6 +70,8 @@ export default function Admin() {
           <Route path="live" element={guard("live.monitor", <LiveAdmin can={can} />)} />
           <Route path="rtc" element={guard("live.monitor", <RtcAdmin can={can} />)} />
           <Route path="games" element={guard("games.monitor", <GamesAdmin can={can} />)} />
+          <Route path="identity" element={can("country.review") || can("identity.manage") || can("reco.manage") ? <IdentityAdmin can={can} /> : <AccountState state="access_denied" />} />
+          <Route path="creators" element={guard("creators.manage", <CreatorsAdmin />)} />
           <Route path="gifts" element={guard("gifts.manage", <GiftsAdmin />)} />
           <Route path="finance" element={guard("finance.view", <Finance can={can} />)} />
           <Route path="payouts" element={guard("payouts.manage", <Payouts />)} />
@@ -284,7 +291,7 @@ function Finance({ can }: { can: (p: Perm) => boolean }) {
   const { t, locale } = useI18n();
   const toast = useToast();
   const { ask, el } = useReason();
-  const [tab, setTab] = useState<"payments" | "reconciliation" | "packages">("payments");
+  const [tab, setTab] = useState<"payments" | "reconciliation" | "packages" | "mobile">("payments");
   const pays = useAsync(() => tab === "payments" ? api<{ items: Array<{ id: string; userId: string; provider: string; status: string; amountCents: number; currency: string; coinsCredited: number | null; createdAt: string }> }>("/admin/finance/payments") : Promise.resolve(null), [tab]);
   const rec = useAsync(() => tab === "reconciliation" ? api<{ ok: boolean; walletMismatches: unknown[]; paymentsWithoutCredit: unknown[]; totals: Record<string, unknown> }>("/admin/finance/reconciliation") : Promise.resolve(null), [tab]);
   const pk = useAsync(() => tab === "packages" ? api<{ items: Array<{ id: string; sku: string; coins: number; bonusCoins: number; priceCents: number; currency: string; active: boolean }> }>("/admin/finance/packages") : Promise.resolve(null), [tab]);
@@ -293,7 +300,7 @@ function Finance({ can }: { can: (p: Perm) => boolean }) {
   return (
     <>
       <Head title={t("admin.finance")} />
-      <Tabs value={tab} onChange={setTab} items={[["payments", t("wallet.payments")], ["reconciliation", t("admin.reconciliation")], ["packages", t("admin.packages")]]} />
+      <Tabs value={tab} onChange={setTab} items={[["payments", t("wallet.payments")], ["reconciliation", t("admin.reconciliation")], ["packages", t("admin.packages")], ["mobile", t("idn.admin.walletMode")]]} />
       {tab === "payments" && <Async s={pays}>{(d) => !d || d.items.length === 0 ? <Empty icon="wallet" title={t("common.empty")} /> : (
         <div className="table-wrap"><table className="table"><thead><tr><th>{t("common.date")}</th><th>Provider</th><th>{t("common.status")}</th><th>{t("common.total")}</th><th>{t("wallet.coins")}</th><th /></tr></thead>
           <tbody>{d.items.map((p) => <tr key={p.id}><td className="small">{fmtDate(p.createdAt, locale)}</td><td className="small">{p.provider}</td><td><span className="badge">{p.status}</span></td><td>{fmtMoney(p.amountCents, p.currency, locale)}</td><td>{p.coinsCredited ?? "—"}</td>
@@ -309,6 +316,7 @@ function Finance({ can }: { can: (p: Perm) => boolean }) {
         <div className="stack-1">{d.items.map((p) => <div key={p.id} className="card row between"><div><b>{fmtNum(p.coins, locale)}</b> +{p.bonusCoins} <span className="xs faint" dir="ltr">{p.sku}</span></div><span>{fmtMoney(p.priceCents, p.currency, locale)}</span>
           {can("finance.manage") ? <input type="checkbox" className="switch" checked={p.active} onChange={(e) => togglePkg(p.id, e.target.checked)} aria-label="active" /> : <span className="badge">{p.active ? "on" : "off"}</span>}</div>)}</div>
       )}</Async>}
+      {tab === "mobile" && <WalletMobileMode canEdit={can("finance.manage")} />}
       {el}
     </>
   );
@@ -684,5 +692,29 @@ function Audit() {
       )}
       {next && <button className="btn btn-ghost btn-sm" style={{ marginTop: 16 }} disabled={state.loading} onClick={() => load(next)}>{t("common.loadMore")}</button>}
     </>
+  );
+}
+
+/** وضع المحفظة في تطبيق الهاتف — مع تنبيه سياسة الفوترة في Google Play */
+function WalletMobileMode({ canEdit }: { canEdit: boolean }) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const s = useAsync(() => api<{ settings: { mode: "web_link" | "iap" | "view_only"; webUrl: string } }>("/admin/wallet/mobile"), []);
+  const [v, setV] = useState<{ mode: "web_link" | "iap" | "view_only"; webUrl: string } | null>(null);
+  const cur = v ?? s.data?.settings ?? null;
+  const save = async () => { if (!cur) return; try { await api("/admin/wallet/mobile", { method: "PUT", body: cur }); toast(t("common.saved")); setV(null); s.reload(); } catch (x) { toast(errorText(x, t)); } };
+  return (
+    <Async s={s}>{() => (
+      <div className="card stack" data-testid="admin-wallet-mode">
+        <div className="alert alert-info small">{t("idn.admin.playPolicy")}</div>
+        <div className="stack-1" role="radiogroup">
+          {(["web_link", "iap", "view_only"] as const).map((m) => (
+            <label key={m} className="row" style={{ gap: 8 }}><input type="radio" name="wallet-mode" disabled={!canEdit} checked={cur!.mode === m} onChange={() => setV({ ...cur!, mode: m })} data-testid={`wallet-mode-${m}`} /> {t(`idn.admin.modes.${m}`)}</label>
+          ))}
+        </div>
+        <Field label={t("idn.admin.webUrl")}><input className="input" dir="ltr" disabled={!canEdit} value={cur!.webUrl} onChange={(e) => setV({ ...cur!, webUrl: e.target.value })} /></Field>
+        {canEdit && <button className="btn btn-primary" style={{ justifySelf: "start" }} disabled={!v} onClick={save} data-testid="wallet-mode-save">{t("common.save")}</button>}
+      </div>
+    )}</Async>
   );
 }

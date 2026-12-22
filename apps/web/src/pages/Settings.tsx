@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { NOTIF_PREFS } from "@whsto/i18n";
 import { useNavigate } from "react-router-dom";
 import { api, upload } from "../lib/api";
+import { CountryCard, FeedScopeCard, GenderCard, type FeedScope } from "../components/Identity";
 import { useAuth } from "../lib/auth";
 import { errorText } from "../lib/errors";
 import { LOCALES, useI18n, type Locale } from "../lib/i18n";
@@ -13,7 +14,7 @@ import { Async, Field, Tabs, useAsync, useToast } from "../components/ui";
 import { waitReady } from "../components/Composer";
 import { Icon } from "../components/Icon";
 
-type S = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; ringtone: Ringtone; messageTone: MessageTone; vibrate: boolean };
+type S = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; feedScope: FeedScope; suggestNotifications: boolean; ringtone: Ringtone; messageTone: MessageTone; vibrate: boolean };
 
 export default function Settings() {
   const { t } = useI18n();
@@ -54,6 +55,7 @@ function Account() {
     } catch (x) { toast(errorText(x, t)); }
   };
   return (
+    <div className="stack">
     <div className="card stack">
       <div className="row between small"><span>{t("auth.email")}</span><span dir="ltr" className="muted">{user?.email ?? "—"}</span></div>
       <div className="row between small"><span>{t("auth.phone")}</span><span dir="ltr" className="muted">{user?.phone ?? "—"}</span></div>
@@ -74,6 +76,9 @@ function Account() {
       <Field label={t("common.language")}><select className="input" value={locale} onChange={(e) => setLang(e.target.value as Locale)}>{LOCALES.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}</select></Field>
       <Toggle label={t("settings.privateAccount")} checked={!!user?.isPrivate} onChange={setPrivate} />
       <button className="btn btn-ghost" style={{ justifySelf: "start" }} onClick={exportData}>{t("settings.exportData")}</button>
+    </div>
+    <GenderCard />
+    <CountryCard />
     </div>
   );
 }
@@ -155,6 +160,8 @@ function Prefs({ section }: { section: "privacy" | "notifications" }) {
     try { await api("/me/settings", { method: "PATCH", body: patch }); } catch (x) { s.setData(prev); toast(errorText(x, t)); }
   };
   return <Async s={s}>{({ settings: v }) => section === "privacy" ? (
+    <div className="stack">
+    {v.feedScope && <FeedScopeCard value={v.feedScope} onSave={(x) => save({ feedScope: x })} />}
     <div className="card stack-1">
       <Toggle label={t("settings.showOnline")} checked={v.showOnline} onChange={(x) => save({ showOnline: x })} />
       <Toggle label={t("settings.showLastSeen")} checked={v.showLastSeen} onChange={(x) => save({ showLastSeen: x })} />
@@ -169,10 +176,12 @@ function Prefs({ section }: { section: "privacy" | "notifications" }) {
         </select>
       </Field>
     </div>
+    </div>
   ) : (
     <div className="stack">
     <SoundPrefs v={v} save={save} />
     <div className="card stack-1">
+      <Toggle label={t("idn.sugg.notify")} hint={t("idn.sugg.notifyHint")} checked={v.suggestNotifications !== false} onChange={(x) => save({ suggestNotifications: x })} />
       {NOTIF_PREFS.map(({ category: k, label }) => <Toggle key={k} label={t(`settings.notif.${label}`)} checked={v.notificationPrefs[k] !== false} onChange={(x) => save({ notificationPrefs: { ...v.notificationPrefs, [k]: x } })} />)}
     </div>
     </div>

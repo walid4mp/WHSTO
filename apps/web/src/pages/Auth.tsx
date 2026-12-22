@@ -3,6 +3,7 @@ import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { useI18n } from "../lib/i18n";
 import { useAuth, type Me } from "../lib/auth";
 import { api, ApiError } from "../lib/api";
+import { AccountState, GenderPicker, deviceRegion, stateFromError, type AccountStateKey, type Gender } from "../components/Identity";
 import { errorText } from "../lib/errors";
 import { Field } from "../components/ui";
 import { LangSelect } from "../components/Layout";
@@ -40,17 +41,20 @@ export function Login() {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [blockedState, setBlockedState] = useState<AccountStateKey | null>(null);
   const done = (r: Session) => { setSession(r); nav(r.user.emailVerified || r.user.phoneVerified ? sp.get("next") ?? "/home" : "/verify"); };
   const submit = async (e: FormEvent) => {
-    e.preventDefault(); setBusy(true); setErr(null);
+    e.preventDefault(); setBusy(true); setErr(null); setBlockedState(null);
     try {
       if (mfa) done(await api<Session>("/auth/login/2fa", { body: { mfaToken: mfa, code: code.trim(), deviceName: device() } }));
       else {
         const r = await api<Session & { mfaRequired?: boolean; mfaToken?: string }>("/auth/login", { body: { identifier: identifier.trim(), password, deviceName: device() } });
         if (r.mfaRequired) setMfa(r.mfaToken!); else done(r);
       }
-    } catch (e) { setErr(errorText(e, t)); } finally { setBusy(false); }
+    } catch (e) { const st = stateFromError(e instanceof ApiError ? e.code : null); if (st) setBlockedState(st); else setErr(errorText(e, t)); } finally { setBusy(false); }
   };
+  if (blockedState) return <AuthCard title="" sub=""><AccountState state={blockedState} compact action={<button className="btn btn-ghost btn-sm" onClick={() => setBlockedState(null)}>{t("common.back")}</button>} /></AuthCard>;
+  if (!err && sp.get("expired")) return <AuthCard title="" sub=""><AccountState state="session_expired" compact action={<Link className="btn btn-primary btn-sm" to="/login" replace>{t("idn.state.signIn")}</Link>} /></AuthCard>;
   return (
     <AuthCard title={mfa ? t("auth.twofaTitle") : t("auth.loginTitle")} sub={mfa ? t("auth.twofaSub") : t("auth.loginSub")}>
       <form onSubmit={submit} noValidate>
@@ -76,6 +80,7 @@ export function Register() {
   const nav = useNavigate();
   const [mode, setMode] = useState<"email" | "phone">("email");
   const [f, setF] = useState({ email: "", phone: "", password: "", username: "", displayName: "", birthDate: "", acceptTerms: false });
+  const [gender, setGender] = useState<Gender | null>(null);
   const [errs, setErrs] = useState<Record<string, string>>({});
   const [err, setErr] = useState<string | null>(null);
   /** حساب بهذه البيانات موجود: غير مؤكد (نوجّه لإكمال التأكيد) أو مؤكد (نوجّه لتسجيل الدخول) */
@@ -100,7 +105,7 @@ export function Register() {
     if (!validate()) return;
     setBusy(true);
     try {
-      const r = await api<Session & { resumed?: boolean }>("/auth/register", { body: { ...(mode === "email" ? { email: f.email.trim() } : { phone: f.phone.replace(/\s/g, "") }), password: f.password, username: f.username.trim(), displayName: f.displayName.trim(), birthDate: f.birthDate, acceptTerms: f.acceptTerms, locale } });
+      const r = await api<Session & { resumed?: boolean }>("/auth/register", { body: { ...(mode === "email" ? { email: f.email.trim() } : { phone: f.phone.replace(/\s/g, "") }), password: f.password, username: f.username.trim(), displayName: f.displayName.trim(), birthDate: f.birthDate, acceptTerms: f.acceptTerms, locale, ...(gender ? { gender } : {}), deviceRegion: deviceRegion() } });
       // حساب سابق غير مؤكد بنفس البيانات: نكمل تأكيده بدل إنشاء حساب مكرر
       setSession(r); nav(r.resumed ? "/verify?resumed=1" : "/verify");
     } catch (e) {
@@ -132,6 +137,7 @@ export function Register() {
         <Field label={t("auth.username")} error={errs.username} hint={t("auth.usernameHint")}><input className="input" autoComplete="username" value={f.username} onChange={set("username")} maxLength={30} aria-invalid={!!errs.username} dir="ltr" /></Field>
         <Field label={t("auth.password")} error={errs.password} hint={t("auth.passwordHint")}><input className="input" type="password" autoComplete="new-password" value={f.password} onChange={set("password")} aria-invalid={!!errs.password} /></Field>
         <Field label={t("auth.birthDate")} error={errs.birthDate} hint={t("auth.ageHint")}><input className="input" type="date" value={f.birthDate} onChange={set("birthDate")} max={new Date().toISOString().slice(0, 10)} aria-invalid={!!errs.birthDate} /></Field>
+        <Field label={t("idn.gender.title")} hint={t("idn.gender.hint")}><GenderPicker value={gender} onChange={setGender} /></Field>
         <label className="checkbox" style={{ marginBottom: 24 }}><input type="checkbox" checked={f.acceptTerms} onChange={set("acceptTerms")} /> <span>{t("auth.acceptTerms")} — <Link to="/p/terms" style={{ color: "var(--link)" }}>terms</Link> · <Link to="/p/privacy" style={{ color: "var(--link)" }}>privacy</Link></span></label>
         <button className="btn btn-primary btn-lg btn-block" disabled={busy || !f.acceptTerms}>{busy ? t("common.loading") : t("auth.register")}</button>
       </form>

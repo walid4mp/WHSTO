@@ -184,6 +184,8 @@ export default async function userRoutes(app: FastifyInstance) {
         if (!m || m.isPrivate) throw badRequest("invalid_media");
         patch[col] = publicMediaUrl(m.id, field === "avatarMediaId" ? "md" : "lg");
       }
+      // صورة خاصة بالمستخدم: لم تعد صورة WHSTO افتراضية (فلا يستبدلها تغيير الجنس)
+      if (field === "avatarMediaId" && mid !== undefined) patch.avatarAssetId = null;
     }
     const [u] = await db.update(U).set(patch).where(eq(U.id, uid)).returning();
     // التحويل من خاص إلى عام: قبول طلبات المتابعة المعلقة

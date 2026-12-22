@@ -3,10 +3,11 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { useI18n } from "../lib/i18n";
 import { useAuth } from "../lib/auth";
 import { api, ApiError } from "../lib/api";
+import { AccountState, AvatarPicker } from "../components/Identity";
 import { errorText } from "../lib/errors";
 import { fmtNum } from "../lib/format";
 import Feed from "../components/Feed";
-import { ActionSheet, Avatar, Empty, ErrorState, Field, Loading, Modal, Tabs, Verified, useAsync, useToast } from "../components/ui";
+import { ActionSheet, Avatar, ErrorState, Field, Loading, Modal, Tabs, Verified, useAsync, useToast } from "../components/ui";
 import { Icon } from "../components/Icon";
 import { HighlightsRow } from "../components/stories/Highlights";
 import { checkFile, uploadReady } from "../lib/uploads";
@@ -35,9 +36,9 @@ function Cover({ url, bg }: { url?: string | null; bg?: ProfileBg | null }) {
 }
 function EditProfile({ p, onClose, onSaved }: { p: P; onClose: () => void; onSaved: () => void }) {
   const { t } = useI18n();
-  const { reload } = useAuth();
+  const { user, reload } = useAuth();
   const [f, setF] = useState({ displayName: p.displayName, bio: p.bio ?? "", website: p.website ?? "", location: p.location ?? "", isPrivate: p.isPrivate, showProfileViews: !!p.showProfileViews });
-  const [avatar, setAvatar] = useState<File | null>(null);
+  const [picker, setPicker] = useState(false);
   const [cover, setCover] = useState<File | null>(null);
   const [removeCover, setRemoveCover] = useState(false);
   const coverPreview = useMemo(() => (cover ? URL.createObjectURL(cover) : null), [cover]);
@@ -49,15 +50,14 @@ function EditProfile({ p, onClose, onSaved }: { p: P; onClose: () => void; onSav
     setBusy(true); setErr(null);
     try {
       // فحص الصورة قبل رفعها (النوع والحجم) برسالة واضحة
-      for (const f of [avatar, cover]) { const bad = f ? await checkFile(f, "avatar") : null; if (bad) throw bad; }
-      let avatarMediaId: string | undefined;
-      if (avatar) { avatarMediaId = (await uploadReady(avatar, { purpose: "avatar" }, { onProgress: setPct })).id; setPct(null); }
+      for (const f of [cover]) { const bad = f ? await checkFile(f, "avatar") : null; if (bad) throw bad; }
       let coverMediaId: string | null | undefined = removeCover ? null : undefined;
       if (cover) { coverMediaId = (await uploadReady(cover, { purpose: "avatar" }, { onProgress: setPct })).id; setPct(null); }
-      await api("/me/profile", { method: "PATCH", body: { displayName: f.displayName, bio: f.bio, website: f.website || null, location: f.location.trim() || null, isPrivate: f.isPrivate, showProfileViews: f.showProfileViews, ...(avatarMediaId ? { avatarMediaId } : {}), ...(coverMediaId !== undefined ? { coverMediaId } : {}) } });
+      await api("/me/profile", { method: "PATCH", body: { displayName: f.displayName, bio: f.bio, website: f.website || null, location: f.location.trim() || null, isPrivate: f.isPrivate, showProfileViews: f.showProfileViews, ...(coverMediaId !== undefined ? { coverMediaId } : {}) } });
       await reload(); onSaved(); onClose();
     } catch (e) { setErr(errorText(e, t)); } finally { setBusy(false); setPct(null); }
   };
+  if (picker) return <AvatarPicker onClose={() => setPicker(false)} onChanged={onSaved} />;
   return (
     <Modal title={t("profile.editProfile")} onClose={onClose}>
       {pct !== null && <div className="small muted" role="status" style={{ marginBottom: 8 }}>{pct < 1 ? t("upload.uploading", { p: Math.round(pct * 100) }) : t("upload.processing")}</div>}
@@ -69,7 +69,7 @@ function EditProfile({ p, onClose, onSaved }: { p: P; onClose: () => void; onSav
           {(p.coverUrl || cover) && !removeCover && <button type="button" className="btn btn-sm btn-danger" onClick={() => { setCover(null); setRemoveCover(true); }}>{t("profile.removeCover")}</button>}
         </div>
       </Field>
-      <Field label={t("profile.avatar")}><input type="file" accept="image/*" onChange={(e) => setAvatar(e.target.files?.[0] ?? null)} /></Field>
+      <Field label={t("profile.avatar")}><div className="row" style={{ gap: 12 }}><Avatar src={user?.avatarUrl ?? p.avatarUrl} name={p.displayName} size={56} /><button type="button" className="btn btn-ghost btn-sm" onClick={() => setPicker(true)} data-testid="avatar-change">{t("idn.avatar.change")}</button></div></Field>
       <Field label={t("auth.displayName")}><input className="input" value={f.displayName} maxLength={60} onChange={(e) => setF({ ...f, displayName: e.target.value })} /></Field>
       <Field label={t("profile.bio")}><textarea className="textarea" value={f.bio} maxLength={300} onChange={(e) => setF({ ...f, bio: e.target.value })} dir="auto" /></Field>
       <Field label={t("profile.website")}><input className="input" type="url" value={f.website} onChange={(e) => setF({ ...f, website: e.target.value })} dir="ltr" /></Field>
@@ -95,7 +95,7 @@ export default function Profile() {
   const [reporting, setReporting] = useState(false);
   const [gifting, setGifting] = useState(false);
   if (s.loading && !s.data) return <main className="page"><Loading lines={2} /></main>;
-  if (s.error) return <main className="page">{s.error instanceof ApiError && s.error.status === 404 ? <Empty icon="user" title={t("profile.notFound")} /> : <ErrorState error={s.error} onRetry={s.reload} />}</main>;
+  if (s.error) return <main className="page">{s.error instanceof ApiError && s.error.status === 404 ? <AccountState state="blocked" action={<Link className="btn btn-ghost btn-sm" to="/explore">{t("profile.notFound")}</Link>} /> : <ErrorState error={s.error} onRetry={s.reload} />}</main>;
   const p = s.data!.profile;
   const act = async (fn: () => Promise<unknown>) => { if (!user) return nav("/login"); try { await fn(); s.reload(); } catch (e) { toast(errorText(e, t)); } };
   const message = () => act(async () => { const r = await api<{ conversation: { id: string } }>("/conversations", { body: { type: "direct", userIds: [p.id] } }); nav(`/messages/${r.conversation.id}`); });
@@ -148,7 +148,7 @@ export default function Profile() {
           <Tabs value={tab} onChange={setTab} items={[["all", t("profile.tabAll")], ["media", t("profile.tabMedia")], ["reel", t("profile.tabReels")], ["reposts", t("profile.tabReposts")], ["text", t("profile.tabText")]]} />
           <Feed key={tab} path={`/users/${p.id}/posts`} query={{ type: tab }} showPinned={tab === "all"} grid={tab === "media" || tab === "reel"}
             emptyIcon={tab === "reposts" ? "repost" : tab === "reel" ? "reels" : tab === "media" ? "image" : "inbox"} emptyTitle={t("profile.noPosts")} />
-        </>) : <Empty icon="lock" title={t("profile.privateAccount")} sub={t("profile.privateSub")} />}
+        </>) : <AccountState state="private" compact />}
       </div>
       {edit && <EditProfile p={p} onClose={() => setEdit(false)} onSaved={s.reload} />}
       {reporting && <ActionSheet title={t("report.title")} onClose={() => setReporting(false)}

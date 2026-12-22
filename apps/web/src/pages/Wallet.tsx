@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { errorText } from "../lib/errors";
@@ -21,6 +21,12 @@ export default function Wallet() {
   const tx = useAsync(() => tab === "history" ? api<{ items: Tx[] }>("/wallet/transactions") : Promise.resolve({ items: [] as Tx[] }), [tab]);
   const pays = useAsync(() => tab === "payments" ? api<{ items: Pay[] }>("/wallet/payments") : Promise.resolve({ items: [] as Pay[] }), [tab]);
   const [buying, setBuying] = useState<string | null>(null);
+  // الرصيد يُضاف فقط بعد تأكيد الخادم عبر Webhook؛ نعيد التحميل بضع مرات بعد العودة من صفحة الدفع
+  useEffect(() => {
+    if (params.get("payment") !== "success") return;
+    const ids = [3000, 8000, 15000, 30000].map((ms) => setTimeout(() => { wallet.reload(); pays.reload(); }, ms));
+    return () => ids.forEach(clearTimeout);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [err, setErr] = useState<string | null>(null);
 
   const buy = async (p: Pkg) => {
@@ -65,6 +71,7 @@ export default function Wallet() {
                 </div>
               ))}</div>
             )}
+            <p className="xs faint" data-testid="wallet-secure"><Icon name="shield" size={12} /> {t("idn.wallet.secure")}</p>
             <p className="xs faint">{t("wallet.storeOnly")}</p>
           </div>
         )}</Async>

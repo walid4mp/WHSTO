@@ -92,9 +92,16 @@ describe("تغيير صورة البروفايل والجنس", () => {
     const patched = await api("PATCH", "/me/profile", { token: u.token, body: { avatarMediaId: m.body.media.id } });
     expect(patched.status).toBe(200);
     expect(patched.body.profile.avatarUrl).not.toContain("/static/avatars/");
+    // صورة المستخدم الخاصة لا تُستبدل عند تغيير الجنس
+    const me1 = await api("GET", "/auth/me", { token: u.token });
+    expect(me1.body.user.avatarAssetId).toBeNull();
+    const g = await api("PATCH", "/me/gender", { token: u.token, body: { gender: "female" } });
+    expect(g.status).toBe(200);
+    expect(g.body.user.avatarUrl).toBe(patched.body.profile.avatarUrl);
     const del = await api("DELETE", "/me/avatar", { token: u.token });
-    expect(del.body.user.avatarUrl).toBe(rnd.body.user.avatarUrl);
-    expect(del.body.user.avatarUrl).toContain("/static/avatars/");
+    // الحذف يعيد صورة WHSTO مطابقة للجنس الحالي (أنثى بعد التعديل)
+    expect(del.body.user.avatarUrl).toContain("/static/avatars/f/");
+    expect(del.body.user.avatarAssetId).toBeTruthy();
     expect(def).toContain("/static/avatars/m/");
   });
 

@@ -6,8 +6,8 @@ import { useI18n } from "../lib/i18n";
 import { fmtDate, fmtMoney, fmtNum } from "../lib/format";
 import { Async, Field, Modal, useAsync, useToast } from "../components/ui";
 import { Icon } from "../components/Icon";
+import CreatorApply from "../components/CreatorApply";
 
-type Check = { value: number | boolean; required: number | boolean; ok: boolean };
 type Dash = {
   creator: { status: string; category: string; subscriptionPriceCoins: number | null; kycStatus: string; payoutEligible: boolean } | null;
   periodDays: number; followersGained: Array<{ day: string; n: number }>;
@@ -20,38 +20,19 @@ type Dash = {
 
 export default function Creator() {
   const { t, locale } = useI18n();
-  const toast = useToast();
   const [days, setDays] = useState(28);
   const dash = useAsync(() => api<Dash>("/creator/dashboard", { query: { days: String(days) } }), [days]);
-  const elig = useAsync(() => api<{ eligible: boolean; checks: Record<string, Check> }>("/creator/eligibility"), []);
-  const [category, setCategory] = useState("");
   const [payout, setPayout] = useState(false);
-  const apply = async () => {
-    if (category.trim().length < 2) return toast(t("common.required"));
-    try { await api("/creator/apply", { body: { category: category.trim() } }); dash.reload(); } catch (x) { toast(errorText(x, t)); }
-  };
+
   const sum = (arr: Array<Record<string, unknown>>, k: string) => arr.reduce((a, r) => a + Number(r[k] ?? 0), 0);
   return (
     <main className="page page-wide">
-      <div className="page-head"><h1 className="h2">{t("creator.title")}</h1>
+      <div className="page-head"><h1 className="h2">{t("idn.creator.studio")}</h1>
         <div className="row">{[7, 28, 90].map((d) => <button key={d} className={`chip ${days === d ? "active" : ""}`} onClick={() => setDays(d)}>{d} {t("creator.days")}</button>)}</div>
       </div>
       <Async s={dash}>{(d) => (
         <div className="stack">
-          {!d.creator && (
-            <div className="card stack">
-              <h2 className="h3">{t("creator.eligibility")}</h2>
-              <Async s={elig}>{(e) => (
-                <div className="stack-1">
-                  {Object.entries(e.checks).map(([k, c]) => (
-                    <div key={k} className="row between small"><span className="row"><Icon name={c.ok ? "check" : "x"} size={16} /> {t(`creator.checks.${k}`)}</span><span className={c.ok ? "" : "muted"}>{typeof c.value === "boolean" ? (c.value ? t("common.yes") : t("common.no")) : `${fmtNum(c.value, locale)} / ${typeof c.required === "number" ? fmtNum(c.required, locale) : ""}`}</span></div>
-                  ))}
-                  <div className={`alert ${e.eligible ? "alert-success" : "alert-info"}`}>{e.eligible ? t("creator.eligible") : t("creator.notEligible")}</div>
-                  {e.eligible && <div className="row"><input className="input grow" maxLength={40} placeholder={t("creator.category")} value={category} onChange={(x) => setCategory(x.target.value)} /><button className="btn btn-primary" onClick={apply}>{t("creator.apply")}</button></div>}
-                </div>
-              )}</Async>
-            </div>
-          )}
+          {(!d.creator || d.creator.status !== "active") && <CreatorApply onChanged={dash.reload} />}
           <div className="grid-3">
             <div className="stat"><div className="l">{t("creator.followersGained")}</div><div className="v">{fmtNum(sum(d.followersGained, "n"), locale)}</div></div>
             <div className="stat"><div className="l">{t("creator.views")}</div><div className="v">{fmtNum(d.content.views, locale)}</div></div>

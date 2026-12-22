@@ -6,6 +6,7 @@ import { api } from "../lib/api";
 import Feed from "../components/Feed";
 import { Async, Empty, Tabs, UserLine, useAsync } from "../components/ui";
 import { Icon } from "../components/Icon";
+import { PeopleYouMayKnow } from "../components/Identity";
 
 export default function Explore() {
   const { t } = useI18n();
@@ -17,7 +18,6 @@ export default function Explore() {
   useEffect(() => { const h = setTimeout(() => setSp(q.trim() ? { q: q.trim() } : {}, { replace: true }), 350); return () => clearTimeout(h); }, [q]); // eslint-disable-line react-hooks/exhaustive-deps
   const people = useAsync(() => (term && tab === "people" ? api<{ items: any[] }>("/search/users", { query: { q: term } }) : Promise.resolve({ items: [] })), [term, tab]);
   const tags = useAsync(() => api<{ items: Array<{ tag: string; recent: number }> }>("/hashtags/trending"), []);
-  const sugg = useAsync(() => (user ? api<{ items: any[] }>("/suggestions/users") : Promise.resolve({ items: [] })), [user?.id]);
   return (
     <main className="page">
       <div className="row" style={{ position: "relative", marginBottom: 16 }}>
@@ -31,8 +31,7 @@ export default function Explore() {
       </>) : (<>
         <h2 className="h3" style={{ marginBottom: 12 }}>{t("explore.trendingTags")}</h2>
         <Async s={tags}>{(d) => d.items.length ? <div className="row wrap" style={{ marginBottom: 24 }}>{d.items.map((h) => <Link key={h.tag} to={`/tag/${encodeURIComponent(h.tag)}`} className="chip" style={{ display: "inline-flex", alignItems: "center" }}>#{h.tag}</Link>)}</div> : <Empty icon="hash" title={t("common.empty")} />}</Async>
-        {user && <><h2 className="h3" style={{ margin: "8px 0 12px" }}>{t("explore.suggested")}</h2>
-          <Async s={sugg}>{(d) => d.items.length ? <div className="stack">{d.items.map((u) => <div key={u.id} className="card row"><UserLine u={u} sub={u.reason === "followed_by_people_you_follow" || u.reason === "popular" ? t(`explore.reasons.${u.reason}`) : undefined} /></div>)}</div> : <Empty icon="users" title={t("common.empty")} />}</Async></>}
+        {user && <PeopleYouMayKnow />}
       </>)}
     </main>
   );
