@@ -1,6 +1,7 @@
 /** محركات ألعاب يتحكم بها الخادم بالكامل (مضادة للغش: العميل يرسل الحركة فقط) */
 import { chess } from "./chess.js";
 import { domino } from "./domino.js";
+import { ludo } from "./ludo.js";
 import { quiz, reflex } from "./party-games.js";
 
 export type Board = (number | null)[];
@@ -46,6 +47,7 @@ export const engines = {
   },
   chess,
   domino,
+  ludo,
   quiz,
   reflex,
 };
@@ -60,6 +62,7 @@ export const ENGINE_META: Record<keyof typeof engines, EngineMeta> = {
   connect4: duel,
   chess: duel,
   domino: { modes: ["1v1", "2v2"], seats: { "1v1": [2, 2], "2v2": [4, 4] }, simultaneous: false, teams: true, ai: true, solo: false },
+  ludo: { modes: ["ffa", "2v2"], seats: { ffa: [2, 4], "2v2": [4, 4] }, simultaneous: false, teams: true, ai: true, solo: false },
   quiz: party,
   reflex: party,
 };
@@ -68,10 +71,10 @@ export const ENGINE_META: Record<keyof typeof engines, EngineMeta> = {
 export interface BaseState { turn: number; winnerSeat: number | null; draw: boolean; winners?: number[] | null; reason?: string | null; out?: number[] }
 export interface MoveInput {
   cell?: number; column?: number; from?: string; to?: string; promotion?: string;
-  action?: "play" | "draw" | "pass" | "answer" | "submit"; tile?: number[]; side?: "left" | "right"; choice?: number; rounds?: number[];
+  action?: "play" | "draw" | "pass" | "answer" | "submit" | "roll" | "move"; token?: number; tile?: number[]; side?: "left" | "right"; choice?: number; rounds?: number[];
 }
 interface Engine {
-  init(o?: { players?: number }): BaseState;
+  init(o?: { players?: number; mode?: string }): BaseState;
   move(s: BaseState, seat: number, m: MoveInput): BaseState;
   redact?(s: BaseState, seat: number | null): unknown;
   tick?(s: BaseState, now: number): BaseState | null;
@@ -95,8 +98,8 @@ export const defaultMode = (slug: string): GameMode => metaFor(slug)?.modes[0] ?
 /** الفريق في النمط الثنائي: المقاعد الزوجية ضد الفردية (الشريكان متقابلان) */
 export const teamOf = (mode: string, seat: number): number | null => (mode === "2v2" ? seat % 2 : null);
 
-export function initState(slug: string, players: number): BaseState {
-  return engineFor(slug).init({ players });
+export function initState(slug: string, players: number, mode?: string): BaseState {
+  return engineFor(slug).init({ players, mode });
 }
 
 /** هل الحالة من نوع محرك هذه اللعبة؟ (جلسات ردّة الفعل الفردية القديمة تخزن { score } فقط) */
@@ -123,10 +126,10 @@ export function resultOf(slug: string, mode: string, state: BaseState): { done: 
   return { done: false, winners: [], draw: false };
 }
 
-/** انسحاب مقعد (أو انتهاء مهلة غيابه): المتزامنة تُخرجه فقط؛ بالأدوار يفوز الخصم (الفريق الآخر في الثنائي) */
+/** انسحاب مقعد (أو انتهاء مهلة غيابه): المتزامنة واللودو تُخرجه فقط (محركها يقرر)؛ بالأدوار يفوز الخصم (الفريق الآخر في الثنائي) */
 export function forfeitState(slug: string, mode: string, players: number, state: BaseState, seat: number): BaseState {
   const e = engineFor(slug);
-  if (metaFor(slug)?.simultaneous && e.forfeit) return e.forfeit(state, seat);
+  if (e.forfeit) return e.forfeit(state, seat);
   if (resultOf(slug, mode, state).done) return state;
   const winners = mode === "2v2" ? [...Array(players).keys()].filter((x) => x % 2 !== seat % 2) : [...Array(players).keys()].filter((x) => x !== seat);
   return { ...state, winnerSeat: winners[0] ?? null, winners, reason: "forfeit" };

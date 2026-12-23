@@ -50,7 +50,7 @@ export async function createMatch(o: {
   const run = async (t: DBOrTx) => {
     const [s] = await t.insert(GS).values({
       gameId: g.id, hostId: o.hostId, voiceRoomId: o.voiceRoomId ?? null, roomId: o.roomId ?? null, mode, kind: o.kind, aiSeats, rated,
-      state: initState(o.slug, seats.length) as unknown as Record<string, unknown>, status: o.start ? "playing" : "waiting", startedAt: o.start ? new Date() : null,
+      state: initState(o.slug, seats.length, mode) as unknown as Record<string, unknown>, status: o.start ? "playing" : "waiting", startedAt: o.start ? new Date() : null,
     }).returning();
     await t.insert(GP).values(humans.map((h) => ({ sessionId: s.id, userId: h.userId!, seat: h.seat, state: h.state ?? "joined", team: teamOf(mode, h.seat) })));
     await logEvent({ roomId: o.roomId, sessionId: s.id, actorId: o.hostId, type: "match_created", data: { game: o.slug, mode, kind: o.kind, seats: seats.length, ai: aiSeats } }, t);

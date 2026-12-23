@@ -16,6 +16,8 @@ import { Avatar, Button, Card, ErrorState, Loading, Notice, Row, Txt, useToast }
 import { Icon } from "../Icon";
 import { ChessBoard, type ChessView } from "./ChessBoard";
 import { DominoTable, type DominoView } from "./DominoTable";
+import { LudoBoard, type LudoView } from "./LudoBoard";
+import { LUDO_COLORS } from "../../lib/ludo-geom";
 import { Pill } from "./Pill";
 
 /** الألعاب المتزامنة: كل اللاعبين يتحركون معاً، فلا يُرسل رقم الحالة مع الحركة */
@@ -197,6 +199,7 @@ function SeatBar({ v, names }: { v: MatchView; names?: Map<string, string> }) {
     if (v.game === "quiz") return t("gr.pts", { n: st.scores?.[seat] ?? 0 });
     if (v.game === "reflex") { const r = st.results?.[seat] ?? (seat === v.mySeat ? st.mine : null); return r ? t("gr.pts", { n: r.score }) : st.submitted?.includes(seat) ? "✓" : null; }
     if (v.game === "domino" && Array.isArray(st.handCounts)) return t("games.domino.tiles", { n: st.handCounts[seat] ?? 0 });
+    if (v.game === "ludo" && Array.isArray(st.tokens)) return t("games.ludo.homeCount", { n: (st.tokens[seat] ?? []).filter((p: number) => p >= 56).length });
     if (v.game === "chess") return seat === 0 ? t("games.chess.white") : t("games.chess.black");
     if (v.game === "tictactoe") return seat === 0 ? "X" : "O";
     return null;
@@ -219,6 +222,7 @@ function SeatBar({ v, names }: { v: MatchView; names?: Map<string, string> }) {
               <Txt variant="bold" numberOfLines={1} style={{ fontSize: F.sm }}>{name}{seat === v.mySeat ? ` · ${t("gr.you")}` : ""}</Txt>
               <Row gap={0.5} style={{ flexWrap: "wrap" }}>
                 {v.game === "connect4" && <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: seat === 0 ? C.purple : C.blue }} />}
+                {v.game === "ludo" && Array.isArray(st.colors) && <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: LUDO_COLORS[st.colors[seat] ?? 0].main }} />}
                 {score ? <Txt variant="faint">{score}</Txt> : null}
                 {team !== null && <Pill tone={team === 0 ? "purple" : "blue"} text={t("gr.teamN", { n: team + 1 })} />}
                 {player?.controllerId && <Pill tone="gold" text={`${t("gr.subFor", { name: player.displayName })}${names?.get(player.controllerId) ? ` · ${names.get(player.controllerId)}` : ""}`} />}
@@ -281,6 +285,10 @@ function GameSurface({ m }: { m: MatchHandle }) {
   if (v.game === "domino") {
     const seatNames = seatsOf(v).map((s) => s.player?.displayName ?? (s.ai ? `AI ${s.seat + 1}` : ""));
     return <DominoTable state={st as DominoView} seat={v.mySeat ?? 0} spectator={v.mySeat === null} canMove={can} names={seatNames} teams={v.mode === "2v2"} onMove={(x) => void m.move(x)} />;
+  }
+  if (v.game === "ludo") {
+    const seatNames = seatsOf(v).map((s) => s.player?.displayName ?? (s.ai ? `AI ${s.seat + 1}` : ""));
+    return measure(<LudoBoard state={st as LudoView} seat={v.mySeat ?? 0} spectator={v.mySeat === null} canMove={can} names={seatNames} width={w} onMove={(x) => void m.move(x)} />);
   }
   const c4 = v.game === "connect4";
   const cols = c4 ? 7 : 3;

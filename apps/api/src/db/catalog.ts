@@ -70,6 +70,7 @@ const GAMES: Array<[string, ReturnType<typeof L>, number, number, number]> = [
   ["connect4", L("أربعة في صف", "Connect Four", "Puissance 4"), 2, 2, 0],
   ["chess", L("شطرنج", "Chess", "Échecs"), 2, 2, 0],
   ["domino", L("دومينو", "Dominoes", "Dominos"), 2, 2, 0],
+  ["ludo", L("لودو", "Ludo", "Ludo"), 2, 4, 0],
   ["reflex", L("ردّة الفعل", "Reflex", "Réflexe"), 1, 1, 50],
   ["quiz", L("اختبار سريع", "Quick Quiz", "Quiz rapide"), 1, 1, 20],
 ];

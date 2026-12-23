@@ -16,7 +16,7 @@ export type RoomDetail = Snap & { me: RoomMe | null };
 
 /** نفس التفاعلات المسموحة في الخادم (ROOM_REACTIONS) */
 export const REACTIONS = ["👏", "❤️", "😂", "🔥", "😮", "👍", "🎉", "💯"];
-export const ROOM_GAMES = ["chess", "domino", "tictactoe", "connect4"];
+export const ROOM_GAMES = ["chess", "domino", "ludo", "tictactoe", "connect4"];
 const SEAT_COUNTS = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 
 type Form = { title: string; topic: string; isPrivate: boolean; seatCount: number; seatMode: "request" | "free" };

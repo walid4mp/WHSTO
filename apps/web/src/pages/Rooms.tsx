@@ -25,7 +25,7 @@ type Detail = Snap & { me: Me | null };
 type ListItem = RoomT & { speakers: Card[] };
 
 export const REACTIONS = ["👏", "❤️", "😂", "🔥", "😮", "👍", "🎉", "💯"];
-const TURN_GAMES = ["chess", "domino", "tictactoe", "connect4"];
+const TURN_GAMES = ["chess", "domino", "ludo", "tictactoe", "connect4"];
 
 export default function RoomsList() {
   const { t, locale } = useI18n();

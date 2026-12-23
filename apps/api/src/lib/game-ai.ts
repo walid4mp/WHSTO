@@ -7,6 +7,7 @@
 import { createHash } from "node:crypto";
 import { apply as chessApply, attacked, kingSq, legalMoves, type ChessState, type Mv } from "./chess.js";
 import { domino, type DominoState, type Tile } from "./domino.js";
+import { LUDO_HOME, LUDO_LAST_MAIN, LUDO_SAFE, LUDO_TRACK, ludoAbs, ludoLegal, type LudoState } from "./ludo.js";
 import { QUIZ_BANK } from "./quiz-bank.js";
 import { QUIZ_TIME_MS, REFLEX_MIN_WAIT_MS, REFLEX_ROUNDS, type QuizState, type ReflexState } from "./party-games.js";
 import type { MoveInput } from "./game-engines.js";
@@ -255,6 +256,52 @@ function dominoMove(full: DominoState, seat: number, level: AiLevel, r: () => nu
   return { action: "play", tile: p.tile, side: p.side };
 }
 
+// ───────────────────────── لودو: تقييم كل قطعة ممكنة (النرد نفسه من الخادم) ─────────────────────────
+function ludoMove(s: LudoState, seat: number, level: AiLevel, r: () => number): MoveInput | null {
+  if (s.phase === "roll") return { action: "roll" };
+  if (s.dice === null) return null;
+  const d = s.dice;
+  const legal = ludoLegal(s, seat, d);
+  if (!legal.length) return null;
+  const color = s.colors[seat];
+  const foes = [...Array(s.n).keys()].filter((o) => o !== seat && !(s.teams && o % 2 === seat % 2) && !s.out.includes(o));
+  // عدد قطع الخصوم التي تبعد 1..6 خانات خلف خانة مطلقة (يمكنها أكلها في الدور القادم)
+  const threat = (abs: number) => {
+    if (LUDO_SAFE.includes(abs)) return 0;
+    let n = 0;
+    for (const o of foes) for (const p of s.tokens[o]) {
+      const a = ludoAbs(s.colors[o], p);
+      if (a === null) continue;
+      const gap = (abs - a + LUDO_TRACK) % LUDO_TRACK;
+      if (gap >= 1 && gap <= 6 && p + gap <= LUDO_LAST_MAIN) n++;
+    }
+    return n;
+  };
+  const score = (t: number) => {
+    const from = s.tokens[seat][t], to = from === -1 ? 0 : from + d;
+    const abs = ludoAbs(color, to);
+    const caps = abs === null || LUDO_SAFE.includes(abs) ? 0 : foes.reduce((n, o) => n + s.tokens[o].filter((p) => ludoAbs(s.colors[o], p) === abs).length, 0);
+    let sc = caps * 100 + (to === LUDO_HOME ? 80 : 0) + (from === -1 ? 60 : 0) + (to > LUDO_LAST_MAIN && from <= LUDO_LAST_MAIN ? 40 : 0) + to * 0.5;
+    if (level === "medium") return sc + (abs !== null && LUDO_SAFE.includes(abs) ? 15 : 0);
+    // الأصعب: يتجنب الخانات المهددة ويهرب بالقطع المهددة
+    const fromAbs = ludoAbs(color, from);
+    const before = fromAbs === null ? 0 : threat(fromAbs);
+    const after = abs === null ? 0 : threat(abs);
+    sc += (abs !== null && LUDO_SAFE.includes(abs) ? 25 : 0) - after * (level === "expert" ? 45 : 30) + before * (level === "expert" ? 35 : 20);
+    if (level === "expert" && s.tokens[seat].filter((p) => p === -1).length >= 3 && from === -1) sc += 30; // لا نترك القاعدة ممتلئة
+    return sc;
+  };
+  if (level === "easy") {
+    const caps = legal.filter((t) => score(t) >= 100);
+    return { action: "move", token: caps.length && r() < 0.5 ? pick(r, caps) : pick(r, legal) };
+  }
+  const scored = legal.map((t) => ({ t, v: score(t) }));
+  const best = Math.max(...scored.map((x) => x.v));
+  // "صعب" يخطئ أحياناً حتى لا يكون آلياً تماماً
+  if (level === "hard" && r() < 0.1) return { action: "move", token: pick(r, legal) };
+  return { action: "move", token: pick(r, scored.filter((x) => x.v === best)).t };
+}
+
 // ───────────────────────── الاختبار وردّة الفعل ─────────────────────────
 const QUIZ_ACC: Record<AiLevel, number> = { easy: 0.45, medium: 0.65, hard: 0.82, expert: 0.93 };
 const QUIZ_DELAY: Record<AiLevel, [number, number]> = { easy: [6_000, 11_000], medium: [4_000, 9_000], hard: [3_000, 7_000], expert: [2_000, 5_000] };
@@ -291,6 +338,12 @@ export function aiDecide(slug: string, state: unknown, seat: number, level: AiLe
       if (s.turn !== seat || s.winnerSeat !== null || s.draw) return null;
       const m = dominoMove(s, seat, level, r);
       return m ? { move: m, at: think(700, 1_500) } : null;
+    }
+    case "ludo": {
+      const s = state as LudoState;
+      if (s.turn !== seat || s.winnerSeat !== null || s.draw) return null;
+      const m = ludoMove(s, seat, level, r);
+      return m ? { move: m, at: m.action === "roll" ? think(500, 1_000) : think(600, 1_200) } : null;
     }
     case "quiz": {
       const s = state as QuizState;

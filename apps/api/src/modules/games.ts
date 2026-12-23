@@ -238,7 +238,7 @@ export default async function gameRoutes(app: FastifyInstance) {
   const zMove = z.object({
     cell: z.number().int().optional(), column: z.number().int().optional(),
     from: z.string().regex(/^[a-h][1-8]$/).optional(), to: z.string().regex(/^[a-h][1-8]$/).optional(), promotion: z.enum(["q", "r", "b", "n"]).optional(),
-    action: z.enum(["play", "draw", "pass", "answer", "submit"]).optional(), tile: z.array(z.number().int().min(0).max(6)).length(2).optional(), side: z.enum(["left", "right"]).optional(),
+    action: z.enum(["play", "draw", "pass", "answer", "submit", "roll", "move"]).optional(), token: z.number().int().min(0).max(3).optional(), tile: z.array(z.number().int().min(0).max(6)).length(2).optional(), side: z.enum(["left", "right"]).optional(),
     choice: z.number().int().min(0).max(3).optional(), rounds: z.array(z.number().int().min(0).max(5000)).max(10).optional(),
     clientMoveId: z.string().min(6).max(64).regex(/^[A-Za-z0-9_-]+$/).optional(), seq: z.number().int().min(0).optional(),
   });
