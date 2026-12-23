@@ -42,7 +42,7 @@ export default function Login() {
   return (
     <Screen>
       <Header title={mfa ? t("auth.twofaTitle") : t("auth.loginTitle")} onBack={() => (mfa ? setMfa(null) : router.back())} />
-      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={{ padding: S(3), gap: S(2) }} keyboardShouldPersistTaps="handled">
           <Txt variant="muted">{mfa ? t("auth.twofaSub") : t("auth.loginSub")}</Txt>
           {state && <AccountState state={state.key} until={state.until} compact />}

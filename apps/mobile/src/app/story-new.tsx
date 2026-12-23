@@ -194,7 +194,7 @@ export default function NewStory() {
 
   return (
     <View style={{ flex: 1, backgroundColor: "#000", paddingTop: ins.top, direction: rtl ? "rtl" : "ltr" }} testID="story-composer">
-      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         {/* الإطار كما سيظهر للمشاهدين */}
         {/* userSelect: على الويب يمنع تحديدُ نصٍّ بعد السحب بدءَ سحبِ HTML يقطع الرسم */}
         <View style={{ alignItems: "center", paddingTop: S(1), ...(Platform.OS === "web" ? ({ userSelect: "none" } as object) : {}) }}>

@@ -61,7 +61,7 @@ function Chat() {
   };
   const fresh = () => { setCid(null); setMsgs([]); setErr(null); };
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
+    <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       <Row style={{ paddingHorizontal: S(2), justifyContent: "space-between" }}>
         <Button small kind="ghost" icon="plus" title={t("ai.newChat")} onPress={fresh} />
         <Button small kind="secondary" icon="layers" title={t("ai.history")} onPress={() => setHistory(true)} />
@@ -141,7 +141,7 @@ function Studio() {
   };
   const copy = async () => { if (out === null) return; await Clipboard.setStringAsync(out); toast(t("common.copied")); };
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
+    <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: S(2), paddingTop: 0, gap: S(1.5) }}>
         <Row gap={1} style={{ flexWrap: "wrap" }}>{TOOLS.map((k) => <Chip key={k} label={t(`ai.${k}`)} active={tool === k} onPress={() => pick(k)} />)}</Row>
         <Field label={t("ai.input")} value={input} onChangeText={setInput} multiline maxLength={5000} />

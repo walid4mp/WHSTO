@@ -253,7 +253,7 @@ export default function NewReel() {
 
   return (
     <View style={{ flex: 1, backgroundColor: "#000", paddingTop: ins.top, direction: rtl ? "rtl" : "ltr" }} testID="reel-editor">
-      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <View style={{ alignItems: "center", paddingTop: S(1), ...(Platform.OS === "web" ? ({ userSelect: "none" } as object) : {}) }}>
           <View style={{ width: frameW, height: frameH, borderRadius: R.lg, overflow: "hidden", backgroundColor: "#111" }}>
             {src ? (

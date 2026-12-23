@@ -298,7 +298,7 @@ export default function LiveScreen() {
           <Empty icon="live" title={t("live.ended")} action={<Button small kind="secondary" title={t("common.back")} onPress={() => router.back()} />} />
         </View>
       ) : (
-        <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ position: "absolute", bottom: 0, start: 0, end: 0 }}>
+        <KeyboardAvoidingView behavior="padding" style={{ position: "absolute", bottom: 0, start: 0, end: 0 }}>
           <Gradient colors={["transparent", "rgba(0,0,0,0.72)"]} horizontal={false} style={{ paddingHorizontal: S(1.5), paddingTop: S(3), paddingBottom: ins.bottom + S(1.5), gap: S(1) }}>
             {giftFeed.map((g) => (
               <View key={g.id} style={{ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(245,184,61,0.85)", borderRadius: R.pill, paddingHorizontal: S(1), paddingVertical: 3 }}>

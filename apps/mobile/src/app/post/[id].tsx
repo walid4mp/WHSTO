@@ -223,7 +223,7 @@ export default function PostPage() {
   return (
     <Screen>
       <Header title={t("feed.comments")} onBack={() => router.back()} />
-      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         {post.loading && !post.data ? <Loading /> : post.error ? <ErrorState error={post.error} onRetry={post.reload} /> : (
           <FlatList
             data={page.items}

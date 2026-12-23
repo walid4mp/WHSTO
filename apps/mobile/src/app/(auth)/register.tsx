@@ -64,7 +64,7 @@ export default function Register() {
   return (
     <Screen>
       <Header title={t("auth.registerTitle")} onBack={() => router.back()} />
-      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={{ padding: S(3), gap: S(2) }} keyboardShouldPersistTaps="handled">
           <Txt variant="muted">{t("auth.registerSub")}</Txt>
           <Tabs value={mode} onChange={setMode} items={[{ key: "email", label: t("auth.email") }, { key: "phone", label: t("auth.phone") }]} />

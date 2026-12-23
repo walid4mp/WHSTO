@@ -92,7 +92,7 @@ export default function Create() {
     <Screen>
       <Header title={t("nav.create")} />
       <Tabs value={kind} onChange={(k) => { if (k !== kind) { posts.clear(); reels.clear(); } setKind(k); setErr(null); }} items={[{ key: "post", label: t("feed.post") }, { key: "reel", label: t("nav.reels") }, { key: "poll", label: t("feed.addPoll") }]} />
-      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={{ padding: S(2), gap: S(2) }} keyboardShouldPersistTaps="handled">
           {err && <Notice text={err} />}
           <TextInput value={body} onChangeText={setBody} placeholder={t("feed.whatsNew")} placeholderTextColor={C.faint} multiline maxLength={5000} accessibilityLabel={t("feed.whatsNew")}

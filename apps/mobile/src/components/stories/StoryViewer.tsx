@@ -269,7 +269,7 @@ export function StoryViewer({ groups: initial, start, startStory, onClose, onCha
       </LinearGradient>
 
       {/* الأسفل: لصاحب القصة الإحصاءات والأبرز، وللمشاهد التفاعل والرد والهدية والمشاركة */}
-      <KeyboardAvoidingView pointerEvents="box-none" behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ position: "absolute", bottom: 0, start: 0, end: 0, opacity: hold ? 0 : 1 }}>
+      <KeyboardAvoidingView pointerEvents="box-none" behavior="padding" style={{ position: "absolute", bottom: 0, start: 0, end: 0, opacity: hold ? 0 : 1 }}>
         <LinearGradient colors={["transparent", "rgba(0,0,0,0.7)"]} style={{ paddingHorizontal: S(1.5), paddingTop: S(3), paddingBottom: ins.bottom + S(1.5), gap: S(1) }}>
           {own ? (
             <Row style={{ justifyContent: "center" }} gap={1}>

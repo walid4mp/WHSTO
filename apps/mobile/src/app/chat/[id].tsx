@@ -471,7 +471,7 @@ export default function Chat() {
           </View>
         </Pressable>
       )}
-      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }} keyboardVerticalOffset={0}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }} keyboardVerticalOffset={0}>
         <View testID="thread-body" style={{ flex: 1 }}>
           <ChatBackground value={c?.me?.background} mediaUrl={c?.me?.backgroundUrl} />
           {state === "loading" ? <Loading /> : state === "error" ? <ErrorState error={err} onRetry={() => load(null)} /> : (

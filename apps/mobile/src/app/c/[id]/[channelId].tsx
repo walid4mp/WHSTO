@@ -68,7 +68,7 @@ function ChannelChat({ channel }: { channel: Channel }) {
     catch (x) { toast(errorText(x, t)); setBody(b); } finally { setSending(false); }
   };
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
+    <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       {!!channel.topic && <Row gap={0.75} style={{ paddingHorizontal: S(2), paddingBottom: S(1) }}><Icon name={channelIcon(channel.type)} size={14} color={C.faint} /><Txt variant="faint" numberOfLines={2} style={{ flex: 1 }}>{channel.topic}</Txt></Row>}
       {state.error && items.length === 0 ? <ErrorState error={state.error} onRetry={() => load()} /> : state.loading && items.length === 0 ? <Loading /> : (
         <FlatList data={items} keyExtractor={(m) => m.id} inverted={items.length > 0} keyboardShouldPersistTaps="handled"

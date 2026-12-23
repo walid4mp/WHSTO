@@ -321,7 +321,7 @@ export function Sheet({ onClose, title, children, scroll = true }: { onClose: ()
   const { reduced } = useMotion();
   return (
     <Modal visible transparent animationType={reduced ? "fade" : "slide"} onRequestClose={onClose} statusBarTranslucent>
-      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={{ flex: 1 }}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <Pressable style={{ flex: 1, backgroundColor: C.overlay }} onPress={onClose} accessibilityLabel={t("common.close")} />
         <View style={{ direction: rtl ? "rtl" : "ltr", maxHeight: height * 0.88, backgroundColor: C.surface, borderTopLeftRadius: R.xl, borderTopRightRadius: R.xl, paddingTop: S(1), paddingBottom: ins.bottom + S(2), borderWidth: 1, borderColor: C.border }}>
           <View style={{ alignSelf: "center", width: 40, height: 4, borderRadius: 2, backgroundColor: C.surface3, marginBottom: S(0.5) }} />

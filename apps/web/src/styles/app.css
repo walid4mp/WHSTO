@@ -164,7 +164,7 @@ img, video { max-width: 100%; display: block; }
 .story-progress span i { display: block; height: 100%; background: #fff; }
 
 /* الرسائل */
-.chat { display: grid; grid-template-columns: 340px minmax(0, 1fr); height: 100vh; }
+.chat { display: grid; grid-template-columns: 340px minmax(0, 1fr); height: 100vh; height: 100dvh; }
 .chat-list { border-inline-end: 1px solid var(--border); overflow-y: auto; }
 .chat-item { display: flex; gap: 12px; padding: 12px var(--s2); align-items: center; cursor: pointer; }
 .chat-item:hover, .chat-item.active { background: var(--surface); }
@@ -178,7 +178,10 @@ img, video { max-width: 100%; display: block; }
 .composer { display: flex; gap: var(--s1); padding: 12px var(--s2); border-top: 1px solid var(--border); align-items: flex-end; }
 .composer .textarea { min-height: 44px; max-height: 160px; border-radius: 22px; padding: 10px 16px; }
 @media (max-width: 900px) {
-  .chat { grid-template-columns: minmax(0, 1fr); height: calc(100vh - 56px - 64px); }
+  .chat { grid-template-columns: minmax(0, 1fr); height: calc(100vh - 56px - 64px); height: calc(100dvh - 56px - 64px - env(safe-area-inset-bottom)); }
+  /* لوحة المفاتيح مفتوحة في المحادثة: نخفي الشريط السفلي ونعطي مساحته للمحادثة حتى يبقى مربع الكتابة ظاهراً */
+  body:has(.composer textarea:focus) .bottomnav { display: none; }
+  body:has(.composer textarea:focus) .chat { height: calc(100dvh - 56px); }
   .thread, .chat-list { min-width: 0; }
   .thread-head { gap: 6px; padding-inline: 8px; }
   .pinned-bar { box-sizing: border-box; }
