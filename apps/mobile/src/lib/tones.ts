@@ -6,6 +6,7 @@
 import { Platform, Vibration } from "react-native";
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from "expo-audio";
 import { api } from "./api";
+import { store } from "./storage";
 
 export const RINGTONES = ["whsto", "classic", "chime", "pulse", "silent"] as const;
 export const MESSAGE_TONES = ["pop", "ding", "bubble", "none"] as const;
@@ -26,6 +27,12 @@ const FILES: Record<string, number> = {
   "call-end": require("../../assets/sounds/call-end.mp3"),
   "call-busy": require("../../assets/sounds/call-busy.mp3"),
   "call-connect": require("../../assets/sounds/call-connect.mp3"),
+  "game-tile": require("../../assets/sounds/game-tile.mp3"),
+  "game-draw": require("../../assets/sounds/game-draw.mp3"),
+  "game-dice": require("../../assets/sounds/game-dice.mp3"),
+  "game-step": require("../../assets/sounds/game-step.mp3"),
+  "game-capture": require("../../assets/sounds/game-capture.mp3"),
+  "game-home": require("../../assets/sounds/game-home.mp3"),
 };
 /* eslint-enable @typescript-eslint/no-require-imports */
 
@@ -88,4 +95,16 @@ export function playMessageTone(tone?: MessageTone | null) {
   if (t === "none") return;
   vib(60);
   playSound(`msg-${t}`, { volume: 0.7 });
+}
+
+/** أصوات الألعاب (وضع قطعة، سحب، نرد، خطوة، أسر، وصول): قابلة للكتم من الطاولة، والاختيار محفوظ على الجهاز */
+export type GameSound = "tile" | "draw" | "dice" | "step" | "capture" | "home";
+let gameMuted = false;
+void store.get("whsto.gameMuted").then((v) => { gameMuted = v === "1"; }, () => {});
+export const gameSoundMuted = () => gameMuted;
+export function setGameSoundMuted(m: boolean) { gameMuted = m; void store.set("whsto.gameMuted", m ? "1" : "0").catch(() => {}); }
+export function playGameSound(k: GameSound) {
+  if (gameMuted) return;
+  if (k === "capture" || k === "home") vib(k === "capture" ? 40 : [0, 30, 60, 30]);
+  playSound(`game-${k}`, { volume: k === "step" ? 0.55 : 0.8 });
 }

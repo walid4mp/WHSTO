@@ -67,3 +67,13 @@ export function playMessageTone(tone?: MessageTone | null) {
   vibrate(80);
   playSound(`msg-${t}`, { volume: 0.7 });
 }
+
+/** أصوات الألعاب (وضع قطعة، سحب، نرد، خطوة، أسر، وصول): قابلة للكتم من الطاولة، والاختيار محفوظ في المتصفح */
+export type GameSound = "tile" | "draw" | "dice" | "step" | "capture" | "home";
+const GM = "whsto.gameMuted";
+export const gameSoundMuted = () => { try { return localStorage.getItem(GM) === "1"; } catch { return false; } };
+export function setGameSoundMuted(m: boolean) { try { localStorage.setItem(GM, m ? "1" : "0"); } catch { /* تخزين معطل */ } }
+export function playGameSound(k: GameSound) {
+  if (gameSoundMuted()) return;
+  playSound(`game-${k}`, { volume: k === "step" ? 0.55 : 0.8 });
+}

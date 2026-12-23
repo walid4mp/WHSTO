@@ -67,3 +67,29 @@ write(f"{out}/call-busy.mp3", b, 0.45)
 b = np.zeros(int(SR * 0.6))                       # connect: نغمة اتصال صاعدة
 place(b, soft(N(72), 0.35, 0.005, 0.12), 0); place(b, soft(N(79), 0.45, 0.005, 0.18), 0.12)
 write(f"{out}/call-connect.mp3", b, 0.6)
+
+# --- أصوات الألعاب: نقرات خشب/عاج قصيرة ونرد يتدحرج (مولدة رياضياً أيضاً) ---
+rng = np.random.default_rng(7)
+def click(f=2200, d=0.07, body=420, q=0.012):
+    # نقرة صلبة: ضجيج مرشح قصير + رنين جسم القطعة
+    x = t(d); n = rng.standard_normal(len(x)) * np.exp(-x / 0.004)
+    tone = np.sin(2 * np.pi * f * x) * np.exp(-x / q) * 0.6 + np.sin(2 * np.pi * body * x) * np.exp(-x / 0.03) * 0.8
+    return (n * 0.5 + tone) * np.minimum(1, x / 0.0005)
+b = np.zeros(int(SR * 0.22)); place(b, click(2600, 0.12, 380), 0); place(b, click(3100, 0.06, 520) * 0.35, 0.045)
+write(f"{out}/game-tile.mp3", reverb(b, 0.12))                       # وضع قطعة دومينو على الطاولة
+b = np.zeros(int(SR * 0.3))
+for i in range(3): place(b, click(1800 + i * 300, 0.05, 300) * (0.5 - i * 0.1), i * 0.06)
+write(f"{out}/game-draw.mp3", b, 0.7)                                 # سحب قطعة من المخزون
+b = np.zeros(int(SR * 0.75)); at = 0.0                                # نرد يتدحرج ثم يستقر
+for i in range(9):
+    place(b, click(2400 + rng.integers(-500, 500), 0.05, 260 + rng.integers(0, 200)) * (0.9 - i * 0.07), at); at += 0.035 + i * 0.012
+write(f"{out}/game-dice.mp3", reverb(b, 0.1))
+b = np.zeros(int(SR * 0.14)); place(b, click(1500, 0.1, 600, 0.008), 0)
+write(f"{out}/game-step.mp3", b, 0.6)                                 # خطوة قطعة لودو
+b = np.zeros(int(SR * 0.5)); x = t(0.35)                              # أسر قطعة: ضربة + انزلاق نازل
+place(b, click(1200, 0.12, 200), 0)
+place(b, np.sin(2 * np.pi * np.cumsum(np.linspace(900, 250, len(x))) / SR) * np.exp(-x / 0.12) * 0.6, 0.04)
+write(f"{out}/game-capture.mp3", reverb(b, 0.15))
+b = np.zeros(int(SR * 0.9))                                           # وصول قطعة إلى البيت: أجراس صاعدة
+for i, n in enumerate([79, 83, 86, 91]): place(b, bell(N(n), 0.6) * 0.5, i * 0.08)
+write(f"{out}/game-home.mp3", reverb(b, 0.25))
