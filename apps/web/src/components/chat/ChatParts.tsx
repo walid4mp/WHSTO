@@ -33,7 +33,7 @@ export function Ticks({ m, readers }: { m: Msg; readers: Array<string | null> })
   return <span className={`ticks ${read ? "read" : ""}`} title={read ? t("chat.read") : t("chat.sent")} aria-label={read ? t("chat.read") : t("chat.sent")} data-testid={read ? "tick-read" : "tick-sent"}><Icon name={read ? "check-double" : "check"} size={14} /></span>;
 }
 
-export type MenuAction = "reply" | "thread" | "bookmark" | "copy" | "edit" | "pin" | "forward" | "deleteMe" | "deleteAll";
+export type MenuAction = "reply" | "thread" | "bookmark" | "copy" | "edit" | "pin" | "forward" | "select" | "info" | "report" | "deleteMe" | "deleteAll";
 /** قائمة الرسالة: تفاعلات سريعة + إجراءات، تُفتح بالنقر بزر الفأرة الأيمن أو الضغط المطوّل أو زر ⋯ */
 export function MessageMenu({ m, x, y, canEdit, onReact, onAction, onClose }: { m: Msg; x: number; y: number; canEdit: boolean; onReact: (e: string) => void; onAction: (a: MenuAction) => void; onClose: () => void }) {
   const { t } = useI18n();
@@ -41,21 +41,33 @@ export function MessageMenu({ m, x, y, canEdit, onReact, onAction, onClose }: { 
   const [pos, setPos] = useState({ left: x, top: y });
   useEffect(() => {
     const el = ref.current;
-    if (el) { const r = el.getBoundingClientRect(); setPos({ left: Math.max(8, Math.min(x, window.innerWidth - r.width - 8)), top: Math.max(8, Math.min(y, window.innerHeight - r.height - 8)) }); el.querySelector<HTMLButtonElement>("button")?.focus(); }
+    if (el) { const r = { width: el.offsetWidth, height: el.offsetHeight }; /* الحجم دون تحويل حركة الفتح */ setPos({ left: Math.max(8, Math.min(x, window.innerWidth - r.width - 8)), top: Math.max(8, Math.min(y, window.innerHeight - r.height - 8)) }); el.querySelector<HTMLButtonElement>("button")?.focus(); }
     const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
   }, [x, y, onClose]);
-  const items: Array<[MenuAction, string, string, boolean?]> = [
-    ["reply", "reply", t("chat.reply")],
-    ...(!m.ephemeral && !m.threadRootId && m.kind !== "call" ? [["thread", "chat", m.thread?.count ? t("tools.viewThread") : t("tools.replyThread")] as [MenuAction, string, string]] : []),
-    ...(!m.ephemeral && m.kind !== "call" ? [["bookmark", "bookmark", m.bookmarked ? t("tools.unbookmark") : t("tools.bookmark")] as [MenuAction, string, string]] : []),
-    ...(m.body ? [["copy", "copy", t("chat.copy")] as [MenuAction, string, string]] : []),
-    ...(canEdit ? [["edit", "edit", t("chat.edit")] as [MenuAction, string, string]] : []),
-    ["pin", "pin", m.pinned ? t("chat.unpin") : t("chat.pin")],
-    ...(m.kind !== "system" && m.kind !== "gift" && !m.ephemeral && !(m.kind === "location" && m.location?.live) ? [["forward", "forward", t("chat.forward")] as [MenuAction, string, string]] : []),
-    ["deleteMe", "trash", t("chat.deleteMe")],
-    ...(m.mine ? [["deleteAll", "trash", t("chat.deleteAll"), true] as [MenuAction, string, string, boolean]] : []),
+  type It = [MenuAction, string, string, boolean?];
+  const canFwd = m.kind !== "system" && m.kind !== "gift" && m.kind !== "poll" && !m.ephemeral && !(m.kind === "location" && m.location?.live);
+  // ثلاث مجموعات: إجراءات سريعة، تنظيم، ثم إجراءات حساسة (إبلاغ/حذف) منفصلة بفاصل
+  const groups: It[][] = [
+    [
+      ["reply", "reply", t("chat.reply")],
+      ...(m.body ? [["copy", "copy", t("chat.copy")] as It] : []),
+      ...(canFwd ? [["forward", "forward", t("chat.forward")] as It] : []),
+      ...(canEdit ? [["edit", "edit", t("chat.edit")] as It] : []),
+    ],
+    [
+      ...(!m.ephemeral && !m.threadRootId && m.kind !== "call" ? [["thread", "chat", m.thread?.count ? t("tools.viewThread") : t("tools.replyThread")] as It] : []),
+      ["pin", "pin", m.pinned ? t("chat.unpin") : t("chat.pin")],
+      ...(!m.ephemeral && m.kind !== "call" ? [["bookmark", "bookmark", m.bookmarked ? t("tools.unbookmark") : t("tools.bookmark")] as It] : []),
+      ["select", "check", t("cmp.select")],
+      ["info", "info", t("cmp.info")],
+    ],
+    [
+      ...(!m.mine ? [["report", "flag", t("cmp.report"), true] as It] : []),
+      ["deleteMe", "trash", t("chat.deleteMe"), true],
+      ...(m.mine ? [["deleteAll", "trash", t("chat.deleteAll"), true] as It] : []),
+    ],
   ];
   return (
     <div className="msg-menu-backdrop" onClick={onClose} onContextMenu={(e) => { e.preventDefault(); onClose(); }}>
@@ -63,8 +75,12 @@ export function MessageMenu({ m, x, y, canEdit, onReact, onAction, onClose }: { 
         <div className="msg-menu-reacts" role="group" aria-label={t("chat.react")}>
           {QUICK_REACTIONS.map((e) => <button key={e} type="button" onClick={() => { onReact(e); onClose(); }} aria-label={e} data-testid={`react-${e}`}>{e}</button>)}
         </div>
-        {items.map(([a, icon, label, danger]) => (
-          <button key={a} type="button" role="menuitem" className={danger ? "danger" : ""} onClick={() => { onAction(a); onClose(); }} data-testid={`menu-${a}`}><Icon name={icon} size={18} /> {label}</button>
+        {groups.filter((g) => g.length).map((g, gi) => (
+          <div key={gi} className="msg-menu-group" role="group">
+            {g.map(([a, icon, label, danger]) => (
+              <button key={a} type="button" role="menuitem" className={danger ? "danger" : ""} onClick={() => { onAction(a); onClose(); }} data-testid={`menu-${a}`}><Icon name={icon} size={18} /> {label}</button>
+            ))}
+          </div>
         ))}
       </div>
     </div>
@@ -72,7 +88,7 @@ export function MessageMenu({ m, x, y, canEdit, onReact, onAction, onClose }: { 
 }
 
 /** إعادة توجيه رسالة إلى حتى 5 محادثات */
-export function ForwardModal({ messageId, onClose }: { messageId: string; onClose: () => void }) {
+export function ForwardModal({ messageIds, onClose, onDone }: { messageIds: string[]; onClose: () => void; onDone?: () => void }) {
   const { t } = useI18n();
   const toast = useToast();
   const list = useAsync(() => api<{ items: Conv[] }>("/conversations"), []);
@@ -80,7 +96,8 @@ export function ForwardModal({ messageId, onClose }: { messageId: string; onClos
   const [busy, setBusy] = useState(false);
   const go = async () => {
     setBusy(true);
-    try { await api(`/messages/${messageId}/forward`, { body: { conversationIds: sel } }); toast(t("chat.forwarded")); onClose(); }
+    // عدة رسائل محددة: تُرسل بترتيبها الأصلي، واحدة تلو الأخرى
+    try { for (const mid of messageIds) await api(`/messages/${mid}/forward`, { body: { conversationIds: sel } }); toast(t("chat.forwarded")); onDone?.(); onClose(); }
     catch (e) { toast(errorText(e, t)); } finally { setBusy(false); }
   };
   return (

@@ -405,7 +405,10 @@ export default async function gameRoutes(app: FastifyInstance) {
     const uid = me(req).id;
     const packs = await db.execute(sql`SELECT p.* FROM sticker_packs p WHERE p.status = 'published' AND ((NOT p.is_premium AND p.price_coins = 0) OR p.id IN (SELECT pack_id FROM user_sticker_packs WHERE user_id = ${uid})) ORDER BY p.sort`);
     const recent = await db.select({ s: ST, u: schema.stickerUsage }).from(schema.stickerUsage).innerJoin(ST, eq(ST.id, schema.stickerUsage.stickerId)).where(eq(schema.stickerUsage.userId, uid)).orderBy(desc(schema.stickerUsage.lastUsedAt)).limit(30);
-    return { packs: packs.rows, recent: recent.map((r) => r.s), favorites: recent.filter((r) => r.u.favorite).map((r) => r.s) };
+    // عناصر كل حزمة متاحة للمستخدم، ليعرضها منتقي الملصقات في المحادثة دون طلب لكل حزمة
+    const packIds = (packs.rows as Array<{ id: string }>).map((p) => p.id);
+    const items = packIds.length ? await db.select().from(ST).where(inArray(ST.packId, packIds)).orderBy(asc(ST.position)) : [];
+    return { packs: (packs.rows as Array<{ id: string }>).map((p) => ({ ...p, stickers: items.filter((s) => s.packId === p.id) })), recent: recent.map((r) => r.s), favorites: recent.filter((r) => r.u.favorite).map((r) => r.s) };
   });
   /** يتحقق أن المستخدم يملك الملصق — يُستخدم من الرسائل والتعليقات والقصص */
   app.post("/stickers/:id/use", { preHandler: requireAuth }, async (req) => {

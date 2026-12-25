@@ -65,6 +65,11 @@ const schema = z.object({
   EXPO_ACCESS_TOKEN: z.string().optional(),
   EXPO_PUSH_URL: z.string().url().optional(),
   GEMINI_API_KEY: z.string().optional(),
+  /** بحث GIF في المحادثات: يكفي أحدهما؛ دون مفتاح يُخفى زر GIF ولا يُعرض زر وهمي */
+  GIPHY_API_KEY: z.string().optional(),
+  TENOR_API_KEY: z.string().optional(),
+  /** للاختبار فقط: عنوان بديل لمزود GIF */
+  GIF_API_BASE: z.string().url().optional(),
   GEMINI_MODEL: z.string().optional(),
   AI_PROVIDER: z.enum(["gemini", "anthropic"]).optional(),
   ANTHROPIC_API_KEY: z.string().optional(),

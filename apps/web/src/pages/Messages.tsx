@@ -22,7 +22,8 @@ import { ChatSettings, ForwardModal, MessageMenu, Reactions, Ticks, type MenuAct
 import { LiveMapSheet, LocationBubble, LocationSheet } from "../components/chat/Location";
 import { ThreadChip, ThreadSheet, msgText } from "../components/chat/Threads";
 import { ChatLockSection, DraftBanner, DraftSheet, LockScreen, NotesSheet, startDraft, type DraftStatus } from "../components/chat/Collab";
-import { PollBubble, PollSheet, ScheduleSheet, ScheduledListSheet, ToolsSheet, type Poll, type Scheduled } from "../components/chat/Tools";
+import { AttachMenu, ExpressionPanel, HeaderMenu, MessageInfoSheet, ReportSheet, type AttachItem } from "../components/chat/Composer";
+import { PollBubble, PollSheet, ScheduleSheet, ScheduledListSheet, type Poll, type Scheduled } from "../components/chat/Tools";
 import { activeHere, onLiveSharesChange, resumeLocal, stopLocal, stopShare } from "../lib/liveShare";
 import { EphemeralBubble, MessageOptionsSheet, NO_OPTS, OptsChip, TtlBadge, hasOpts, optsPayload, type MsgOpts } from "../components/chat/Ephemeral";
 import { StoryThumb } from "../components/stories/Highlights";
@@ -164,7 +165,20 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
   const [replyTo, setReplyTo] = useState<Msg | null>(null);
   const [editing, setEditing] = useState<Msg | null>(null);
   const [menu, setMenu] = useState<{ m: Msg; x: number; y: number } | null>(null);
-  const [forward, setForward] = useState<string | null>(null);
+  const [forward, setForward] = useState<string[] | null>(null);
+  // أزرار شريط الكتابة والقوائم الجديدة
+  const [attachOpen, setAttachOpen] = useState(false);
+  const [exprOpen, setExprOpen] = useState(false);
+  const [headMenu, setHeadMenu] = useState(false);
+  const [infoOf, setInfoOf] = useState<Msg | null>(null);
+  const [reportOf, setReportOf] = useState<Msg | null>(null);
+  // وضع التحديد: معرّفات الرسائل المحددة (null = غير مفعّل)
+  const [selected, setSelected] = useState<string[] | null>(null);
+  const [caps, setCaps] = useState<{ gif: boolean; gifProvider: string | null }>({ gif: false, gifProvider: null });
+  useEffect(() => { api<{ gif: boolean; gifProvider: string | null }>("/chat/capabilities").then(setCaps, () => {}); }, []);
+  useEffect(() => { setSelected(null); }, [id]);
+  const camera = useRef<HTMLInputElement>(null);
+  const anyFile = useRef<HTMLInputElement>(null);
   const [settings, setSettings] = useState(false);
   const [pinnedMsg, setPinnedMsg] = useState<Msg | null>(null);
   const [search, setSearch] = useState<{ q: string; items: Msg[] | null; type?: string } | null>(null);
@@ -177,7 +191,6 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
   const press = useRef<number | null>(null);
   const fx = useFx();
   const [giftOpen, setGiftOpen] = useState(false);
-  const [toolsOpen, setToolsOpen] = useState(false);
   const [pollOpen, setPollOpen] = useState(false);
   const [sched, setSched] = useState<{ edit?: Scheduled } | null>(null);
   const [schedList, setSchedList] = useState(false);
@@ -352,7 +365,10 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
     else if (a === "copy") { try { await navigator.clipboard.writeText(m.body ?? ""); toast(t("chat.copied")); } catch { /* */ } }
     else if (a === "edit") { setEditing(m); setReplyTo(null); setText(m.body ?? ""); setTimeout(() => input.current?.focus(), 0); }
     else if (a === "pin") { try { await api(`/messages/${m.id}/pin`, { body: { pinned: !m.pinned } }); } catch (e) { toast(errorText(e, t)); } }
-    else if (a === "forward") setForward(m.id);
+    else if (a === "forward") setForward([m.id]);
+    else if (a === "select") setSelected([m.id]);
+    else if (a === "info") setInfoOf(m);
+    else if (a === "report") setReportOf(m);
     else if (a === "deleteMe") void del(m, "me");
     else if (a === "deleteAll") void del(m, "everyone");
   };
@@ -384,23 +400,58 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
   const readers = others.map((m: any) => readAt[m.id] ?? null);
   const bg = chatBgStyle(c?.me?.background, c?.me?.backgroundUrl);
   const openGift = () => { if (others.length === 1) setGiftTo(others[0]); else setGiftOpen(true); };
-  const openMenu = (m: Msg, x: number, y: number) => { if (!m.deleted && m.kind !== "system") setMenu({ m, x, y }); };
+  const openMenu = (m: Msg, x: number, y: number) => { if (selected) return; if (!m.deleted && m.kind !== "system") setMenu({ m, x, y }); };
+  const toggleSel = (mid: string) => setSelected((s) => (s ? (s.includes(mid) ? s.filter((x) => x !== mid) : [...s, mid]) : s));
+  const selMsgs = selected ? msgs.filter((m) => selected.includes(m.id)) : [];
+  const fwdable = (m: Msg) => !m.deleted && m.kind !== "system" && m.kind !== "gift" && m.kind !== "poll" && !m.ephemeral && !(m.kind === "location" && m.location?.live);
+  const copySel = async () => { try { await navigator.clipboard.writeText(selMsgs.filter((m) => m.body).map((m) => m.body).join("\n")); toast(t("chat.copied")); setSelected(null); } catch { /* */ } };
+  const deleteSel = async () => {
+    for (const m of selMsgs) { try { await api(`/messages/${m.id}`, { method: "DELETE", query: { for: "me" } }); } catch (e) { toast(errorText(e, t)); return; } }
+    setMsgs((x) => x.filter((y) => !selected?.includes(y.id))); setSelected(null);
+  };
+  const patchMe = async (b: Record<string, unknown>) => { try { await api(`/conversations/${id}/me`, { method: "PATCH", body: b }); conv.reload(); onRead(); } catch (e) { toast(errorText(e, t)); } };
   const canEdit = (m: Msg) => m.mine && m.kind === "text" && !m.deleted && Date.now() - new Date(m.createdAt).getTime() < 15 * 60_000;
   const voiceBusy = !!upl && upl.state !== "error";
+  // قائمة (+): كل عنصر هنا يفتح وظيفة موجودة وتعمل؛ الهدية فقط حين يوجد طرف آخر
+  const attachItems: AttachItem[] = [
+    { key: "media", icon: "image", label: t("cmp.photos"), tone: "purple", onSelect: () => file.current?.click() },
+    { key: "camera", icon: "camera", label: t("cmp.camera"), tone: "pink", onSelect: () => camera.current?.click() },
+    { key: "file", icon: "file", label: t("cmp.file"), tone: "blue", onSelect: () => anyFile.current?.click() },
+    { key: "location", icon: "location", label: t("cmp.location"), tone: "green", onSelect: () => setLocOpen(true) },
+    { key: "poll", icon: "poll", label: t("cmp.poll"), tone: "amber", onSelect: () => setPollOpen(true) },
+    ...(others.length > 0 ? [{ key: "gift", icon: "gift", label: t("cmp.gift"), tone: "gold", onSelect: openGift }] : []),
+    { key: "schedule", icon: "clock", label: t("cmp.schedule"), tone: "teal", onSelect: () => setSched({}), badge: scheduled.length || undefined },
+    { key: "options", icon: "lock", label: t("cmp.privacy"), tone: "slate", onSelect: () => setOptsOpen(true), badge: hasOpts(opts) ? 1 : undefined },
+    { key: "notes", icon: "edit", label: t("cmp.notes"), tone: "indigo", onSelect: () => setNotesOpen(true) },
+    { key: "draft", icon: "users", label: draftSt?.active ? t("tools.draftJoin") : t("cmp.draft"), tone: "cyan", onSelect: () => void openDraft(!!draftSt?.active) },
+  ];
+  const muted = !!c?.me?.mutedUntil && new Date(c.me.mutedUntil).getTime() > Date.now();
+  const headItems = [
+    { key: "info", icon: "info", label: t("cmp.chatInfo"), onSelect: () => setSettings(true) },
+    { key: "search", icon: "search", label: t("chat.searchIn"), onSelect: () => setSearch({ q: "", items: null }) },
+    { key: "select", icon: "check", label: t("cmp.selectMessages"), onSelect: () => setSelected([]) },
+    ...(scheduled.length ? [{ key: "scheduled", icon: "inbox", label: t("tools.pendingN", { n: scheduled.length }), onSelect: () => setSchedList(true) }] : []),
+    { key: "mute", icon: muted ? "bell" : "bell-off", label: muted ? t("chat.unmute") : t("chat.mute"), on: muted, onSelect: () => void patchMe({ mutedUntil: muted ? null : new Date(Date.now() + 365 * 86400_000).toISOString() }) },
+    { key: "pin", icon: "pin", label: c?.me?.pinned ? t("chat.unpinChat") : t("chat.pinChat"), on: !!c?.me?.pinned, onSelect: () => void patchMe({ pinned: !c?.me?.pinned }) },
+    { key: "archive", icon: "archive", label: c?.me?.archived ? t("chat.unarchive") : t("chat.archive"), on: !!c?.me?.archived, onSelect: () => void patchMe({ archived: !c?.me?.archived }) },
+  ];
   return (
     <section className="thread">
       <header className="thread-head">
         <Link to="/messages" className="icon-btn" aria-label={t("common.back")}><Icon name="arrow" /></Link>
-        {c && <><Avatar src={c.avatarUrl ?? others[0]?.avatarUrl} name={convName({ ...c, members: others })} online={others[0]?.online} userId={c.type === "direct" ? others[0]?.id : null} /><div className="grow" style={{ minWidth: 0 }}><div className="bold ellipsis">{convName({ ...c, members: others })}</div><div className={`faint xs presence-status ${typingLabel ? "is-typing" : ""}`} data-testid="chat-status">{typingLabel ? <>{typingLabel}<span className="typing-dots" aria-hidden><i /><i /><i /></span></> : statusLine(others[0]) || (others[0]?.online ? t("messages.online") : "")}</div></div>
+        {c && <><Avatar src={c.avatarUrl ?? others[0]?.avatarUrl} name={convName({ ...c, members: others })} online={others[0]?.online} userId={c.type === "direct" ? others[0]?.id : null} /><button type="button" className="grow thread-title" style={{ minWidth: 0 }} onClick={() => setSettings(true)} title={t("cmp.chatInfo")} data-testid="chat-title"><div className="bold ellipsis">{convName({ ...c, members: others })}</div><div className={`faint xs presence-status ${typingLabel ? "is-typing" : ""}`} data-testid="chat-status">{typingLabel ? <>{typingLabel}<span className="typing-dots" aria-hidden><i /><i /><i /></span></> : statusLine(others[0]) || (others[0]?.online ? t("messages.online") : "")}</div></button>
           {anyLive && <button className="icon-btn on" onClick={() => setMapOpen(true)} aria-label={t("loc.map")} title={t("loc.map")} data-testid="live-map-btn"><Icon name="location" /></button>}
-          <button className="icon-btn" onClick={() => setSearch((s) => (s ? null : { q: "", items: null }))} aria-label={t("chat.searchIn")} aria-pressed={!!search} data-testid="chat-search"><Icon name="search" /></button>
-          <button className="icon-btn" onClick={() => startCall(false)} aria-label={t("messages.call")}><Icon name="phone" /></button>
-          <button className="icon-btn" onClick={() => startCall(true)} aria-label={t("messages.video")}><Icon name="video" /></button>
-          <button className="icon-btn" onClick={() => setSettings(true)} aria-label={t("chat.chatOptions")} data-testid="chat-options"><Icon name="more" /></button></>}
+          <button className="icon-btn head-call" onClick={() => startCall(false)} aria-label={t("messages.call")} title={t("messages.call")} data-testid="head-call"><Icon name="phone" /></button>
+          <button className="icon-btn head-call" onClick={() => startCall(true)} aria-label={t("messages.video")} title={t("messages.video")} data-testid="head-video"><Icon name="video" /></button>
+          <button className="icon-btn hide-sm" onClick={() => setSearch((s) => (s ? null : { q: "", items: null }))} aria-label={t("chat.searchIn")} title={t("chat.searchIn")} aria-pressed={!!search} data-testid="chat-search"><Icon name="search" /></button>
+          <button className="icon-btn" onClick={() => setHeadMenu(true)} aria-label={t("cmp.more")} title={t("cmp.more")} aria-haspopup="menu" data-testid="chat-options"><Icon name="more" /></button></>}
       </header>
       {search && (
         <div className="chat-search" role="search">
-          <input className="input" autoFocus placeholder={t("chat.searchIn")} value={search.q} onChange={(e) => setSearch({ ...search, q: e.target.value, items: e.target.value.trim().length < 2 && !search.type ? null : search.items })} aria-label={t("chat.searchIn")} data-testid="chat-search-input" />
+          <div className="row" style={{ gap: 6 }}>
+          <input className="input grow" autoFocus placeholder={t("chat.searchIn")} onKeyDown={(e) => { if (e.key === "Escape") setSearch(null); }} value={search.q} onChange={(e) => setSearch({ ...search, q: e.target.value, items: e.target.value.trim().length < 2 && !search.type ? null : search.items })} aria-label={t("chat.searchIn")} data-testid="chat-search-input" />
+          <button type="button" className="icon-btn" onClick={() => setSearch(null)} aria-label={t("common.close")} title={t("common.close")} data-testid="chat-search-close"><Icon name="x" /></button>
+          </div>
           <div className="chip-row" role="group" aria-label={t("tools.fAll")}>
             {([["", "fAll"], ["media", "fMedia"], ["audio", "fAudio"], ["file", "fFile"], ["link", "fLink"], ["location", "fLocation"], ["poll", "fPoll"]] as const).map(([v, k]) => (
               <button key={k} type="button" className={`chip ${(search.type ?? "") === v ? "active" : ""}`} aria-pressed={(search.type ?? "") === v}
@@ -431,7 +482,10 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
       <div className={`thread-body ${bg.className} ${bg.light ? "bg-light" : ""}`} style={bg.style} ref={body} data-testid="thread-body">
         {cursor && <button className="btn btn-ghost btn-sm" style={{ alignSelf: "center" }} onClick={() => load(cursor)}>{t("common.loadMore")}</button>}
         {state === "locked" ? <LockScreen conversationId={id} onUnlocked={() => { setState("loading"); void load(null); loadPinned(); }} /> : state === "loading" ? <Loading lines={2} /> : state === "error" ? <ErrorState error={err} onRetry={() => load(null)} /> : msgs.length === 0 ? <Empty icon="chat" title={t("messages.emptySub")} /> : msgs.filter((m) => !m.expiresAt || new Date(m.expiresAt).getTime() > now).map((m) => m.kind === "system" ? <SystemNote key={m.id} m={m} members={c?.members ?? []} /> : (
-          <div key={m.id} data-mid={m.id} className={`bubble-wrap ${m.mine ? "mine" : "theirs"} ${flash === m.id ? "flash" : ""}`}>
+          <div key={m.id} data-mid={m.id} className={`bubble-wrap ${m.mine ? "mine" : "theirs"} ${flash === m.id ? "flash" : ""} ${selected ? "selecting" : ""} ${selected?.includes(m.id) ? "is-selected" : ""}`}
+            onClickCapture={selected ? (e) => { e.preventDefault(); e.stopPropagation(); if (!m.deleted) toggleSel(m.id); } : undefined}
+            role={selected ? "checkbox" : undefined} aria-checked={selected ? selected.includes(m.id) : undefined} data-testid={selected ? "sel-item" : undefined}>
+            {selected && <span className="sel-dot" aria-hidden><Icon name="check" size={14} /></span>}
             <div className={`bubble ${m.mine ? "mine" : "theirs"} ${m.meta?.voice ? "is-voice" : ""}`} data-testid="msg"
               onContextMenu={(e) => { e.preventDefault(); openMenu(m, e.clientX, e.clientY); }}
               onPointerDown={(e) => { if (e.pointerType !== "mouse") { const x = e.clientX, y = e.clientY; press.current = window.setTimeout(() => openMenu(m, x, y), 450); } }}
@@ -462,7 +516,7 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
                 {m.mine && !m.deleted && <Ticks m={m} readers={readers} />}
               </div>
             </div>
-            {!m.deleted && <button type="button" className="msg-more" aria-label={t("chat.actions")} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenu(m, r.left, r.bottom); }} data-testid="msg-more"><Icon name="more" size={16} /></button>}
+            {!m.deleted && !selected && <button type="button" className="msg-more" aria-label={t("chat.actions")} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenu(m, r.left, r.bottom); }} data-testid="msg-more"><Icon name="more" size={16} /></button>}
             <Reactions m={m} me={user?.id} onToggle={(e) => void react(m, e)} />
           </div>))}
       </div>
@@ -483,18 +537,34 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
         )}
         {scheduled.length > 0 && !editing && <button type="button" className="sched-bar" data-testid="sched-bar" onClick={() => setSchedList(true)}><Icon name="clock" size={14} />{t("tools.pendingN", { n: scheduled.length })}{scheduled.some((x) => x.status === "failed") && <b style={{ color: "var(--danger)" }}> · {t("tools.failed")}</b>}</button>}
         {!editing && <OptsChip o={opts} onEdit={() => setOptsOpen(true)} onClear={() => setOpts(NO_OPTS)} />}
+        {selected ? (
+          <div className="select-bar" role="toolbar" aria-label={t("cmp.selected", { n: selected.length })} data-testid="select-bar">
+            <button className="icon-btn" onClick={() => setSelected(null)} aria-label={t("cmp.cancelSelect")} title={t("cmp.cancelSelect")} data-testid="sel-cancel"><Icon name="x" /></button>
+            <b className="grow" data-testid="sel-count">{t("cmp.selected", { n: selected.length })}</b>
+            <button className="icon-btn" disabled={!selMsgs.some((m) => m.body)} onClick={() => void copySel()} aria-label={t("chat.copy")} title={t("chat.copy")} data-testid="sel-copy"><Icon name="copy" /></button>
+            <button className="icon-btn" disabled={!selMsgs.length || !selMsgs.every(fwdable)} onClick={() => setForward(selMsgs.map((m) => m.id))} aria-label={t("chat.forward")} title={t("chat.forward")} data-testid="sel-forward"><Icon name="forward" /></button>
+            <button className="icon-btn danger" disabled={!selMsgs.length} onClick={() => void deleteSel()} aria-label={t("chat.deleteMe")} title={t("chat.deleteMe")} data-testid="sel-delete"><Icon name="trash" /></button>
+          </div>
+        ) : (
         <div className="composer">
-          <input ref={file} type="file" hidden onChange={(e) => { void sendFile(e.target.files?.[0]); e.target.value = ""; }} />
-          <button className="icon-btn" onClick={() => file.current?.click()} disabled={voiceBusy} aria-label={t("feed.addMedia")}><Icon name="image" /></button>
-          {!editing && <button className="icon-btn" onClick={() => setLocOpen(true)} aria-label={t("loc.share")} title={t("loc.share")} data-testid="loc-btn"><Icon name="location" /></button>}
-          {!editing && <button className="icon-btn" onClick={() => setToolsOpen(true)} aria-label={t("tools.title")} title={t("tools.title")} data-testid="tools-btn"><Icon name="plus" /></button>}
-          {!editing && <button className={`icon-btn ${hasOpts(opts) ? "on" : ""}`} onClick={() => setOptsOpen(true)} aria-label={t("smart.options")} title={t("smart.options")} aria-pressed={hasOpts(opts)} data-testid="msg-options-btn"><Icon name="lock" /></button>}
-          {others.length > 0 && <button className="icon-btn" onClick={openGift} aria-label={t("gifts.send")} title={t("gifts.send")} data-testid="chat-gift"><Icon name="gift" /></button>}
-          <textarea ref={input} className="textarea" rows={1} placeholder={t("messages.typeMessage")} value={text} maxLength={4000} onChange={(e) => onType(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && text.trim()) { e.preventDefault(); void send().catch(() => {}); } if (e.key === "Escape" && (editing || replyTo)) { setEditing(null); setReplyTo(null); if (editing) setText(""); } }} dir="auto" aria-label={t("messages.typeMessage")} />
+          <input ref={file} type="file" hidden accept="image/*,video/*" onChange={(e) => { void sendFile(e.target.files?.[0]); e.target.value = ""; }} data-testid="file-media" />
+          <input ref={camera} type="file" hidden accept="image/*,video/*" capture="environment" onChange={(e) => { void sendFile(e.target.files?.[0]); e.target.value = ""; }} />
+          <input ref={anyFile} type="file" hidden onChange={(e) => { void sendFile(e.target.files?.[0]); e.target.value = ""; }} data-testid="file-any" />
+          {!editing && <button className={`icon-btn cmp-plus ${attachOpen ? "on" : ""}`} onClick={() => { setExprOpen(false); setAttachOpen((v) => !v); }} disabled={voiceBusy} aria-label={t("cmp.attach")} title={t("cmp.attach")} aria-haspopup="menu" aria-expanded={attachOpen} data-testid="attach-btn"><Icon name="plus" /></button>}
+          <div className="cmp-field">
+            <textarea ref={input} className="textarea" rows={1} placeholder={t("messages.typeMessage")} value={text} maxLength={4000} onChange={(e) => onType(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && text.trim()) { e.preventDefault(); void send().catch(() => {}); } if (e.key === "Escape" && (editing || replyTo)) { setEditing(null); setReplyTo(null); if (editing) setText(""); } }} dir="auto" aria-label={t("messages.typeMessage")} />
+            <button type="button" className={`icon-btn sm cmp-emoji ${exprOpen ? "on" : ""}`} onClick={() => { setAttachOpen(false); setExprOpen((v) => !v); }} aria-label={t("cmp.expressions")} title={t("cmp.expressions")} aria-expanded={exprOpen} data-testid="expr-btn"><Icon name="smile" /></button>
+          </div>
           {text.trim() || editing
-            ? <button className="btn btn-primary" style={{ width: 44, padding: 0 }} disabled={!text.trim()} onClick={() => void send().catch(() => {})} aria-label={editing ? t("chat.save") : t("common.send")} data-testid="send"><Icon name={editing ? "check" : "send"} size={18} /></button>
+            ? <button className="cmp-send" disabled={!text.trim()} onClick={() => void send().catch(() => {})} aria-label={editing ? t("chat.save") : t("common.send")} title={editing ? t("chat.save") : t("common.send")} data-testid="send"><Icon name={editing ? "check" : "send"} size={20} /></button>
             : <VoiceRecorder disabled={voiceBusy} onError={(msg) => toast(msg)} onSend={(r) => sendFile(r.file, { waveform: r.waveform })} />}
+          {attachOpen && <AttachMenu onClose={() => setAttachOpen(false)} items={attachItems} />}
+          {exprOpen && <ExpressionPanel gifProvider={caps.gif ? caps.gifProvider : null} onClose={() => setExprOpen(false)}
+            onEmoji={(e) => { const el = input.current; const a = el?.selectionStart ?? text.length, b = el?.selectionEnd ?? text.length; const v = (text.slice(0, a) + e + text.slice(b)).slice(0, 4000); onType(v); setTimeout(() => { el?.focus(); el?.setSelectionRange(a + e.length, a + e.length); }, 0); }}
+            onSticker={(st) => send({ kind: "sticker", stickerId: st.id })}
+            onGif={(g) => send({ kind: "gif", gifUrl: g.url })} />}
         </div>
+        )}
       </div>}
       {notesOpen && <NotesSheet conversationId={id} onClose={() => setNotesOpen(false)} />}
       {draftOpen && <DraftSheet conversationId={id} initial={draftOpen} members={c?.members ?? []} me={user?.id} onClose={() => setDraftOpen(null)}
@@ -502,13 +572,15 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
       {threadOf && <ThreadSheet conversationId={id} rootId={threadOf} members={c?.members ?? []} me={user?.id} onClose={() => setThreadOf(null)} onJump={(mid) => { jump(mid); }} />}
       {menu && <MessageMenu m={menu.m} x={menu.x} y={menu.y} canEdit={canEdit(menu.m)} onReact={(e) => void react(menu.m, e)} onAction={(a) => void act(menu.m, a)} onClose={() => setMenu(null)} />}
       {locOpen && <LocationSheet conversationId={id} onClose={() => setLocOpen(false)} onSent={(m) => setMsgs((x) => (x.some((y) => y.id === m.id) ? x : [...x, { ...m, mine: true }]))} />}
-      {toolsOpen && <ToolsSheet pending={scheduled.length} onClose={() => setToolsOpen(false)} draftActive={!!draftSt?.active} onPick={(k) => (k === "poll" ? setPollOpen(true) : k === "schedule" ? setSched({}) : k === "notes" ? setNotesOpen(true) : k === "draft" ? void openDraft(!!draftSt?.active) : setSchedList(true))} />}
       {pollOpen && <PollSheet conversationId={id} onClose={() => setPollOpen(false)} onSent={(m) => setMsgs((x) => (x.some((y) => y.id === m.id) ? x : [...x, { ...m, mine: true }]))} />}
       {sched && <ScheduleSheet conversationId={id} edit={sched.edit} initial={sched.edit ? undefined : text} onClose={() => setSched(null)} onSaved={() => { if (!sched.edit) setText(""); void loadScheduled(); }} />}
       {schedList && <ScheduledListSheet items={scheduled} onClose={() => setSchedList(false)} onChange={() => void loadScheduled()} onEdit={(x) => setSched({ edit: x })} />}
       {mapOpen && <LiveMapSheet conversationId={id} onClose={() => setMapOpen(false)} />}
       {optsOpen && <MessageOptionsSheet value={opts} onChange={setOpts} onClose={() => setOptsOpen(false)} />}
-      {forward && <ForwardModal messageId={forward} onClose={() => setForward(null)} />}
+      {forward && <ForwardModal messageIds={forward} onClose={() => setForward(null)} onDone={() => setSelected(null)} />}
+      {headMenu && <HeaderMenu items={headItems} onClose={() => setHeadMenu(false)} />}
+      {infoOf && <MessageInfoSheet m={infoOf} members={c?.members ?? []} me={user?.id} onClose={() => setInfoOf(null)} />}
+      {reportOf && <ReportSheet m={reportOf} onClose={() => setReportOf(null)} />}
       {settings && c && <ChatSettings conv={c} onClose={() => setSettings(false)} onSaved={() => conv.reload()} extra={<ChatLockSection conversationId={id} locked={!!c.me?.locked} onChange={() => { conv.reload(); onRead(); }} />} />}
       {giftOpen && (
         <Modal title={t("gifts.send")} onClose={() => setGiftOpen(false)}>
