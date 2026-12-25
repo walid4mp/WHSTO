@@ -141,6 +141,13 @@
       "when": 1797948492914,
       "tag": "0019_social_messaging_reels",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798196465883,
+      "tag": "0020_smart_chat_ephemeral",
+      "breakpoints": true
     }
   ]
 }

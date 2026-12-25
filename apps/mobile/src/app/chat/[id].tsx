@@ -23,6 +23,7 @@ import { convName, lastPreview } from "../../lib/chat";
 import { ChatBackground, isLightBg } from "../../lib/chatBg";
 import { ChatSettings, ForwardSheet, MessageMenu, Reactions, Ticks, type MenuAction } from "../../components/chat/ChatParts";
 import { VoicePlayer, VoiceRecorder, type VoiceResult } from "../../components/chat/Voice";
+import { EphemeralBubble, MessageOptionsSheet, NO_OPTS, OptsChip, TtlBadge, hasOpts, optsPayload, type Eph, type MsgOpts } from "../../components/chat/Ephemeral";
 import { useCalls } from "../../components/Calls";
 import { C, R, S } from "../../lib/theme";
 import { StoryThumb } from "../../components/stories/Highlights";
@@ -33,7 +34,7 @@ import { Sheet } from "../../components/ui";
 import { viewerStore } from "../../components/stories/viewerStore";
 import type { StoryAuthor, StoryData } from "../../components/stories/model";
 
-type Msg = { id: string; clientId?: string | null; pending?: boolean; failed?: string | null; profile?: { id: string; username?: string; displayName?: string; avatarUrl?: string | null; verifiedType?: string | null; unavailable?: boolean } | null; conversationId: string; kind?: string; post?: SharedPost | null; story?: SharedStory | null; body: string | null; createdAt: string; editedAt?: string | null; deleted?: boolean; mine?: boolean; media?: { kind: string; urls: Record<string, string>; durationMs?: number | null } | null; sticker?: { url: string } | null; replyTo?: { id?: string; body: string | null; kind?: string } | null; meta?: Record<string, any> | null; reactions?: { userId: string; type: string }[]; pinned?: boolean; forwarded?: boolean; sender?: { id: string; displayName: string; avatarUrl?: string | null } };
+type Msg = { id: string; clientId?: string | null; pending?: boolean; failed?: string | null; profile?: { id: string; username?: string; displayName?: string; avatarUrl?: string | null; verifiedType?: string | null; unavailable?: boolean } | null; conversationId: string; kind?: string; post?: SharedPost | null; story?: SharedStory | null; body: string | null; createdAt: string; editedAt?: string | null; deleted?: boolean; mine?: boolean; media?: { kind: string; urls: Record<string, string>; durationMs?: number | null } | null; sticker?: { url: string } | null; replyTo?: { id?: string; body: string | null; kind?: string } | null; meta?: Record<string, any> | null; reactions?: { userId: string; type: string }[]; pinned?: boolean; forwarded?: boolean; sender?: { id: string; displayName: string; avatarUrl?: string | null }; ephemeral?: Eph; expiresAt?: string | null };
 
 type Member = { id: string; displayName: string; avatarUrl?: string | null };
 /** رسالة هدية → حدث للمسرح المركزي (المعرّف = رقم معاملة الهدية، فلا تُعرض مرتين) */
@@ -183,11 +184,15 @@ function ProfileCard({ p }: { p: Msg["profile"] }) {
 }
 
 /** ملاحظة نظام داخل المحادثة (تغيير الرسائل المؤقتة…) */
-function SystemNote({ m }: { m: Msg }) {
+function SystemNote({ m, members }: { m: Msg; members: Member[] }) {
   const { t } = useI18n();
   const b = m.body ?? "";
+  if (b === "screenshot") {
+    const who = members.find((u) => u.id === m.meta?.userId)?.displayName ?? m.sender?.displayName ?? "";
+    return <View style={{ alignSelf: "center", backgroundColor: "rgba(0,0,0,0.35)", borderRadius: R.pill, paddingHorizontal: S(1.5), paddingVertical: 4 }}><Txt variant="faint" style={{ color: "#ddd" }}>📸 {t("smart.screenshotTaken", { name: who })}</Txt></View>;
+  }
   const n = Number(b.slice(13));
-  const txt = b.startsWith("disappearing:") ? `${t("chat.disappearing")}: ${n ? t(n <= 3600 ? "chat.dHour" : n <= 86400 ? "chat.dDay" : "chat.dWeek") : t("chat.dOff")}` : b.startsWith("theme:") || b === "updated" ? "⚙️" : b;
+  const txt = b.startsWith("disappearing:") ? `${t("chat.disappearing")}: ${n ? t(n <= 3600 ? "chat.dHour" : n <= 86400 ? "chat.dDay" : "chat.dWeek") : t("chat.dOff")}` : b.startsWith("theme:") || b === "updated" ? "⚙️" : b === "group_created" ? t("chat.groupCreated") : b;
   return <View style={{ alignSelf: "center", backgroundColor: "rgba(0,0,0,0.35)", borderRadius: R.pill, paddingHorizontal: S(1.5), paddingVertical: 4 }}><Txt variant="faint" style={{ color: "#ddd" }}>{txt}</Txt></View>;
 }
 
@@ -225,6 +230,12 @@ export default function Chat() {
   const [flash, setFlash] = useState<string | null>(null);
   const [readAt, setReadAt] = useState<Record<string, string | null>>({});
   const [recording, setRecording] = useState(false);
+  // خيارات الرسالة التالية، وساعة تُخفي الرسائل المنتهية فور انتهائها
+  const [opts, setOpts] = useState<MsgOpts>(NO_OPTS);
+  const [optsOpen, setOptsOpen] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  const timedMsgs = msgs.some((m) => m.expiresAt);
+  useEffect(() => { if (!timedMsgs) return; const tm = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(tm); }, [timedMsgs]);
   const listRef = useRef<FlatList<Msg>>(null);
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
   // ملف قيد الإرسال في المحادثة: نسبة التقدم، الإلغاء، وإعادة المحاولة دون إعادة الاختيار
@@ -301,9 +312,20 @@ export default function Chat() {
     const onReact = (p: { id: string; conversationId: string; userId: string; type: string | null }) => { if (p.conversationId !== id) return; setMsgs((x) => x.map((y) => (y.id === p.id ? { ...y, reactions: [...(y.reactions ?? []).filter((r) => r.userId !== p.userId), ...(p.type ? [{ userId: p.userId, type: p.type }] : [])] } : y))); };
     const onPin = (p: { id: string; conversationId: string; pinned: boolean }) => { if (p.conversationId !== id) return; setMsgs((x) => x.map((y) => (y.id === p.id ? { ...y, pinned: p.pinned } : y))); loadPinned(); };
     const onRead = (p: { conversationId: string; userId: string; at: string }) => { if (p.conversationId === id) setReadAt((r) => ({ ...r, [p.userId]: p.at })); };
+    const onOpened = (p: { id: string; conversationId: string; userId: string; opens: number; at: string }) => {
+      if (p.conversationId !== id) return;
+      setMsgs((x) => x.map((y) => {
+        if (y.id !== p.id || !y.ephemeral) return y;
+        const e = y.ephemeral;
+        if (p.userId === user?.id) return { ...y, ephemeral: { ...e, myOpens: p.opens, remaining: e.viewLimit == null ? null : Math.max(0, e.viewLimit - p.opens) } };
+        return e.openedBy ? { ...y, ephemeral: { ...e, openedBy: [...e.openedBy.filter((o) => o.userId !== p.userId), { userId: p.userId, opens: p.opens }] } } : y;
+      }));
+    };
+    s?.on("message:opened", onOpened);
     s?.on("message:new", onMsg); s?.on("typing", onTyping); s?.on("message:updated", onUpd); s?.on("message:deleted", onDel); s?.on("message:reaction", onReact); s?.on("message:pinned", onPin); s?.on("message:read", onRead);
     s?.on("message:delivered", onDelivered); s?.on("presence", onPresence); s?.on("connect", onConnect);
     return () => {
+      s?.off("message:opened", onOpened);
       if (typingTimer) clearTimeout(typingTimer);
       s?.off("message:delivered", onDelivered); s?.off("presence", onPresence); s?.off("connect", onConnect); s?.off("message:new", onMsg); s?.off("typing", onTyping); s?.off("message:updated", onUpd); s?.off("message:deleted", onDel); s?.off("message:reaction", onReact); s?.off("message:pinned", onPin); s?.off("message:read", onRead); };
   }, [id, user?.id, markRead, fx, loadPinned, load]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -323,15 +345,18 @@ export default function Chat() {
     if (!media) {
       // نص فقط: يظهر فوراً ويُرسل عبر صندوق الصادر (يبقى محفوظاً ويُعاد بنفس المعرّف إن انقطع الاتصال)
       const clientId = uuid(), createdAt = new Date().toISOString();
-      clearComposer(); setReplyTo(null);
+      const ex = hasOpts(opts) ? optsPayload(opts) : undefined;
+      clearComposer(); setReplyTo(null); if (ex) setOpts(NO_OPTS);
       setMsgs((x) => [{ ...localMsg({ clientId, conversationId: id, body: draft.trim(), createdAt, state: "pending" }, user?.id), replyTo: reply ? { id: reply.id, body: reply.body, kind: reply.kind } : null }, ...x]);
-      void enqueue({ clientId, conversationId: id, body: draft.trim(), replyToId: reply?.id, createdAt });
+      void enqueue({ clientId, conversationId: id, body: draft.trim(), replyToId: reply?.id, createdAt, extra: ex });
       return true;
     }
     if (draft) clearComposer();
     setReplyTo(null);
     try {
-      const r = await api<{ message: Msg }>(`/conversations/${id}/messages`, { body: { body: draft.trim() || undefined, clientId: uuid(), replyToId: reply?.id, ...extra } });
+      const o = opts;
+      const r = await api<{ message: Msg }>(`/conversations/${id}/messages`, { body: { body: draft.trim() || undefined, clientId: uuid(), replyToId: reply?.id, ...extra, ...optsPayload(o) } });
+      if (hasOpts(o)) setOpts(NO_OPTS);
       setMsgs((x) => (x.some((y) => y.id === r.message.id) ? x : [{ ...r.message, mine: true }, ...x]));
       return true;
     } catch (e) { if (draft) setComposer(draft); setReplyTo(reply); toast(errorText(e, t)); return false; }
@@ -477,7 +502,7 @@ export default function Chat() {
           {state === "loading" ? <Loading /> : state === "error" ? <ErrorState error={err} onRetry={() => load(null)} /> : (
             <FlatList
               ref={listRef}
-              data={msgs}
+              data={msgs.filter((m) => !m.expiresAt || new Date(m.expiresAt).getTime() > now)}
               inverted={msgs.length > 0}
               keyExtractor={(m) => m.id}
               contentContainerStyle={{ padding: S(2), gap: S(1), flexGrow: 1 }}
@@ -486,7 +511,7 @@ export default function Chat() {
               onScrollToIndexFailed={(info) => { listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: true }); setTimeout(() => listRef.current?.scrollToIndex({ index: info.index, viewPosition: 0.5 }), 300); }}
               ListEmptyComponent={<Empty icon="chat" title={t("messages.emptySub")} />}
               renderItem={({ item: m }) => {
-                if (m.kind === "system") return <SystemNote m={m} />;
+                if (m.kind === "system") return <SystemNote m={m} members={membersRef.current} />;
                 const mine = m.mine ?? m.sender?.id === user?.id;
                 const mm = { ...m, mine };
                 const voice = m.media?.kind === "audio";
@@ -497,10 +522,10 @@ export default function Chat() {
                       {m.forwarded && !m.deleted && <Row gap={0.5}><Icon name="forward" size={12} color={mine ? "#E8E0FF" : C.muted} /><Txt variant="faint" style={{ color: mine ? "#E8E0FF" : C.muted, fontStyle: "italic" }}>{t("chat.forwardedTag")}</Txt></Row>}
                       {m.replyTo && (
                         <Pressable onPress={() => jump(m.replyTo?.id)} accessibilityRole="button" style={{ borderStartWidth: 3, borderStartColor: mine ? "#fff" : C.violet, paddingStart: S(1), paddingVertical: 2, backgroundColor: "rgba(0,0,0,0.15)", borderRadius: 6 }}>
-                          <Txt variant="faint" numberOfLines={2} style={{ color: mine ? "#E8E0FF" : C.muted }}>{m.replyTo.body ?? t(`messages.preview.${m.replyTo.kind ?? "file"}`)}</Txt>
+                          <Txt variant="faint" numberOfLines={2} style={{ color: mine ? "#E8E0FF" : C.muted }}>{m.replyTo.body ?? t((m.replyTo as { protected?: boolean }).protected ? "messages.preview.ephemeral" : `messages.preview.${m.replyTo.kind ?? "file"}`)}</Txt>
                         </Pressable>
                       )}
-                      {m.deleted ? <Txt variant="muted" style={{ fontStyle: "italic" }}>{t("messages.deleted")}</Txt> : <>
+                      {m.deleted ? <Txt variant="muted" style={{ fontStyle: "italic" }}>{t("messages.deleted")}</Txt> : m.ephemeral ? <EphemeralBubble m={{ ...m, mine, ephemeral: m.ephemeral }} onOpened={(r) => setMsgs((x) => x.map((y) => (y.id === m.id && y.ephemeral ? { ...y, expiresAt: r.expiresAt, ephemeral: { ...y.ephemeral, myOpens: r.opens, remaining: r.remaining } } : y)))} /> : <>
                         {m.media?.kind === "image" && <Image source={{ uri: abs(m.media.urls.md ?? m.media.urls.lg) }} style={{ width: 220, height: 220, borderRadius: R.md }} contentFit="cover" />}
                         {m.media?.kind === "video" && <View style={{ width: 240, borderRadius: R.md, overflow: "hidden" }}><VideoBlock m={{ id: m.id, kind: "video", status: "ready", urls: m.media.urls }} height={180} /></View>}
                         {voice && m.media && <VoicePlayer id={m.id} src={abs(m.media.urls.audio ?? Object.values(m.media.urls)[0]) ?? ""} waveform={m.meta?.waveform} durationMs={m.meta?.durationMs ?? m.media.durationMs} mine={mine} />}
@@ -515,6 +540,7 @@ export default function Chat() {
                       </>}
                       <Row gap={0.75} style={{ alignSelf: "flex-end" }}>
                         {m.pinned && <Icon name="pin" size={11} color={mine ? "#E8E0FF" : C.faint} />}
+                        {!!m.expiresAt && !m.deleted && <TtlBadge expiresAt={m.expiresAt} now={now} color={mine ? "#E8E0FF" : C.faint} />}
                         <Txt variant="faint" style={{ color: mine ? "#E8E0FF" : C.faint }}>{timeAgo(m.createdAt, t)}{m.editedAt ? ` · ${t("messages.edited")}` : ""}</Txt>
                         {mine && !m.deleted && <Ticks m={m} readers={readers} delivered={delivered} />}
                         {!m.deleted && !m.id.startsWith("local:") && <Pressable testID="msg-more" onPress={() => setMenu(mm)} accessibilityRole="button" accessibilityLabel={t("chat.actions")} hitSlop={10}><Icon name="more" size={14} color={mine ? "#E8E0FF" : C.faint} /></Pressable>}
@@ -537,7 +563,7 @@ export default function Chat() {
         {(replyTo || editing) && (
           <Row testID={editing ? "editing-bar" : "reply-bar"} style={{ paddingHorizontal: S(2), paddingVertical: S(1), borderTopWidth: 1, borderTopColor: C.border, backgroundColor: C.surface }}>
             <Icon name={editing ? "edit" : "reply"} size={16} color={C.violet} />
-            <Txt variant="muted" numberOfLines={1} style={{ flex: 1 }}>{editing ? t("chat.editing") : (replyTo?.body ?? t(`messages.preview.${replyTo?.kind ?? "file"}`))}</Txt>
+            <Txt variant="muted" numberOfLines={1} style={{ flex: 1 }}>{editing ? t("chat.editing") : (replyTo?.body ?? t(replyTo?.ephemeral ? "messages.preview.ephemeral" : `messages.preview.${replyTo?.kind ?? "file"}`))}</Txt>
             <IconButton name="x" size={18} label={t("common.cancel")} onPress={() => { if (editing) clearComposer(); setReplyTo(null); setEditing(null); }} />
           </Row>
         )}
@@ -556,10 +582,12 @@ export default function Chat() {
             <IconButton name="x" size={18} label={upl.state === "error" ? t("common.delete") : t("upload.cancel")} onPress={cancelUpload} />
           </Row>
         )}
+        {!editing && <OptsChip o={opts} onEdit={() => setOptsOpen(true)} onClear={() => setOpts(NO_OPTS)} />}
         <Row style={{ padding: S(1), gap: S(0.5), borderTopWidth: 1, borderTopColor: C.border, backgroundColor: C.surface }}>
           {!recording && <>
             {others.length > 0 && <IconButton testID="chat-gift" name="gift" label={t("gifts.send")} color={C.gold} onPress={openGift} />}
             <IconButton name="image" label={t("feed.addMedia")} onPress={sendMedia} disabled={busy} />
+            {!editing && <IconButton testID="msg-options-btn" name="lock" label={t("smart.options")} color={hasOpts(opts) ? C.gold : undefined} filled={hasOpts(opts)} onPress={() => setOptsOpen(true)} />}
             <TextInput key={seed.key} ref={input} defaultValue={seed.value} onChangeText={onType} onBlur={stopTyping} textAlignVertical="center" placeholder={t("messages.typeMessage")} placeholderTextColor={C.faint} multiline maxLength={4000} accessibilityLabel={t("messages.typeMessage")} testID="composer"
               style={{ flex: 1, minWidth: 0, maxHeight: 120, minHeight: 44, color: C.text, fontSize: 16, backgroundColor: C.surface2, borderRadius: R.lg, paddingHorizontal: S(2), paddingVertical: S(1.25), textAlign: dir === "rtl" ? "right" : "left", writingDirection: dir }} />
           </>}
@@ -569,6 +597,7 @@ export default function Chat() {
         </Row>
       </KeyboardAvoidingView>
       {menu && <MessageMenu m={menu} canEdit={canEdit(menu)} onClose={() => setMenu(null)} onReact={(e) => void react(menu, e)} onAction={(a) => void act(menu, a)} />}
+      {optsOpen && <MessageOptionsSheet value={opts} onChange={setOpts} onClose={() => setOptsOpen(false)} />}
       {forward && <ForwardSheet messageId={forward} onClose={() => setForward(null)} />}
       {settings && c && <ChatSettings conv={c} onClose={() => setSettings(false)} onSaved={conv.reload} />}
       {chooseGift && (

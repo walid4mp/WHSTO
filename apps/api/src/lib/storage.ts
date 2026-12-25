@@ -19,14 +19,15 @@ export const abs = (key: string) => {
 export async function ensureDir(key: string) { await fsp.mkdir(path.dirname(abs(key)), { recursive: true }); }
 
 /** روابط موقّعة للوسائط الخاصة */
-export function signedMediaUrl(mediaId: string, variant: string, ttlSec = 3600) {
+/** رابط موقّع مؤقت. noStore: للمحتوى المحمي (رسائل مؤقتة) يُخدَم بلا تخزين في ذاكرة المتصفح أو الوسطاء */
+export function signedMediaUrl(mediaId: string, variant: string, ttlSec = 3600, noStore = false) {
   const exp = Math.floor(Date.now() / 1000) + ttlSec;
-  const sig = hmac(`${mediaId}:${variant}:${exp}`).slice(0, 32);
-  return `${config.PUBLIC_API_URL}/v1/media/${mediaId}/${variant}?exp=${exp}&sig=${sig}`;
+  const sig = hmac(`${mediaId}:${variant}:${exp}${noStore ? ":ns" : ""}`).slice(0, 32);
+  return `${config.PUBLIC_API_URL}/v1/media/${mediaId}/${variant}?exp=${exp}&sig=${sig}${noStore ? "&ns=1" : ""}`;
 }
-export function verifyMediaSig(mediaId: string, variant: string, exp?: string, sig?: string) {
+export function verifyMediaSig(mediaId: string, variant: string, exp?: string, sig?: string, noStore = false) {
   if (!exp || !sig || Number(exp) < Date.now() / 1000) return false;
-  return safeEqual(hmac(`${mediaId}:${variant}:${exp}`).slice(0, 32), sig);
+  return safeEqual(hmac(`${mediaId}:${variant}:${exp}${noStore ? ":ns" : ""}`).slice(0, 32), sig);
 }
 export const publicMediaUrl = (mediaId: string, variant: string) => `${config.PUBLIC_API_URL}/v1/media/${mediaId}/${variant}`;
 

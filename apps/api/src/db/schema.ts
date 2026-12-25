@@ -622,11 +622,31 @@ export const messages = pgTable("messages", {
   editedAt: ts("edited_at"),
   deletedAt: ts("deleted_at"),
   expiresAt: ts("expires_at"),
+  /**
+   * رسالة محمية (مؤقتة): المحتوى لا يُرسل مع القائمة، ويُفتح عبر POST /messages/:id/open فقط.
+   * viewLimit: عدد مرات الفتح لكل مستلم (1 = مرة واحدة)، null = بلا حد.
+   * viewSeconds: مدة العرض في كل فتح (العدّاد في العارض).
+   * expireAfterOpenSec: تُحذف الرسالة لدى الجميع بعد هذه المدة من أول فتح.
+   */
+  viewLimit: smallint("view_limit"),
+  viewSeconds: smallint("view_seconds"),
+  expireAfterOpenSec: integer("expire_after_open_sec"),
   createdAt: createdAt(),
 }, (t) => [
   index("messages_conv_idx").on(t.conversationId, t.createdAt),
   uniqueIndex("messages_client_uq").on(t.senderId, t.clientId),
 ]);
+
+/** فتح الرسائل المحمية: عدّاد لكل مستلم يُحدَّث ذرّياً في الخادم (لا يُوثق بعدّاد العميل) */
+export const messageViews = pgTable("message_views", {
+  messageId: uuid("message_id").notNull().references(() => messages.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  opens: smallint("opens").notNull().default(0),
+  firstOpenedAt: ts("first_opened_at").notNull().defaultNow(),
+  lastOpenedAt: ts("last_opened_at").notNull().defaultNow(),
+  /** مفتاح آخر طلب فتح: تكرار الطلب نفسه (شبكة ضعيفة) لا يستهلك مرة ثانية */
+  lastOpenKey: varchar("last_open_key", { length: 64 }),
+}, (t) => [primaryKey({ columns: [t.messageId, t.userId] }), check("mv_opens_ck", sql`${t.opens} >= 0`)]);
 
 /** حذف الرسالة لدى مستخدم واحد فقط */
 export const messageHides = pgTable("message_hides", {

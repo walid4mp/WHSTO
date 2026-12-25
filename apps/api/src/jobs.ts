@@ -93,7 +93,9 @@ export async function runJobsOnce(log?: FastifyBaseLogger, opts: { force?: boole
     await step("cleanup", async () => {
       const a = await db.execute(sql`DELETE FROM otp_codes WHERE expires_at < now() - interval '1 day'`);
       const b = await db.execute(sql`DELETE FROM sessions WHERE expires_at < now() - interval '30 days'`);
-      return (a.rowCount ?? 0) + (b.rowCount ?? 0);
+      // سجلات فتح الرسائل المحمية لا تبقى بعد حذف محتواها
+      const c = await db.execute(sql`DELETE FROM message_views v USING messages m WHERE m.id = v.message_id AND m.deleted_at IS NOT NULL`);
+      return (a.rowCount ?? 0) + (b.rowCount ?? 0) + (c.rowCount ?? 0);
     });
     // 10) ملفات رُفعت لمنشور أو قصة أو رسالة ولم تُنشر خلال 48 ساعة: تُحذف من التخزين (مرة كل ساعة على الأكثر)
     // 11) إشعارات «أصدقاء قد تعرفهم» (كل 6 ساعات، وبحد أقصى مرة كل 3 أيام لكل مستخدم)

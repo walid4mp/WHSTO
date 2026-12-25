@@ -6,7 +6,9 @@ import { readOutbox, writeOutbox } from "./outboxStore";
  * بعد انقطاع أو فشل لا تُنشئ نسخة ثانية (الخادم يعيد الرسالة نفسها لنفس المعرّف).
  * ما لم يُرسل يُحفظ على الجهاز ويُرسل تلقائياً عند عودة الاتصال، ولا يضيع النص إن أُغلق التطبيق.
  */
-export type OutItem = { clientId: string; conversationId: string; body: string; replyToId?: string; createdAt: string; state: "pending" | "failed"; error?: string };
+export type OutItem = { clientId: string; conversationId: string; body: string; replyToId?: string; createdAt: string; state: "pending" | "failed"; error?: string;
+  /** خيارات الرسالة (حماية، حذف تلقائي): يتحقق منها الخادم ويحسب أوقاتها عند الإرسال الفعلي */
+  extra?: Record<string, unknown> };
 type Listener = (e: { type: "sent"; item: OutItem; message: any } | { type: "changed"; item: OutItem }) => void;
 
 let items: OutItem[] | null = null;
@@ -30,7 +32,7 @@ const permanent = (e: unknown) => e instanceof ApiError && e.status >= 400 && e.
 
 async function sendOne(it: OutItem) {
   try {
-    const r = await api<{ message: any }>(`/conversations/${it.conversationId}/messages`, { body: { body: it.body, clientId: it.clientId, replyToId: it.replyToId } });
+    const r = await api<{ message: any }>(`/conversations/${it.conversationId}/messages`, { body: { ...(it.extra ?? {}), body: it.body, clientId: it.clientId, replyToId: it.replyToId } });
     items = (items ?? []).filter((x) => x.clientId !== it.clientId); await save();
     emit({ type: "sent", item: it, message: r.message });
     return true;

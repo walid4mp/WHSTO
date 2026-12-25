@@ -902,3 +902,32 @@ a.mention { color: var(--violet, #a78bfa); font-weight: 600; }
 .reel-tap.under-stickers { z-index: 0; }
 .reel-media:has(.story-canvas) { z-index: 1; pointer-events: none; }
 .reel-media .story-sticker-pos :is(button, a, .poll) { pointer-events: auto; }
+
+/* ── الرسائل المحمية (المؤقتة) ── */
+.eph-bubble { display: flex; align-items: center; gap: 10px; min-width: 200px; padding: 6px 4px; background: none; border: 0; color: inherit; cursor: pointer; text-align: start; }
+.eph-bubble:disabled { cursor: default; opacity: .75; }
+.eph-icon { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; flex: none; color: #fff;
+  background: radial-gradient(circle at 30% 25%, rgba(255,255,255,.28), transparent 55%), linear-gradient(135deg, var(--purple), #3b1a7a);
+  box-shadow: 0 0 0 2px rgba(229,178,58,.55), 0 6px 18px rgba(80,30,160,.35); }
+.eph-bubble.used .eph-icon { background: var(--surface-3, #555); box-shadow: none; }
+.eph-status { opacity: .85; }
+.bubble.mine .eph-status { color: #E8E0FF; }
+.opts-chip { background: color-mix(in srgb, var(--purple) 14%, transparent); }
+.ttl-badge { gap: 2px; opacity: .85; }
+.secure-viewer { position: fixed; inset: 0; z-index: 1200; background: #07040f; color: #fff; display: flex; flex-direction: column; user-select: none; -webkit-user-select: none; }
+.sv-top { padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; padding-top: max(12px, env(safe-area-inset-top)); }
+.sv-top .icon-btn { color: #fff; }
+.sv-bar { height: 3px; border-radius: 2px; background: rgba(255,255,255,.2); overflow: hidden; }
+.sv-bar span { display: block; height: 100%; background: linear-gradient(90deg, var(--gold), var(--purple)); transition: width .2s linear; }
+.sv-body { flex: 1; min-height: 0; display: grid; place-items: center; padding: 16px; transition: filter .15s; }
+.sv-body img, .sv-body video { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 12px; -webkit-user-drag: none; pointer-events: auto; }
+.sv-body img { pointer-events: none; }
+.sv-hidden { filter: blur(28px) brightness(.4); }
+.sv-text { font-size: clamp(18px, 3.4vw, 26px); line-height: 1.6; max-width: 640px; text-align: center; white-space: pre-wrap; margin: 0; }
+.sv-note { text-align: center; padding: 8px 16px max(12px, env(safe-area-inset-bottom)); margin: 0; color: rgba(255,255,255,.6) !important; }
+.sv-voice { display: flex; align-items: center; gap: 12px; width: min(420px, 90vw); padding: 14px 16px; border-radius: 999px; background: rgba(255,255,255,.08); }
+.sv-voice .icon-btn { color: #fff; }
+.sv-track { flex: 1; height: 4px; border-radius: 2px; background: rgba(255,255,255,.2); overflow: hidden; }
+.sv-track span { display: block; height: 100%; background: var(--gold); }
+@media (prefers-reduced-motion: reduce) { .sv-bar span, .sv-body { transition: none; } }
+.composer .icon-btn.on { color: var(--gold); background: color-mix(in srgb, var(--purple) 22%, transparent); }

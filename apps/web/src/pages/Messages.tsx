@@ -18,6 +18,7 @@ import { convName, isMuted, lastPreview, type Conv } from "../lib/chat";
 import { chatBgStyle } from "../lib/chatBg";
 import { VoicePlayer, VoiceRecorder } from "../components/chat/Voice";
 import { ChatSettings, ForwardModal, MessageMenu, Reactions, Ticks, type MenuAction } from "../components/chat/ChatParts";
+import { EphemeralBubble, MessageOptionsSheet, NO_OPTS, OptsChip, TtlBadge, hasOpts, optsPayload, type MsgOpts } from "../components/chat/Ephemeral";
 import { StoryThumb } from "../components/stories/Highlights";
 import { StoryViewer, type StoryAuthor } from "../components/stories/StoryViewer";
 import type { StoryData } from "../components/stories/StoryCanvas";
@@ -114,10 +115,11 @@ function NewChat({ onClose }: { onClose: () => void }) {
   );
 }
 
-function SystemNote({ m }: { m: Msg }) {
+function SystemNote({ m, members = [] }: { m: Msg; members?: Array<{ id: string; displayName: string }> }) {
   const { t } = useI18n();
   const b: string = m.body ?? "";
-  const txt = b.startsWith("disappearing:") ? `${t("chat.disappearing")}: ${Number(b.slice(13)) ? t(Number(b.slice(13)) <= 3600 ? "chat.dHour" : Number(b.slice(13)) <= 86400 ? "chat.dDay" : "chat.dWeek") : t("chat.dOff")}` : b.startsWith("theme:") || b === "updated" ? "⚙️" : b;
+  if (b === "screenshot") return <div className="sys-note" role="note">📸 {t("smart.screenshotTaken", { name: members.find((u) => u.id === m.meta?.userId)?.displayName ?? m.sender?.displayName ?? "" })}</div>;
+  const txt = b.startsWith("disappearing:") ? `${t("chat.disappearing")}: ${Number(b.slice(13)) ? t(Number(b.slice(13)) <= 3600 ? "chat.dHour" : Number(b.slice(13)) <= 86400 ? "chat.dDay" : "chat.dWeek") : t("chat.dOff")}` : b.startsWith("theme:") || b === "updated" ? "⚙️" : b === "group_created" ? t("chat.groupCreated") : b;
   return <div className="sys-note" role="note">{txt}</div>;
 }
 
@@ -151,6 +153,12 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
   const [giftOpen, setGiftOpen] = useState(false);
   const [giftTo, setGiftTo] = useState<{ id: string; displayName: string } | null>(null);
   const membersRef = useRef<any[]>([]);
+  // خيارات الرسالة التالية (حماية/حذف تلقائي) وساعة لإخفاء الرسائل المنتهية فور انتهائها
+  const [opts, setOpts] = useState<MsgOpts>(NO_OPTS);
+  const [optsOpen, setOptsOpen] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  const timed = msgs.some((m) => m.expiresAt);
+  useEffect(() => { if (!timed) return; const tm = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(tm); }, [timed]);
 
   const load = async (c: string | null) => {
     try {
@@ -171,8 +179,19 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
     const onReact = (p: { id: string; conversationId: string; userId: string; type: string | null }) => { if (p.conversationId !== id) return; setMsgs((x) => x.map((y) => (y.id === p.id ? { ...y, reactions: [...(y.reactions ?? []).filter((r: any) => r.userId !== p.userId), ...(p.type ? [{ userId: p.userId, type: p.type }] : [])] } : y))); };
     const onPin = (p: { id: string; conversationId: string; pinned: boolean }) => { if (p.conversationId !== id) return; setMsgs((x) => x.map((y) => (y.id === p.id ? { ...y, pinned: p.pinned } : y))); loadPinned(); };
     const onRead2 = (p: { conversationId: string; userId: string; at: string }) => { if (p.conversationId === id) setReadAt((r) => ({ ...r, [p.userId]: p.at })); };
+    // فُتحت رسالة محمية: المرسل يرى من فتحها، والعدّاد يتحدّث على أجهزة الفاتح الأخرى
+    const onOpened = (p: { id: string; conversationId: string; userId: string; opens: number; at: string }) => {
+      if (p.conversationId !== id) return;
+      setMsgs((x) => x.map((y) => {
+        if (y.id !== p.id || !y.ephemeral) return y;
+        const e = y.ephemeral;
+        if (p.userId === user?.id) return { ...y, ephemeral: { ...e, myOpens: p.opens, remaining: e.viewLimit == null ? null : Math.max(0, e.viewLimit - p.opens) } };
+        return e.openedBy ? { ...y, ephemeral: { ...e, openedBy: [...e.openedBy.filter((o: any) => o.userId !== p.userId), { userId: p.userId, opens: p.opens, at: p.at }] } } : y;
+      }));
+    };
+    s?.on("message:opened", onOpened);
     s?.on("message:new", onMsg); s?.on("typing", onTyping); s?.on("message:updated", onUpd); s?.on("message:deleted", onDel); s?.on("message:reaction", onReact); s?.on("message:pinned", onPin); s?.on("message:read", onRead2);
-    return () => { s?.off("message:new", onMsg); s?.off("typing", onTyping); s?.off("message:updated", onUpd); s?.off("message:deleted", onDel); s?.off("message:reaction", onReact); s?.off("message:pinned", onPin); s?.off("message:read", onRead2); };
+    return () => { s?.off("message:opened", onOpened); s?.off("message:new", onMsg); s?.off("typing", onTyping); s?.off("message:updated", onUpd); s?.off("message:deleted", onDel); s?.off("message:reaction", onReact); s?.off("message:pinned", onPin); s?.off("message:read", onRead2); };
   }, [id, user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const send = async (extra: Record<string, unknown> = {}) => {
@@ -190,7 +209,10 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
     if (!extra.kind) setText("");
     setReplyTo(null);
     try {
-      const r = await api<{ message: Msg }>(`/conversations/${id}/messages`, { body: { body: draft || undefined, clientId, replyToId: rep?.id, ...extra } });
+      const o = opts;
+      const r = await api<{ message: Msg }>(`/conversations/${id}/messages`, { body: { body: draft || undefined, clientId, replyToId: rep?.id, ...extra, ...optsPayload(o) } });
+      // الحماية تخص رسالة واحدة: تُلغى بعد الإرسال
+      if (hasOpts(o)) setOpts(NO_OPTS);
       setMsgs((x) => (x.some((y) => y.id === r.message.id) ? x : [...x, r.message]));
       setTimeout(() => body.current?.scrollTo({ top: 1e9, behavior: "smooth" }), 0);
     } catch (e) { if (!extra.kind) setText(draft); setReplyTo(rep); toast(errorText(e, t)); throw e; }
@@ -290,7 +312,7 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
       )}
       <div className={`thread-body ${bg.className} ${bg.light ? "bg-light" : ""}`} style={bg.style} ref={body} data-testid="thread-body">
         {cursor && <button className="btn btn-ghost btn-sm" style={{ alignSelf: "center" }} onClick={() => load(cursor)}>{t("common.loadMore")}</button>}
-        {state === "loading" ? <Loading lines={2} /> : state === "error" ? <ErrorState error={err} onRetry={() => load(null)} /> : msgs.length === 0 ? <Empty icon="chat" title={t("messages.emptySub")} /> : msgs.map((m) => m.kind === "system" ? <SystemNote key={m.id} m={m} /> : (
+        {state === "loading" ? <Loading lines={2} /> : state === "error" ? <ErrorState error={err} onRetry={() => load(null)} /> : msgs.length === 0 ? <Empty icon="chat" title={t("messages.emptySub")} /> : msgs.filter((m) => !m.expiresAt || new Date(m.expiresAt).getTime() > now).map((m) => m.kind === "system" ? <SystemNote key={m.id} m={m} members={c?.members ?? []} /> : (
           <div key={m.id} data-mid={m.id} className={`bubble-wrap ${m.mine ? "mine" : "theirs"} ${flash === m.id ? "flash" : ""}`}>
             <div className={`bubble ${m.mine ? "mine" : "theirs"} ${m.meta?.voice ? "is-voice" : ""}`} data-testid="msg"
               onContextMenu={(e) => { e.preventDefault(); openMenu(m, e.clientX, e.clientY); }}
@@ -298,8 +320,8 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
               onPointerUp={() => { if (press.current) clearTimeout(press.current); }} onPointerMove={() => { if (press.current) clearTimeout(press.current); }}
               onDoubleClick={() => !m.deleted && setReplyTo(m)}>
               {m.forwarded && !m.deleted && <div className="xs fwd-tag"><Icon name="forward" size={12} /> {t("chat.forwardedTag")}</div>}
-              {m.replyTo && <button type="button" className="reply-quote xs" onClick={() => jump(m.replyTo.id)}>{m.replyTo.body ?? t(`messages.preview.${m.replyTo.kind}`)}</button>}
-              {m.deleted ? <i className="muted">{t("messages.deleted")}</i> : <>
+              {m.replyTo && <button type="button" className="reply-quote xs" onClick={() => jump(m.replyTo.id)}>{m.replyTo.body ?? t(m.replyTo.protected ? "messages.preview.ephemeral" : `messages.preview.${m.replyTo.kind}`)}</button>}
+              {m.deleted ? <i className="muted">{t("messages.deleted")}</i> : m.ephemeral ? <EphemeralBubble m={m as any} onOpened={(r) => setMsgs((x) => x.map((y) => (y.id === m.id && y.ephemeral ? { ...y, expiresAt: r.expiresAt, ephemeral: { ...y.ephemeral, myOpens: r.opens, remaining: r.remaining } } : y)))} /> : <>
                 {m.media?.kind === "image" && <img src={m.media.urls.md ?? m.media.urls.lg} alt="" style={{ borderRadius: 12, maxHeight: 320, maxWidth: "100%" }} />}
                 {m.media?.kind === "video" && <video src={m.media.urls.mp4} controls style={{ borderRadius: 12, maxHeight: 320, maxWidth: "100%" }} />}
                 {m.media?.kind === "audio" && (m.meta?.voice
@@ -315,6 +337,7 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
               </>}
               <div className="meta row">
                 {m.pinned && <Icon name="pin" size={11} />}
+                {m.expiresAt && !m.deleted && <TtlBadge expiresAt={m.expiresAt} now={now} />}
                 {timeAgo(m.createdAt, t)}{m.editedAt && ` · ${t("messages.edited")}`}
                 {m.mine && !m.deleted && <Ticks m={m} readers={readers} />}
               </div>
@@ -324,7 +347,7 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
           </div>))}
       </div>
       <div className="composer-wrap">
-        {(replyTo || editing) && <div className="row between small muted composer-ctx" data-testid={editing ? "editing-bar" : "reply-bar"}><span className="ellipsis"><Icon name={editing ? "edit" : "reply"} size={14} /> {editing ? t("chat.editing") : (replyTo?.body ?? t(`messages.preview.${replyTo?.kind}`))}</span><button className="btn btn-sm" onClick={() => { if (editing) setText(""); setReplyTo(null); setEditing(null); }} aria-label={t("common.cancel")}>×</button></div>}
+        {(replyTo || editing) && <div className="row between small muted composer-ctx" data-testid={editing ? "editing-bar" : "reply-bar"}><span className="ellipsis"><Icon name={editing ? "edit" : "reply"} size={14} /> {editing ? t("chat.editing") : (replyTo?.body ?? t(replyTo?.ephemeral ? "messages.preview.ephemeral" : `messages.preview.${replyTo?.kind}`))}</span><button className="btn btn-sm" onClick={() => { if (editing) setText(""); setReplyTo(null); setEditing(null); }} aria-label={t("common.cancel")}>×</button></div>}
         {upl && (
           <div className="row small" role="status" style={{ padding: "8px 16px", borderTop: "1px solid var(--border)", gap: 10 }}>
             <Icon name={upl.voice ? "mic" : upl.file.type.startsWith("video/") ? "video" : upl.file.type.startsWith("image/") ? "image" : "file"} size={18} />
@@ -338,9 +361,11 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
             <button className="btn btn-sm" onClick={() => { uplCtl.current?.abort(); setUpl(null); }} aria-label={upl.state === "error" ? t("common.delete") : t("upload.cancel")}>×</button>
           </div>
         )}
+        {!editing && <OptsChip o={opts} onEdit={() => setOptsOpen(true)} onClear={() => setOpts(NO_OPTS)} />}
         <div className="composer">
           <input ref={file} type="file" hidden onChange={(e) => { void sendFile(e.target.files?.[0]); e.target.value = ""; }} />
           <button className="icon-btn" onClick={() => file.current?.click()} disabled={voiceBusy} aria-label={t("feed.addMedia")}><Icon name="image" /></button>
+          {!editing && <button className={`icon-btn ${hasOpts(opts) ? "on" : ""}`} onClick={() => setOptsOpen(true)} aria-label={t("smart.options")} title={t("smart.options")} aria-pressed={hasOpts(opts)} data-testid="msg-options-btn"><Icon name="lock" /></button>}
           {others.length > 0 && <button className="icon-btn" onClick={openGift} aria-label={t("gifts.send")} title={t("gifts.send")} data-testid="chat-gift"><Icon name="gift" /></button>}
           <textarea ref={input} className="textarea" rows={1} placeholder={t("messages.typeMessage")} value={text} maxLength={4000} onChange={(e) => onType(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && text.trim()) { e.preventDefault(); void send().catch(() => {}); } if (e.key === "Escape" && (editing || replyTo)) { setEditing(null); setReplyTo(null); if (editing) setText(""); } }} dir="auto" aria-label={t("messages.typeMessage")} />
           {text.trim() || editing
@@ -349,6 +374,7 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
         </div>
       </div>
       {menu && <MessageMenu m={menu.m} x={menu.x} y={menu.y} canEdit={canEdit(menu.m)} onReact={(e) => void react(menu.m, e)} onAction={(a) => void act(menu.m, a)} onClose={() => setMenu(null)} />}
+      {optsOpen && <MessageOptionsSheet value={opts} onChange={setOpts} onClose={() => setOptsOpen(false)} />}
       {forward && <ForwardModal messageId={forward} onClose={() => setForward(null)} />}
       {settings && c && <ChatSettings conv={c} onClose={() => setSettings(false)} onSaved={() => conv.reload()} />}
       {giftOpen && (
@@ -396,6 +422,14 @@ export default function Messages() {
     s?.on("message:new", h); s?.on("conversation:new", h);
     return () => { s?.off("message:new", h); s?.off("conversation:new", h); };
   }, [list.reload]); // eslint-disable-line react-hooks/exhaustive-deps
+  // إعادة الرسم عند انتهاء آخر رسالة مؤقتة في القائمة (حتى لا يبقى نصها ظاهراً)
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const next = Math.min(...(list.data?.items ?? []).map((c) => (c.lastMessage?.expiresAt ? new Date(c.lastMessage.expiresAt).getTime() : Infinity)).filter((x) => x > Date.now()));
+    if (!Number.isFinite(next)) return;
+    const tm = setTimeout(() => setTick((x) => x + 1), Math.min(next - Date.now() + 50, 2 ** 31 - 1));
+    return () => clearTimeout(tm);
+  });
   const needle = q.trim().toLowerCase();
   const items = (list.data?.items ?? []).filter((c) => (view === "unread" ? c.unread > 0 : view === "groups" ? c.type === "group" : true)
     && (!needle || convName(c).toLowerCase().includes(needle) || c.members.some((m) => m.username?.toLowerCase().includes(needle))));

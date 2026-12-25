@@ -40,8 +40,8 @@ function sniff(buf: Buffer): { kind: "image" | "video" | "audio" | "document"; m
   return null;
 }
 
-export function mediaView(m: typeof M.$inferSelect) {
-  const url = (v: string) => (m.isPrivate ? signedMediaUrl(m.id, v) : publicMediaUrl(m.id, v));
+export function mediaView(m: typeof M.$inferSelect, signed?: { ttlSec: number; noStore: boolean }) {
+  const url = (v: string) => (signed ? signedMediaUrl(m.id, v, signed.ttlSec, signed.noStore) : m.isPrivate ? signedMediaUrl(m.id, v) : publicMediaUrl(m.id, v));
   const urls: Record<string, string> = {};
   for (const k of Object.keys(m.variants ?? {})) urls[k] = url(k);
   // غلاف الريلز المختار من المحرر يحل محل الإطار التلقائي
@@ -160,19 +160,18 @@ export default async function mediaRoutes(app: FastifyInstance) {
   // تقديم الملفات مع دعم Range للفيديو
   app.get("/media/:id/:variant", async (req, reply) => {
     const { id, variant } = parse(z.object({ id: z.string().uuid(), variant: z.string().regex(/^[a-z0-9]{1,12}$/) }), req.params);
-    const { exp, sig } = req.query as { exp?: string; sig?: string };
+    const { exp, sig, ns } = req.query as { exp?: string; sig?: string; ns?: string };
     const [m] = await db.select().from(M).where(eq(M.id, id));
     if (!m) throw notFound();
-    if (m.isPrivate) {
-      let ok = verifyMediaSig(id, variant, exp, sig);
-      if (!ok && m.kind === "document") ok = false;
-      if (!ok) throw forbidden("invalid_signature");
+    const noStore = ns === "1";
+    if (m.isPrivate || noStore) {
+      if (!verifyMediaSig(id, variant, exp, sig, noStore)) throw forbidden("invalid_signature");
     }
     const key = variant === "original" ? m.storageKey : m.variants?.[variant];
     if (!key) throw notFound();
     reply.header("Content-Type", mimeOf(key));
     reply.header("Accept-Ranges", "bytes");
-    reply.header("Cache-Control", m.isPrivate ? "private, max-age=600" : "public, max-age=31536000, immutable");
+    reply.header("Cache-Control", noStore ? "no-store" : m.isPrivate ? "private, max-age=600" : "public, max-age=31536000, immutable");
     reply.header("X-Content-Type-Options", "nosniff");
     if (m.kind === "document") reply.header("Content-Disposition", "attachment");
     const range = req.headers.range?.match(/^bytes=(\d*)-(\d*)$/);
