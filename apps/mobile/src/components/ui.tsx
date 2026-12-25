@@ -9,7 +9,8 @@ import { errorText } from "../lib/errors";
 import { abs } from "../lib/api";
 import { Icon } from "./Icon";
 import { Appear, LivePulse, Pressy, Shimmer, Spin, Spinner } from "./motion";
-import Svg, { Circle, Defs, LinearGradient as SvgLinear, Stop } from "react-native-svg";
+import Svg, { Circle, Defs, LinearGradient as SvgLinear, Path as SvgPath, Stop } from "react-native-svg";
+import { BADGE_GLYPHS, SEAL_PATH, txt, typeOf, useVerificationTypes } from "../lib/verification";
 import { router } from "expo-router";
 import { useAvatarStatus, type AvatarStatus as AvatarStatusT } from "../lib/avatarStatus";
 import { useMotion } from "../lib/motion";
@@ -214,9 +215,22 @@ function PlainAvatar({ uri, name, size = 40, ring, online }: Parameters<typeof A
   );
 }
 
+/** شارة التوثيق: ختم بلون نوع التوثيق ورمزه كما تحددهما الإدارة؛ الاسم لقارئ الشاشة */
 export function Verified({ type, size = 16 }: { type?: string | null; size?: number }) {
+  const { locale } = useI18n();
+  useVerificationTypes();
   if (!type) return null;
-  return <View accessibilityLabel="verified" style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: C.blue, alignItems: "center", justifyContent: "center" }}><Icon name="check" size={size * 0.7} color="#fff" /></View>;
+  const vt = typeOf(type);
+  const color = vt?.color ?? C.blue;
+  const g = BADGE_GLYPHS[vt?.icon ?? "check"] ?? BADGE_GLYPHS.check;
+  return (
+    <View accessible accessibilityRole="image" accessibilityLabel={vt ? txt(vt.name, locale) : "verified"} testID="verified-badge" {...({ dataSet: { type } } as object)} style={{ width: size, height: size }}>
+      <Svg width={size} height={size} viewBox="0 0 24 24">
+        <SvgPath d={SEAL_PATH} fill={color} stroke={color} strokeWidth={1.2} strokeLinejoin="round" />
+        <SvgPath d={g.d} fill={g.fill ? "#fff" : "none"} stroke="#fff" strokeWidth={g.fill ? 0.6 : 2} strokeLinecap="round" strokeLinejoin="round" />
+      </Svg>
+    </View>
+  );
 }
 export function VipBadge({ label = "VIP" }: { label?: string }) {
   return <Gradient colors={G.gold} style={{ borderRadius: R.pill, paddingHorizontal: 8, paddingVertical: 2 }}><Text style={{ color: "#2A1A00", fontFamily: FONT.bold, fontSize: 11 }}>{label}</Text></Gradient>;

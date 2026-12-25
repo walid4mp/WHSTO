@@ -1,4 +1,5 @@
 import { cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { BADGE_GLYPHS, SEAL_PATH, txt, typeOf, useVerificationTypes } from "../lib/verification";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { useI18n } from "../lib/i18n";
@@ -87,8 +88,23 @@ export function Avatar({ src, name, size = 40, online, userId, ring, showOnline 
     </span>
   );
 }
-export function Verified({ type }: { type?: string | null }) {
-  return type ? <span style={{ color: "var(--blue)", display: "inline-flex" }} title={type}><Icon name="verified" size={16} /></span> : null;
+/** شارة التوثيق: ختم بلون نوع التوثيق ورمزه كما تحددهما الإدارة؛ الاسم في التلميح ولقارئ الشاشة */
+export function Verified({ type, size = 16 }: { type?: string | null; size?: number }) {
+  const { locale } = useI18n();
+  useVerificationTypes();
+  if (!type) return null;
+  const vt = typeOf(type);
+  const color = vt?.color ?? "#3B82F6";
+  const g = BADGE_GLYPHS[vt?.icon ?? "check"] ?? BADGE_GLYPHS.check;
+  const name = vt ? txt(vt.name, locale) : type;
+  return (
+    <span className="vbadge" role="img" aria-label={name} title={name} data-testid="verified-badge" data-type={type} style={{ display: "inline-flex", flexShrink: 0 }}>
+      <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+        <path d={SEAL_PATH} fill={color} stroke={color} strokeWidth={1.2} strokeLinejoin="round" />
+        <path d={g.d} fill={g.fill ? "#fff" : "none"} stroke="#fff" strokeWidth={g.fill ? 0.6 : 2} strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </span>
+  );
 }
 /** سطر مستخدم. link=false داخل الأزرار: الرابط داخل زر غير صالح، والضغط عليه ينقل إلى الملف بدل تنفيذ الزر */
 export function UserLine({ u, sub, size = 40, link = true }: { u: { id?: string; username: string; displayName: string; avatarUrl?: string | null; verifiedType?: string | null; online?: boolean }; sub?: ReactNode; size?: number; link?: boolean }) {

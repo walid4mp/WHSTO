@@ -173,6 +173,9 @@ export default function SettingsScreen() {
         </Section>
         <Section title={t("settings.account")}>
           <Toggle label={t("settings.privateAccount")} value={!!user?.isPrivate} onChange={setPrivate} />
+          <Pressy onPress={() => router.push("/verification")} testID="settings-verification" accessibilityRole="button" style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: S(1.5) }}>
+            <Txt>{t("settings.verification")}</Txt><Icon name="chevron" size={18} color={C.muted} />
+          </Pressy>
         </Section>
         <GenderCard />
         <CountryCard />

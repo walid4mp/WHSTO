@@ -13,7 +13,7 @@ import { decodeCursor, encodeCursor, pageQuery } from "../lib/pagination.js";
 import { isPresent } from "../lib/realtime.js";
 import { presenceFor } from "../lib/presence.js";
 import { publicMediaUrl } from "../lib/storage.js";
-import { BG_KINDS, BG_PRESETS, activePerks, effectiveDecor, summarize, tierAllowed } from "../lib/profile-perks.js";
+import { BG_KINDS, BG_PRESETS, activePerks, effectiveDecor, perkSummary, tierAllowed } from "../lib/profile-perks.js";
 import type { ProfileBg } from "../db/schema.js";
 import { notifyAvatar } from "../lib/avatarWatch.js";
 
@@ -53,7 +53,7 @@ async function profileView(u: typeof U.$inferSelect, viewerId: string | null) {
     [partner] = await db.select(userCard).from(U).where(eq(U.id, pid));
   }
   // الزينة المتحركة تُعرض فقط ما دامت صلاحية المدير فعّالة (حتى قبل أن تزيلها المهمة الدورية)
-  const perkSum = summarize(await activePerks(u.id));
+  const perkSum = await perkSummary(u.id);
   const decor = effectiveDecor(u, perkSum);
   // الحالة كما يحق للمشاهد رؤيتها (الخصوصية، الحظر، إعداد الإدارة)؛ صاحب الحساب يرى حالته
   const pres = viewerId && !own ? (await presenceFor(viewerId, [u.id])).get(u.id) : null;
@@ -62,7 +62,7 @@ async function profileView(u: typeof U.$inferSelect, viewerId: string | null) {
     avatarAnimUrl: decor.avatarAnimUrl, profileBg: decor.profileBg, location: u.location,
     profileViews: own || u.showProfileViews ? u.profileViews : null,
     ...(own ? { showProfileViews: u.showProfileViews, perks: perkSum } : {}),
-    website: u.website, verifiedType: u.verifiedType, isVip: u.isVip, isPrivate: u.isPrivate, level: u.level, xp: u.xp,
+    website: u.website, verifiedType: u.verifiedType, verifiedAt: u.verifiedType ? u.verifiedAt : null, verifiedUntil: u.verifiedType ? u.verifiedUntil : null, isVip: u.isVip, isPrivate: u.isPrivate, level: u.level, xp: u.xp,
     followerCount: u.followerCount + (u.followerBoost ?? 0), followingCount: u.followingCount, postCount: u.postCount, createdAt: u.createdAt,
     online: pres ? pres.online : settings?.showOnline !== false ? isPresent(u.id) : null,
     lastSeenAt: pres ? pres.lastSeenAt : settings?.showLastSeen !== false ? u.lastSeenAt : null,
@@ -109,7 +109,7 @@ export default async function userRoutes(app: FastifyInstance) {
   app.get("/me/perks", { preHandler: requireAuth }, async (req) => {
     const rows = await activePerks(me(req).id);
     return {
-      perks: summarize(rows),
+      perks: await perkSummary(me(req).id),
       grants: rows.map((r) => ({ id: r.id, perk: r.perk, kinds: r.kinds, expiresAt: r.expiresAt, createdAt: r.createdAt })),
       presets: BG_PRESETS, kinds: BG_KINDS,
     };
@@ -120,7 +120,7 @@ export default async function userRoutes(app: FastifyInstance) {
       kind: z.enum(BG_KINDS), preset: z.string().max(32).optional(), mediaId: z.string().uuid().optional(),
     }), req.body);
     const uid = me(req).id;
-    const sum = summarize(await activePerks(uid));
+    const sum = await perkSummary(uid);
     if (!sum.backgroundKinds.includes(b.kind)) throw new AppError(403, "perk_required", undefined, { perk: "animated_background", kind: b.kind });
     const [u] = await db.select().from(U).where(eq(U.id, uid));
     let bg: ProfileBg;
@@ -152,7 +152,7 @@ export default async function userRoutes(app: FastifyInstance) {
   app.put("/me/animated-avatar", { preHandler: requireVerified }, async (req) => {
     const b = parse(z.object({ mediaId: z.string().uuid() }), req.body);
     const uid = me(req).id;
-    if (!summarize(await activePerks(uid)).animatedAvatar) throw new AppError(403, "perk_required", undefined, { perk: "animated_avatar" });
+    if (!(await perkSummary(uid)).animatedAvatar) throw new AppError(403, "perk_required", undefined, { perk: "animated_avatar" });
     const [m] = await db.select().from(schema.media).where(and(eq(schema.media.id, b.mediaId), eq(schema.media.ownerId, uid)));
     if (!m || m.isPrivate || m.purpose !== "avatar_anim") throw badRequest("invalid_media");
     if (m.status !== "ready" || !m.variants?.anim) throw conflict("media_not_ready");
@@ -463,7 +463,10 @@ export default async function userRoutes(app: FastifyInstance) {
       or(ilike(U.username, `%${likeEscape(term)}%`), ilike(U.displayName, `%${likeEscape(term)}%`)),
       q.verified === "true" ? sql`${U.verifiedType} IS NOT NULL` : undefined,
       viewer ? sql`NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = ${U.id} AND b.blocked_id = ${viewer}) OR (b.blocker_id = ${viewer} AND b.blocked_id = ${U.id}))` : undefined,
-    )).orderBy(sql`(lower(${U.username}) = ${term}) DESC`, sql`similarity(lower(${U.username}) || ' ' || lower(${U.displayName}), ${term}) DESC`, desc(U.followerCount)).limit(q.limit);
+    )).orderBy(sql`(lower(${U.username}) = ${term}) DESC`,
+      // ميزة «أولوية البحث» لنوع التوثيق: دفعة معتدلة لا تتجاوز التطابق الأقوى
+      sql`similarity(lower(${U.username}) || ' ' || lower(${U.displayName}), ${term}) + CASE WHEN EXISTS (SELECT 1 FROM verification_types vt WHERE vt.key = ${U.verifiedType} AND vt.active AND (vt.benefits->>'searchBoost')::boolean IS TRUE) THEN 0.15 ELSE 0 END DESC`,
+      desc(U.followerCount)).limit(q.limit);
     return { items: rows };
   });
 

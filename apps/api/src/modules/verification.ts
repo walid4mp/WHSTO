@@ -5,6 +5,7 @@ import { db, schema } from "../db/index.js";
 import { requireVerified, requireAuth, me } from "../lib/auth.js";
 import { parse, idParam } from "../lib/validate.js";
 import { badRequest, conflict, notFound, forbidden } from "../lib/errors.js";
+import { publicType, verificationType, verificationTypes } from "../lib/verification.js";
 
 const VR = schema.verificationRequests, VD = schema.verificationDocuments;
 const docSchema = z.array(z.object({ mediaId: z.string().uuid(), kind: z.enum(["id_card", "passport", "driver_license", "business_registration", "tax_document", "official_letter", "other"]) })).min(1).max(6);
@@ -25,11 +26,14 @@ async function attachDocs(requestId: string, uid: string, docs: z.infer<typeof d
 export default async function verificationRoutes(app: FastifyInstance) {
   app.post("/verification", { preHandler: requireVerified, config: { rateLimit: { max: 5, timeWindow: "1 day" } } }, async (req) => {
     const b = parse(z.object({
-      category: z.enum(["public_figure", "creator", "business", "organization", "other"]),
+      category: z.string().max(32),
       legalName: z.string().trim().min(2).max(140), country: z.string().regex(/^[A-Z]{2}$/),
       links: z.array(z.string().url().max(300)).max(10).default([]), notes: z.string().max(2000).default(""), documents: docSchema,
     }), req.body);
     const uid = me(req).id;
+    // النوع يجب أن يكون مفعّلاً ومتاحاً للطلب (بعض الأنواع تمنحها الإدارة فقط)
+    const t = await verificationType(b.category);
+    if (!t || !t.active || !t.requestable) throw badRequest("invalid_verification_type");
     const [open] = await db.select().from(VR).where(and(eq(VR.userId, uid), inArray(VR.status, ["pending", "needs_info"])));
     if (open) throw conflict("request_already_open");
     const [u] = await db.select({ v: schema.users.verifiedType, created: schema.users.createdAt, totp: schema.users.totpEnabled }).from(schema.users).where(eq(schema.users.id, uid));
@@ -44,9 +48,19 @@ export default async function verificationRoutes(app: FastifyInstance) {
     });
     return { request: r };
   });
+  // أنواع التوثيق كما تعرضها الواجهات: الاسم واللون والرمز والوصف والشروط والمزايا
+  app.get("/verification/types", async (_req, reply) => {
+    reply.header("cache-control", "public, max-age=60");
+    return { items: (await verificationTypes()).filter((t) => t.active).map(publicType) };
+  });
   app.get("/verification/me", { preHandler: requireAuth }, async (req) => {
-    const rows = await db.select().from(VR).where(eq(VR.userId, me(req).id)).orderBy(desc(VR.createdAt));
-    return { items: rows.map(({ reviewerId, ...r }) => r) };
+    const uid = me(req).id;
+    const [rows, [u]] = await Promise.all([
+      db.select().from(VR).where(eq(VR.userId, uid)).orderBy(desc(VR.createdAt)),
+      db.select({ type: schema.users.verifiedType, since: schema.users.verifiedAt, until: schema.users.verifiedUntil }).from(schema.users).where(eq(schema.users.id, uid)),
+    ]);
+    // قرار الرفض يظهر لصاحبه؛ اسم المراجع لا يظهر
+    return { items: rows.map(({ reviewerId: _r, ...r }) => r), current: u?.type ? u : null };
   });
   app.post("/verification/:id/respond", { preHandler: requireVerified }, async (req) => {
     const { id } = parse(idParam, req.params);

@@ -1,6 +1,7 @@
 import { and, eq, gt, isNull, lte, or, sql } from "drizzle-orm";
 import { db, schema } from "../db/index.js";
-import type { ProfileBg } from "../db/schema.js";
+import type { ProfileBg, VerificationBenefits } from "../db/schema.js";
+import { benefitsOf } from "./verification.js";
 
 /**
  * صلاحيات الملف الشخصي التي تمنحها الإدارة فقط:
@@ -37,15 +38,32 @@ export async function activePerks(userId: string) {
 }
 
 /** ملخص الصلاحيات الفعّالة: هل الصورة المتحركة مسموحة، وما أنواع الخلفية المسموحة، وأقرب انتهاء */
-export function summarize(rows: Array<typeof P.$inferSelect>) {
+export function summarize(rows: Array<typeof P.$inferSelect>, vb?: VerificationBenefits | null, vUntil?: Date | null) {
   const bg = rows.filter((r) => r.perk === "animated_background");
   const av = rows.filter((r) => r.perk === "animated_avatar");
-  const kinds = [...new Set(bg.flatMap((r) => (r.kinds?.length ? r.kinds : [...BG_KINDS])))].filter((k): k is BgKind => (BG_KINDS as readonly string[]).includes(k));
+  const vKinds = vb?.backgroundKinds ?? [];
+  const kinds = [...new Set([...bg.flatMap((r) => (r.kinds?.length ? r.kinds : [...BG_KINDS])), ...vKinds])].filter((k): k is BgKind => (BG_KINDS as readonly string[]).includes(k));
   const until = (l: typeof rows) => (l.some((r) => !r.expiresAt) ? null : l.reduce<Date | null>((m, r) => (r.expiresAt && (!m || r.expiresAt > m) ? r.expiresAt : m), null));
+  // مزايا نوع التوثيق تُضاف إلى منح الإدارة الفردية (ولا تلغيها)؛ وتنتهي بانتهاء التوثيق
+  const later = (a: Date | null, b: Date | null | undefined) => (a === null || b === null || b === undefined ? null : a > b ? a : b);
+  const vAv = !!vb?.animatedAvatar;
   return {
-    animatedAvatar: av.length > 0, animatedAvatarUntil: av.length ? until(av) : null,
-    backgroundKinds: kinds, backgroundUntil: bg.length ? until(bg) : null,
+    animatedAvatar: av.length > 0 || vAv,
+    animatedAvatarUntil: vAv ? (av.length ? later(until(av), vUntil ?? null) : vUntil ?? null) : av.length ? until(av) : null,
+    backgroundKinds: kinds,
+    backgroundUntil: vKinds.length ? (bg.length ? later(until(bg), vUntil ?? null) : vUntil ?? null) : bg.length ? until(bg) : null,
+    fromVerification: { animatedAvatar: vAv, backgroundKinds: vKinds.filter((k) => (BG_KINDS as readonly string[]).includes(k)) },
   };
+}
+
+/** ملخص الصلاحيات الفعّالة لحساب: منح الإدارة الفردية + مزايا نوع توثيقه */
+export async function perkSummary(userId: string) {
+  const [[u], rows] = await Promise.all([
+    db.select({ t: schema.users.verifiedType, until: schema.users.verifiedUntil }).from(schema.users).where(eq(schema.users.id, userId)),
+    activePerks(userId),
+  ]);
+  const live = u?.t && (!u.until || u.until > new Date()) ? u.t : null;
+  return summarize(rows, await benefitsOf(live), live ? u!.until : null);
 }
 
 /** ما يُعرض فعلاً: ما لم تعد صلاحيته فعّالة لا يُعرض حتى قبل أن تنظّفه المهمة الدورية */
@@ -59,7 +77,7 @@ export function effectiveDecor(u: { avatarAnimUrl: string | null; profileBg: Pro
 export async function enforceDecor(userId: string) {
   const [u] = await db.select({ avatarAnimUrl: schema.users.avatarAnimUrl, profileBg: schema.users.profileBg, isVip: schema.users.isVip, verifiedType: schema.users.verifiedType }).from(schema.users).where(eq(schema.users.id, userId));
   if (!u) return;
-  const eff = effectiveDecor(u, summarize(await activePerks(userId)));
+  const eff = effectiveDecor(u, await perkSummary(userId));
   const patch: Partial<typeof schema.users.$inferInsert> = {};
   if (u.avatarAnimUrl && !eff.avatarAnimUrl) patch.avatarAnimUrl = null;
   if (u.profileBg && !eff.profileBg) patch.profileBg = null;

@@ -11,11 +11,12 @@ import { errorText } from "../lib/errors";
 import { useAsync } from "../lib/useAsync";
 import { confirmAction } from "../lib/confirm";
 import { WEB_URL } from "../lib/config";
-import { fmtNum } from "@whsto/i18n";
+import { fmtDate, fmtNum } from "@whsto/i18n";
+import { txt, typeOf, useVerificationTypes } from "../lib/verification";
 import { HighlightsRow } from "./stories/Highlights";
 import { GiftPicker } from "./Gifts";
 import { AccountState } from "./Identity";
-import { ActionSheet, Avatar, Button, Empty, ErrorState, IconButton, Loading, Row, Tabs, Txt, Verified, VipBadge, useToast, type SheetAction } from "./ui";
+import { ActionSheet, Avatar, Button, Empty, ErrorState, IconButton, Loading, Row, Sheet, Tabs, Txt, Verified, VipBadge, useToast, type SheetAction } from "./ui";
 import { Icon } from "./Icon";
 import { Appear, Aurora, Pressy } from "./motion";
 import { useMotion } from "../lib/motion";
@@ -36,7 +37,7 @@ function Stat({ n, label }: { n: number; label: string }) {
 
 /** ملف شخصي: غلاف + صورة متداخلة + إحصاءات + تبويبات من /users/:id/posts?type= */
 export function ProfileView({ username, header }: { username: string; header?: ReactNode }) {
-  const { t, rtl } = useI18n();
+  const { t, rtl, locale } = useI18n();
   const { user } = useAuth();
   const toast = useToast();
   const { width } = useWindowDimensions();
@@ -58,6 +59,8 @@ export function ProfileView({ username, header }: { username: string; header?: R
   useEffect(() => { void loadPosts(null); }, [loadPosts]);
   const removeItem = (id: string) => setPosts((x) => ({ ...x, items: x.items.filter((i) => i.id !== id) }));
   const [busy, setBusy] = useState(false);
+  const [vInfo, setVInfo] = useState(false);
+  useVerificationTypes();
   const [giftOpen, setGiftOpen] = useState(false);
   // إن تعذّر تحميل صورة الغلاف نعرض تدرّج الهوية بدل مساحة رمادية فارغة
   const [failedCover, setFailedCover] = useState<string | null>(null);
@@ -92,6 +95,8 @@ export function ProfileView({ username, header }: { username: string; header?: R
     ] : []),
   ];
 
+  const vtP = typeOf(p.verifiedType);
+  const frameT = vtP?.benefits.avatarFrame ? vtP : null;
   const head = (
     <View>
       {/* الغلاف: صورة المستخدم أو تدرّج الهوية */}
@@ -110,7 +115,7 @@ export function ProfileView({ username, header }: { username: string; header?: R
       <View style={{ paddingHorizontal: S(2), gap: S(1.5), marginTop: -48 }}>
         <Row style={{ alignItems: "flex-end", justifyContent: "space-between" }}>
           <Appear kind="zoom">
-            <View style={{ borderRadius: 60, padding: 3, backgroundColor: C.bg, ...glow(p.isVip ? C.gold : C.purple, 18, 0.5) }}>
+            <View testID="profile-avatar-frame" {...({ dataSet: { frame: frameT?.key ?? "" } } as object)} style={{ borderRadius: 60, padding: 3, backgroundColor: frameT ? frameT.color : C.bg, ...glow(frameT ? frameT.color : p.isVip ? C.gold : C.purple, 18, frameT ? 0.7 : 0.5) }}>
               {p.avatarAnimUrl ? <AnimatedAvatar anim={p.avatarAnimUrl} still={p.avatarUrl} size={96} running={focused} /> : <Avatar uri={p.avatarUrl} name={p.displayName} size={96} ring={p.isVip ? "vip" : undefined} online={p.online === true} userId={p.id} />}
             </View>
           </Appear>
@@ -119,7 +124,7 @@ export function ProfileView({ username, header }: { username: string; header?: R
         <Appear index={1} style={{ gap: 4 }}>
           <Row gap={0.75} style={{ flexWrap: "wrap" }}>
             <Txt variant="h2" style={{ fontSize: 22 }}>{p.displayName}</Txt>
-            <Verified type={p.verifiedType} size={18} />
+            {!!p.verifiedType && <Pressy onPress={() => setVInfo(true)} accessibilityRole="button" accessibilityLabel={t("verif.details")} testID="verified-open"><Verified type={p.verifiedType} size={20} /></Pressy>}
             {p.isVip && <VipBadge />}
           </Row>
           <Txt variant="muted"><Txt variant="muted">{"⁨@"}{p.username}{"⁩"}</Txt> · {t("profile.level")} {p.level}</Txt>
@@ -162,6 +167,19 @@ export function ProfileView({ username, header }: { username: string; header?: R
         {p.canSeeContent && <View style={{ marginHorizontal: -S(2) }}><HighlightsRow author={{ id: p.id, username: p.username, displayName: p.displayName, avatarUrl: p.avatarUrl ?? null, verifiedType: p.verifiedType }} isSelf={self} /></View>}
         {p.canSeeContent && <View style={{ marginHorizontal: -S(2) }}><Tabs scroll value={tab} onChange={setTab} items={[{ key: "all", label: t("profile.tabAll") }, { key: "media", label: t("profile.tabMedia"), icon: "image" }, { key: "reel", label: t("profile.tabReels"), icon: "reels" }, { key: "reposts", label: t("profile.tabReposts"), icon: "repost" }, { key: "text", label: t("profile.tabText"), icon: "text" }]} /></View>}
       </View>
+      {vInfo && !!p.verifiedType && (
+        <Sheet title={t("verif.details")} onClose={() => setVInfo(false)}>
+          <View testID="verified-info" style={{ alignItems: "center", gap: S(1), paddingBottom: S(2) }}>
+            <Verified type={p.verifiedType} size={56} />
+            <Txt variant="title">{p.displayName}</Txt>
+            <View style={{ backgroundColor: `${vtP?.color ?? C.blue}22`, borderRadius: R.pill, paddingHorizontal: 12, paddingVertical: 4 }}><Txt style={{ color: vtP?.color ?? C.blue, fontFamily: FONT.bold }}>{vtP ? txt(vtP.name, locale) : p.verifiedType}</Txt></View>
+            {!!vtP && <Txt variant="muted" style={{ textAlign: "center" }}>{txt(vtP.description, locale)}</Txt>}
+            {!!p.verifiedAt && <Txt testID="verified-since">{t("verif.since", { date: fmtDate(p.verifiedAt, locale) })}</Txt>}
+            {!!p.verifiedUntil && <Txt variant="muted" testID="verified-until">{t("verif.until", { date: fmtDate(p.verifiedUntil, locale) })}</Txt>}
+            <Txt variant="muted" style={{ textAlign: "center", fontSize: 12 }}>{t("verif.notPaid")}</Txt>
+          </View>
+        </Sheet>
+      )}
       {giftOpen && <GiftPicker receiverId={p.id} receiverName={p.displayName} onClose={() => setGiftOpen(false)} />}
       <ActionSheet visible={menu === "main"} onClose={() => setMenu(null)} title={t("profile.options")} actions={menuActions} />
       <ActionSheet visible={menu === "report"} onClose={() => setMenu(null)} title={t("report.title")} actions={REPORT_REASONS.map((r) => ({ label: t(`report.reasons.${r}`), onPress: () => act(() => api("/reports", { body: { targetType: "user", targetId: p.id, reason: r } }), t("report.sent")) }))} />

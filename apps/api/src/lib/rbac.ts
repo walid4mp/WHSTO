@@ -9,7 +9,7 @@ export const PERMISSIONS = [
   "live.monitor", "live.moderate",
   "finance.view", "finance.manage", "finance.refund", "payouts.manage",
   "gifts.manage", "stickers.manage", "competitions.manage", "games.monitor", "games.manage",
-  "verification.view", "verification.decide", "verification.documents",
+  "verification.view", "verification.decide", "verification.documents", "verification.types",
   "promotions.review", "ads.view", "ads.manage", "ads.review",
   "ai.view", "ai.manage",
   "site.manage", "flags.manage", "audit.view", "announcements.manage",

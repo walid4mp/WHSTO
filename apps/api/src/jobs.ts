@@ -9,6 +9,7 @@ import { notify } from "./lib/notify.js";
 import { resumePendingMedia } from "./lib/media-processing.js";
 import { cleanStaleUploads, purgeMedia } from "./lib/media-cleanup.js";
 import { sweepExpiredPerks } from "./lib/profile-perks.js";
+import { sweepExpiredVerifications } from "./lib/verification.js";
 import { expireLiveLocations } from "./modules/locations.js";
 import { sendDueScheduled } from "./modules/chatTools.js";
 
@@ -66,11 +67,10 @@ export async function runJobsOnce(log?: FastifyBaseLogger, opts: { force?: boole
     });
     // 4b) صلاحيات الملف الشخصي المنتهية: إزالة الخلفية/الصورة المتحركة التي لم تعد مسموحة
     await step("profilePerks", sweepExpiredPerks);
-    // 5) انتهاء التوثيق المؤقت
+    // 5) انتهاء التوثيق المؤقت: الحساب حسب users.verified_until (مع السجل)، والطلب القديم يُعلَّم منتهياً فقط
     await step("verificationExpiry", async () => {
-      const exp = await db.update(schema.verificationRequests).set({ status: "expired" }).where(and(eq(schema.verificationRequests.status, "approved"), lte(schema.verificationRequests.expiresAt, new Date()))).returning();
-      for (const v of exp) { await db.update(schema.users).set({ verifiedType: null, verifiedAt: null }).where(eq(schema.users.id, v.userId)); await notify({ userId: v.userId, type: "verification", entityType: "verification", entityId: v.id, data: { decision: "expired" } }); }
-      return exp.length;
+      await db.update(schema.verificationRequests).set({ status: "expired" }).where(and(eq(schema.verificationRequests.status, "approved"), lte(schema.verificationRequests.expiresAt, new Date())));
+      return sweepExpiredVerifications();
     });
     // 6) رفع التعليق المؤقت وانتهاء VIP
     await step("suspensions", async () => (await db.update(schema.users).set({ status: "active", statusReason: null, suspendedUntil: null }).where(and(eq(schema.users.status, "suspended"), lte(schema.users.suspendedUntil, new Date()))).returning({ id: schema.users.id })).length);

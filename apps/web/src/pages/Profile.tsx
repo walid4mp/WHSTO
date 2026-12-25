@@ -5,7 +5,8 @@ import { useAuth } from "../lib/auth";
 import { api, ApiError } from "../lib/api";
 import { AccountState, AvatarPicker } from "../components/Identity";
 import { errorText } from "../lib/errors";
-import { fmtNum } from "../lib/format";
+import { fmtDate, fmtNum } from "../lib/format";
+import { txt, typeOf, useVerificationTypes } from "../lib/verification";
 import Feed from "../components/Feed";
 import { ActionSheet, Avatar, ErrorState, Field, Loading, Modal, Tabs, Verified, useAsync, useToast } from "../components/ui";
 import { Icon } from "../components/Icon";
@@ -17,6 +18,26 @@ import { ProfileDecorEditor } from "../components/ProfileDecorEditor";
 import GiftPicker from "../components/Gifts";
 
 type P = Record<string, any>;
+
+/** تفاصيل التوثيق كما يراها الجميع: النوع ووصفه وتاريخ المنح والانتهاء (بلا أي سبب داخلي) */
+function VerificationInfo({ type, since, until, name, onClose }: { type: string; since?: string | null; until?: string | null; name: string; onClose: () => void }) {
+  const { t, locale } = useI18n();
+  useVerificationTypes();
+  const vt = typeOf(type);
+  return (
+    <Modal title={t("verif.details")} onClose={onClose}>
+      <div className="stack" style={{ alignItems: "center", textAlign: "center" }} data-testid="verified-info">
+        <Verified type={type} size={56} />
+        <div className="bold">{name}</div>
+        <div className="badge" style={{ background: `${vt?.color ?? "#3B82F6"}22`, color: vt?.color ?? "var(--blue)" }}>{vt ? txt(vt.name, locale) : type}</div>
+        {vt && <p className="muted small">{txt(vt.description, locale)}</p>}
+        {since && <div className="small" data-testid="verified-since">{t("verif.since", { date: fmtDate(since, locale) })}</div>}
+        {until && <div className="small muted" data-testid="verified-until">{t("verif.until", { date: fmtDate(until, locale) })}</div>}
+        <p className="muted small">{t("verif.notPaid")}</p>
+      </div>
+    </Modal>
+  );
+}
 type Tab = "all" | "media" | "reel" | "reposts" | "text";
 const USER_REPORT_REASONS = ["spam", "harassment", "impersonation", "hate", "scam", "minor_safety", "other"] as const;
 
@@ -94,18 +115,23 @@ export default function Profile() {
   const [tab, setTab] = useState<Tab>("all");
   const [reporting, setReporting] = useState(false);
   const [gifting, setGifting] = useState(false);
+  const [vInfo, setVInfo] = useState(false);
+  useVerificationTypes();
   if (s.loading && !s.data) return <main className="page"><Loading lines={2} /></main>;
   if (s.error) return <main className="page">{s.error instanceof ApiError && s.error.status === 404 ? <AccountState state="blocked" action={<Link className="btn btn-ghost btn-sm" to="/explore">{t("profile.notFound")}</Link>} /> : <ErrorState error={s.error} onRetry={s.reload} />}</main>;
   const p = s.data!.profile;
+  const vt = typeOf(p.verifiedType);
+  const frame = !!vt?.benefits.avatarFrame;
   const act = async (fn: () => Promise<unknown>) => { if (!user) return nav("/login"); try { await fn(); s.reload(); } catch (e) { toast(errorText(e, t)); } };
   const message = () => act(async () => { const r = await api<{ conversation: { id: string } }>("/conversations", { body: { type: "direct", userIds: [p.id] } }); nav(`/messages/${r.conversation.id}`); });
   return (
     <main className="page">
+      {vInfo && p.verifiedType && <VerificationInfo type={p.verifiedType} since={p.verifiedAt} until={p.verifiedUntil} name={p.displayName} onClose={() => setVInfo(false)} />}
       <div className="card" style={{ padding: 0, overflow: "hidden" }}>
         <Cover url={p.coverUrl} bg={p.profileBg} />
         <div className="profile-head" style={{ padding: 16, marginTop: -56 }}>
           <div className="row between" style={{ alignItems: "flex-end" }}>
-            <span className="appear-zoom" style={{ border: "4px solid var(--surface)", borderRadius: "50%", ...stagger(1) }}>{p.avatarAnimUrl ? <AnimatedAvatar anim={p.avatarAnimUrl} still={p.avatarUrl} name={p.displayName} size={96} /> : <Avatar src={p.avatarUrl} name={p.displayName} size={96} online={!!p.online} userId={p.id} />}</span>
+            <span className="appear-zoom" data-testid="profile-avatar-frame" data-frame={frame ? vt!.key : undefined} style={{ border: `4px solid ${frame ? vt!.color : "var(--surface)"}`, borderRadius: "50%", ...(frame ? { boxShadow: `0 0 0 3px var(--surface), 0 0 18px ${vt!.color}66` } : {}), ...stagger(1) }}>{p.avatarAnimUrl ? <AnimatedAvatar anim={p.avatarAnimUrl} still={p.avatarUrl} name={p.displayName} size={96} /> : <Avatar src={p.avatarUrl} name={p.displayName} size={96} online={!!p.online} userId={p.id} />}</span>
             <div className="row wrap">
               {p.isSelf ? (<>
                 <button className="btn btn-ghost" onClick={() => setEdit(true)}>{t("profile.editProfile")}</button>
@@ -123,7 +149,7 @@ export default function Profile() {
               </>)}
             </div>
           </div>
-          <h1 className="h2 row appear" style={{ marginTop: 12, ...stagger(2) }}>{p.displayName}<Verified type={p.verifiedType} />{p.isVip && <span className="badge badge-purple">VIP</span>}</h1>
+          <h1 className="h2 row appear" style={{ marginTop: 12, ...stagger(2) }}>{p.displayName}{p.verifiedType && <button type="button" className="btn-reset" style={{ display: "inline-flex", background: "none", border: 0, padding: 0, cursor: "pointer" }} aria-label={t("verif.details")} data-testid="verified-open" onClick={() => setVInfo(true)}><Verified type={p.verifiedType} size={20} /></button>}{p.isVip && <span className="badge badge-purple">VIP</span>}</h1>
           <div className="muted">@{p.username} · {t("profile.level")} {p.level}{p.followsYou && <span className="badge" style={{ marginInlineStart: 8 }}>{t("common.following")}</span>}</div>
           {p.bio && <p dir="auto" style={{ whiteSpace: "pre-wrap" }}>{p.bio}</p>}
           {p.location && <div className="small muted row" data-testid="profile-location" style={{ gap: 4 }}>📍 <span dir="auto">{p.location}</span></div>}

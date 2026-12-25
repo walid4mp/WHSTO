@@ -11,7 +11,7 @@ import { requireVerified, me, optionalAuth } from "../lib/auth.js";
 import { AppError, badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
 import { config } from "../config.js";
 import { abs, ensureDir, ffprobe, mimeOf, openStored, verifyMediaSig, publicMediaUrl, signedMediaUrl } from "../lib/storage.js";
-import { activePerks, summarize } from "../lib/profile-perks.js";
+import { perkSummary, type summarize } from "../lib/profile-perks.js";
 import { enqueueMedia } from "../lib/media-processing.js";
 import { parse } from "../lib/validate.js";
 import { hasPermission } from "../lib/rbac.js";
@@ -74,7 +74,7 @@ export default async function mediaRoutes(app: FastifyInstance) {
     // الزينة المتحركة يمنحها المدير فقط: نرفض الرفع قبل أن نستهلك المعالجة
     let perkSum: ReturnType<typeof summarize> | null = null;
     if (q.purpose === "avatar_anim" || q.purpose === "profile_bg") {
-      perkSum = summarize(await activePerks(me(req).id));
+      perkSum = await perkSummary(me(req).id);
       if (q.purpose === "avatar_anim" && !perkSum.animatedAvatar) throw reject("perk_required", 403, { perk: "animated_avatar" });
       if (q.purpose === "profile_bg" && !perkSum.backgroundKinds.some((k) => k === "video" || k === "animated_image")) throw reject("perk_required", 403, { perk: "animated_background" });
     }

@@ -97,8 +97,11 @@ export const users = pgTable("users", {
   statusReason: text("status_reason"),
   suspendedUntil: ts("suspended_until"),
   adminRole: adminRole("admin_role"),
-  verifiedType: verifiedType("verified_type"),
+  // مفتاح نوع التوثيق من verification_types (كان enum ثابتاً؛ صار قابلاً للإدارة)
+  verifiedType: varchar("verified_type", { length: 32 }),
   verifiedAt: ts("verified_at"),
+  // انتهاء التوثيق المؤقت (فارغ = دائم)؛ تنظّفه مهمة دورية
+  verifiedUntil: ts("verified_until"),
   isPrivate: boolean("is_private").notNull().default(false),
   isVip: boolean("is_vip").notNull().default(false),
   vipUntil: ts("vip_until"),
@@ -1018,7 +1021,7 @@ export const payoutRequests = pgTable("payout_requests", {
 export const verificationRequests = pgTable("verification_requests", {
   id: id(),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  category: verifiedType("category").notNull(),
+  category: varchar("category", { length: 32 }).notNull(),
   legalName: varchar("legal_name", { length: 140 }).notNull(),
   country: varchar("country", { length: 2 }).notNull(),
   links: jsonb("links").$type<string[]>().notNull().default([]),
@@ -1030,6 +1033,43 @@ export const verificationRequests = pgTable("verification_requests", {
   decidedAt: ts("decided_at"),
   expiresAt: ts("expires_at"),
 }, (t) => [index("vr_status_idx").on(t.status, t.createdAt), index("vr_user_idx").on(t.userId)]);
+/** أنواع التوثيق التي تديرها الإدارة: الشارة واللون والوصف والشروط والمزايا لكل نوع */
+export type VerificationBenefits = {
+  avatarFrame?: boolean; // إطار ملوّن حول الصورة في الملف الشخصي
+  animatedAvatar?: boolean; // صورة شخصية متحركة دون منح منفصل
+  backgroundKinds?: string[]; // أنواع خلفيات الملف المتاحة لهذا النوع (BG_KINDS)
+  searchBoost?: boolean; // أولوية معتدلة في نتائج البحث عن الحسابات
+};
+export type I18nText = { ar?: string; en?: string; fr?: string };
+export const verificationTypes = pgTable("verification_types", {
+  key: varchar("key", { length: 32 }).primaryKey(),
+  name: jsonb("name").$type<I18nText>().notNull().default({}),
+  description: jsonb("description").$type<I18nText>().notNull().default({}),
+  requirements: jsonb("requirements").$type<I18nText>().notNull().default({}),
+  color: varchar("color", { length: 9 }).notNull().default("#3B82F6"),
+  icon: varchar("icon", { length: 16 }).notNull().default("check"), // check|star|crown|shield|building|mic|flame|diamond
+  benefits: jsonb("benefits").$type<VerificationBenefits>().notNull().default({}),
+  defaultMonths: integer("default_months"),
+  requestable: boolean("requestable").notNull().default(true),
+  active: boolean("active").notNull().default(true),
+  sortOrder: integer("sort_order").notNull().default(0),
+  createdAt: createdAt(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+/** سجل التوثيق: كل منح أو تغيير أو تمديد أو سحب أو انتهاء، مع المنفّذ والسبب الداخلي */
+export const verificationLog = pgTable("verification_log", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  action: varchar("action", { length: 12 }).notNull(), // grant|change|extend|revoke|expire
+  typeKey: varchar("type_key", { length: 32 }),
+  prevTypeKey: varchar("prev_type_key", { length: 32 }),
+  source: varchar("source", { length: 12 }).notNull(), // request|admin|system|legacy
+  requestId: uuid("request_id").references(() => verificationRequests.id, { onDelete: "set null" }),
+  reason: text("reason"),
+  expiresAt: ts("expires_at"),
+  actorId: uuid("actor_id").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+}, (t) => [index("vlog_user_idx").on(t.userId, t.createdAt)]);
 export const verificationDocuments = pgTable("verification_documents", {
   id: id(),
   requestId: uuid("request_id").notNull().references(() => verificationRequests.id, { onDelete: "cascade" }),

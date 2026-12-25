@@ -5,7 +5,9 @@ import { useAuth } from "../../lib/auth";
 import { errorText } from "../../lib/errors";
 import { useI18n, useLocalized } from "../../lib/i18n";
 import { fmtDate, fmtMoney, fmtNum } from "../../lib/format";
-import { Async, Empty, ErrorState, Field, Loading, Modal, Tabs, UserLine, useAsync, useToast } from "../../components/ui";
+import { Async, Empty, ErrorState, Field, Loading, Modal, Tabs, UserLine, Verified, useAsync, useToast } from "../../components/ui";
+import { txt, typeOf, useVerificationTypes } from "../../lib/verification";
+import { UserVerificationPanel, VerificationTypesAdmin } from "./VerificationAdmin";
 import { Icon } from "../../components/Icon";
 import { Brand } from "../../components/Layout";
 import { Head, useReason, type Perm, type UC } from "./shared";
@@ -33,6 +35,7 @@ const SECTIONS: Array<{ path: string; key: string; icon: string; perm: Perm }> =
   { path: "finance", key: "finance", icon: "wallet", perm: "finance.view" },
   { path: "payouts", key: "payouts", icon: "diamond", perm: "payouts.manage" },
   { path: "verification", key: "verification", icon: "verified", perm: "verification.view" },
+  { path: "verification-types", key: "verificationTypes", icon: "verified", perm: "verification.view" },
   { path: "ads", key: "ads", icon: "megaphone", perm: "ads.view" },
   { path: "competitions", key: "competitions", icon: "trophy", perm: "competitions.manage" },
   { path: "ai", key: "ai", icon: "spark", perm: "ai.view" },
@@ -82,6 +85,7 @@ export default function Admin() {
           <Route path="finance" element={guard("finance.view", <Finance can={can} />)} />
           <Route path="payouts" element={guard("payouts.manage", <Payouts />)} />
           <Route path="verification" element={guard("verification.view", <Verifications can={can} />)} />
+          <Route path="verification-types" element={guard("verification.view", <VerificationTypesAdmin can={can} />)} />
           <Route path="ads" element={guard("ads.view", <AdsAdmin can={can} />)} />
           <Route path="competitions" element={guard("competitions.manage", <CompetitionsAdmin />)} />
           <Route path="ai" element={guard("ai.view", <AiAdmin can={can} />)} />
@@ -143,7 +147,7 @@ function Users({ can }: { can: (p: Perm) => boolean }) {
       <Async s={s}>{(d) => d.items.length === 0 ? <Empty icon="users" title={t("common.empty")} /> : (
         <div className="table-wrap"><table className="table"><thead><tr><th>{t("admin.users")}</th><th>{t("auth.email")}</th><th>{t("common.status")}</th><th>{t("admin.role")}</th><th>{t("common.date")}</th></tr></thead>
           <tbody>{d.items.map((u) => <tr key={u.id} onClick={() => setOpen(u.id)} style={{ cursor: "pointer" }}>
-            <td><b>{u.displayName}</b> <span className="xs faint">@{u.username}</span> {u.isVip && <span className="badge badge-purple">VIP</span>}</td>
+            <td><b>{u.displayName}</b> <Verified type={u.verifiedType} /> <span className="xs faint">@{u.username}</span> {u.isVip && <span className="badge badge-purple">VIP</span>}</td>
             <td className="small" dir="ltr">{u.email ?? u.phone ?? "—"}</td><td><span className={`badge ${u.status === "active" ? "badge-success" : "badge-danger"}`}>{t(`admin.ustatus.${u.status}`)}</span></td>
             <td className="small">{u.adminRole ? t(`admin.roles.${u.adminRole}`) : "—"}</td><td className="small">{fmtDate(u.createdAt, locale)}</td></tr>)}</tbody></table></div>
       )}</Async>
@@ -184,6 +188,7 @@ function UserDetail({ id, can, onClose }: { id: string; can: (p: Perm) => boolea
           {can("users.roles") && <Field label={t("admin.role")}><select className="input" value={d.user.adminRole ?? ""} onChange={(e) => run(() => api(`/admin/users/${id}/role`, { body: { role: e.target.value || null } }))}><option value="">{t("admin.noRole")}</option>{ROLES.map((r) => <option key={r} value={r}>{t(`admin.roles.${r}`)}</option>)}</select></Field>}
           {d.wallet && <div className="card stack-1"><div className="row between small"><span>{t("wallet.coins")}: <b>{fmtNum(d.wallet.coins, locale)}</b> · {t("wallet.diamonds")}: <b>{fmtNum(d.wallet.diamonds, locale)}</b></span>{d.wallet.frozen && <span className="badge badge-danger">{t("admin.frozen")}</span>}</div>
             {can("finance.manage") && <div className="row"><button className="btn btn-ghost btn-sm" onClick={adjust}>{t("admin.adjust")}</button><button className="btn btn-ghost btn-sm" onClick={() => freeze(!d.wallet!.frozen)}>{d.wallet.frozen ? t("admin.unfreeze") : t("admin.freeze")}</button></div>}</div>}
+          {can("verification.view") && <UserVerificationPanel userId={id} can={can} />}
           {(can("users.perks") || can("users.view")) && <UserPerksPanel userId={id} can={can} />}
           <div className="small"><b>{t("admin.reports")}</b> ({d.reports.length})</div>
           {d.reports.slice(0, 5).map((r) => <div key={r.id} className="row between xs"><span>{r.reason}</span><span className="faint">{r.status} · {fmtDate(r.createdAt, locale)}</span></div>)}
@@ -368,6 +373,7 @@ function Payouts() {
 
 function Verifications({ can }: { can: (p: Perm) => boolean }) {
   const { t, locale } = useI18n();
+  useVerificationTypes();
   const [status, setStatus] = useState<"pending" | "needs_info" | "approved" | "rejected">("pending");
   const [open, setOpen] = useState<string | null>(null);
   const s = useAsync(() => api<{ items: Array<{ v: { id: string; category: string; legalName: string; country: string; createdAt: string }; user: UC }> }>("/admin/verifications", { query: { status } }), [status]);
@@ -376,7 +382,7 @@ function Verifications({ can }: { can: (p: Perm) => boolean }) {
       <Head title={t("admin.verification")} />
       <Tabs value={status} onChange={setStatus} items={[["pending", t("settings.verStatus.pending")], ["needs_info", t("settings.verStatus.needs_info")], ["approved", t("settings.verStatus.approved")], ["rejected", t("settings.verStatus.rejected")]]} />
       <Async s={s}>{(d) => d.items.length === 0 ? <Empty icon="verified" title={t("common.empty")} /> : (
-        <div className="stack-1">{d.items.map(({ v, user }) => <button key={v.id} className="card row between" style={{ cursor: "pointer", color: "inherit", textAlign: "start" }} onClick={() => setOpen(v.id)}><UserLine u={user} size={32} link={false} sub={`${t(`settings.verCat.${v.category}`)} · ${v.legalName} · ${v.country}`} /><span className="xs faint">{fmtDate(v.createdAt, locale)}</span></button>)}</div>
+        <div className="stack-1">{d.items.map(({ v, user }) => <button key={v.id} className="card row between" style={{ cursor: "pointer", color: "inherit", textAlign: "start" }} onClick={() => setOpen(v.id)}><UserLine u={user} size={32} link={false} sub={`${txt(typeOf(v.category)?.name, locale) || v.category} · ${v.legalName} · ${v.country}`} /><span className="xs faint">{fmtDate(v.createdAt, locale)}</span></button>)}</div>
       )}</Async>
       {open && <VerificationDetail id={open} can={can} onClose={() => { setOpen(null); s.reload(); }} />}
     </>
@@ -384,21 +390,28 @@ function Verifications({ can }: { can: (p: Perm) => boolean }) {
 }
 
 function VerificationDetail({ id, can, onClose }: { id: string; can: (p: Perm) => boolean; onClose: () => void }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const toast = useToast();
   const { ask, el } = useReason();
+  const types = useVerificationTypes();
+  const [aType, setAType] = useState("");
+  const [aMonths, setAMonths] = useState("");
   const s = useAsync(() => api<{ request: { id: string; category: string; legalName: string; country: string; links: string[]; notes: string; status: string }; documents: Array<{ id: string; kind: string; media: { urls: Record<string, string>; mime?: string } | null; restricted: boolean }> }>(`/admin/verifications/${id}`), [id]);
-  const decide = async (decision: "approved" | "rejected" | "needs_info" | "revoked") => { const reason = await ask(t(`admin.vd.${decision}`)); if (!reason) return; try { await api(`/admin/verifications/${id}/decide`, { body: { decision, reason } }); onClose(); } catch (x) { toast(errorText(x, t)); } };
+  const decide = async (decision: "approved" | "rejected" | "needs_info" | "revoked") => { const reason = await ask(t(`admin.vd.${decision}`)); if (!reason) return; try { await api(`/admin/verifications/${id}/decide`, { body: { decision, reason, ...(decision === "approved" ? { ...(aType ? { type: aType } : {}), ...(aMonths ? { validMonths: Number(aMonths) } : {}) } : {}) } }); onClose(); } catch (x) { toast(errorText(x, t)); } };
   return (
     <Modal title={t("admin.verification")} onClose={onClose}>
       <Async s={s}>{(d) => (
         <div className="stack">
-          <div className="small"><b>{d.request.legalName}</b> · {t(`settings.verCat.${d.request.category}`)} · {d.request.country}</div>
+          <div className="small row" style={{ gap: 6 }}><Verified type={d.request.category} /><b>{d.request.legalName}</b> · {txt(typeOf(d.request.category)?.name, locale) || d.request.category} · {d.request.country}</div>
           {d.request.links.map((l) => <a key={l} className="xs" dir="ltr" href={l} target="_blank" rel="noopener noreferrer">{l}</a>)}
           {d.request.notes && <p className="small muted">{d.request.notes}</p>}
           <b className="small">{t("admin.documents")}</b>
           {d.documents.map((doc) => doc.restricted || !doc.media ? <div key={doc.id} className="alert alert-info small">{t(`settings.docKind.${doc.kind}`)} — {t("admin.restricted")}</div>
             : <a key={doc.id} href={doc.media.urls.original ?? Object.values(doc.media.urls)[0]} target="_blank" rel="noopener noreferrer" className="small">{t(`settings.docKind.${doc.kind}`)} ↗</a>)}
+          {can("verification.decide") && ["pending", "needs_info"].includes(d.request.status) && <div className="row wrap" style={{ gap: 8 }}>
+            <Field label={t("verif.approveAs")}><select className="input" value={aType || d.request.category} onChange={(e) => setAType(e.target.value)} data-testid="vd-type">{types.filter((x) => x.active).map((x) => <option key={x.key} value={x.key}>{txt(x.name, locale)}</option>)}</select></Field>
+            <Field label={t("verif.f.defaultMonths")} hint={t("verif.emptyDefault")}><input className="input" type="number" min={1} max={60} value={aMonths} onChange={(e) => setAMonths(e.target.value)} data-testid="vd-months" /></Field>
+          </div>}
           {can("verification.decide") && ["pending", "needs_info"].includes(d.request.status) && <div className="row" style={{ flexWrap: "wrap" }}>
             <button className="btn btn-primary btn-sm" onClick={() => decide("approved")}>{t("admin.approve")}</button>
             <button className="btn btn-ghost btn-sm" onClick={() => decide("needs_info")}>{t("admin.needsInfo")}</button>

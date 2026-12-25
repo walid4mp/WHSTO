@@ -10,7 +10,8 @@ import { getAppearance, setAppearance, type AppearancePref } from "../lib/theme"
 import { setMotionPref, useMotion } from "../lib/motion";
 import { fmtDate } from "../lib/format";
 import { MESSAGE_TONES, RINGTONES, playSound, setTonePrefs, type MessageTone, type Ringtone } from "../lib/tones";
-import { Async, Field, Tabs, useAsync, useToast } from "../components/ui";
+import { Async, Field, Tabs, Verified, useAsync, useToast } from "../components/ui";
+import { txt, typeOf, useVerificationTypes } from "../lib/verification";
 import { waitReady } from "../components/Composer";
 import { Icon } from "../components/Icon";
 import { UsernameCard } from "../components/UsernameCard";
@@ -279,8 +280,10 @@ function SoundPrefs({ v, save }: { v: S; save: (p: Partial<S>) => void }) {
 
 function Verification() {
   const { t, locale } = useI18n();
-  const s = useAsync(() => api<{ items: Array<{ id: string; category: string; status: string; createdAt: string; decisionReason?: string | null }> }>("/verification/me"), []);
+  const s = useAsync(() => api<{ items: Array<{ id: string; category: string; status: string; createdAt: string; decisionReason?: string | null }>; current: { type: string; since: string | null; until: string | null } | null }>("/verification/me"), []);
+  const types = useVerificationTypes().filter((x) => x.requestable);
   const [f, setF] = useState({ category: "creator", legalName: "", country: "", links: "", notes: "" });
+  const sel = typeOf(f.category);
   const [docs, setDocs] = useState<File[]>([]);
   const [kind, setKind] = useState("id_card");
   const [err, setErr] = useState<string | null>(null);
@@ -300,10 +303,14 @@ function Verification() {
   return (
     <div className="stack">
       <div className="alert alert-info">{t("settings.verificationNote")}</div>
-      <Async s={s}>{(d) => <>{d.items.map((r) => <div key={r.id} className="card row between small"><span>{t(`settings.verCat.${r.category}`)} · {fmtDate(r.createdAt, locale)}</span><span className="badge">{t(`settings.verStatus.${r.status}`)}</span></div>)}</>}</Async>
-      {!open && (
+      <Async s={s}>{(d) => <>
+        {d.current && <div className="card row" data-testid="verif-current" style={{ gap: 10 }}><Verified type={d.current.type} size={28} /><div className="stack" style={{ gap: 2 }}><span className="bold">{txt(typeOf(d.current.type)?.name, locale) || d.current.type}</span><span className="small muted">{d.current.since && t("verif.since", { date: fmtDate(d.current.since, locale) })}{d.current.until ? ` · ${t("verif.until", { date: fmtDate(d.current.until, locale) })}` : ` · ${t("verif.permanent")}`}</span></div></div>}
+        {d.items.map((r) => <div key={r.id} className="card row between small"><span>{txt(typeOf(r.category)?.name, locale) || r.category} · {fmtDate(r.createdAt, locale)}</span><span className="badge">{t(`settings.verStatus.${r.status}`)}</span>{r.decisionReason && ["rejected", "needs_info"].includes(r.status) && <span className="muted small" style={{ flexBasis: "100%" }}>{r.decisionReason}</span>}</div>)}
+      </>}</Async>
+      {!open && !s.data?.current && (
         <form className="card stack" onSubmit={submit}>
-          <Field label={t("settings.verCategory")}><select className="input" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>{["public_figure", "creator", "business", "organization", "other"].map((k) => <option key={k} value={k}>{t(`settings.verCat.${k}`)}</option>)}</select></Field>
+          <Field label={t("settings.verCategory")}><select className="input" data-testid="verif-category" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>{types.map((k) => <option key={k.key} value={k.key}>{txt(k.name, locale)}</option>)}</select></Field>
+          {sel && <div className="row" style={{ gap: 10, alignItems: "flex-start" }} data-testid="verif-type-info"><Verified type={sel.key} size={26} /><div className="stack small" style={{ gap: 4 }}><span>{txt(sel.description, locale)}</span><span className="muted"><b>{t("verif.requirements")}:</b> {txt(sel.requirements, locale)}</span></div></div>}
           <Field label={t("settings.legalName")}><input className="input" maxLength={140} value={f.legalName} onChange={(e) => setF({ ...f, legalName: e.target.value })} /></Field>
           <Field label={t("ads.country")}><input className="input" dir="ltr" maxLength={2} placeholder="DZ" value={f.country} onChange={(e) => setF({ ...f, country: e.target.value })} /></Field>
           <Field label={t("settings.links")} hint={t("common.optional")}><textarea className="textarea" dir="ltr" value={f.links} onChange={(e) => setF({ ...f, links: e.target.value })} /></Field>

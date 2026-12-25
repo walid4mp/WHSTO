@@ -16,6 +16,7 @@ import { invalidateModerationCache } from "../lib/moderation.js";
 import { AI_FEATURES, aiHealth, defaultProvider } from "../lib/ai.js";
 import { mediaView } from "./media.js";
 import { BG_KINDS, PERKS, enforceDecor } from "../lib/profile-perks.js";
+import { VERIFICATION_ICONS, applyAfter, invalidateVerificationTypes, monthsFromNow, setVerification, verificationType } from "../lib/verification.js";
 import { endLive } from "./live.js";
 import { endCall } from "./calls.js";
 import { userCard } from "../lib/social.js";
@@ -519,19 +520,113 @@ export default async function adminRoutes(app: FastifyInstance) {
   });
   app.post("/admin/verifications/:id/decide", { preHandler: requirePermission("verification.decide") }, async (req) => {
     const { id } = parse(idParam, req.params);
-    const b = parse(z.object({ decision: z.enum(["approved", "rejected", "needs_info", "revoked"]), reason: z.string().trim().min(3).max(1000), validMonths: z.number().int().min(1).max(60).optional() }), req.body);
+    const b = parse(z.object({
+      decision: z.enum(["approved", "rejected", "needs_info", "revoked"]), reason: z.string().trim().min(3).max(1000),
+      // عند القبول: يمكن للمراجع اعتماد نوع غير الذي طلبه المستخدم، ومدة غير المدة الافتراضية للنوع
+      type: z.string().max(32).optional(), validMonths: z.number().int().min(1).max(60).nullable().optional(),
+    }), req.body);
     const out = await db.transaction(async (tx) => {
       const [v] = await tx.select().from(schema.verificationRequests).where(eq(schema.verificationRequests.id, id)).for("update");
       if (!v) throw notFound();
       const allowed = b.decision === "revoked" ? ["approved"] : ["pending", "needs_info"];
       if (!allowed.includes(v.status)) throw conflict("invalid_state");
-      await tx.update(schema.verificationRequests).set({ status: b.decision, reviewerId: me(req).id, decisionReason: b.reason, decidedAt: new Date(), expiresAt: b.decision === "approved" && b.validMonths ? new Date(Date.now() + b.validMonths * 30 * 86400_000) : null }).where(eq(schema.verificationRequests.id, id));
-      if (b.decision === "approved") await tx.update(U).set({ verifiedType: v.category, verifiedAt: new Date() }).where(eq(U.id, v.userId));
-      if (b.decision === "revoked") await tx.update(U).set({ verifiedType: null, verifiedAt: null }).where(eq(U.id, v.userId));
-      await adminAudit(req, `verification.${b.decision}`, "verification", id, { reason: b.reason, userId: v.userId }, { status: v.status }, tx);
-      return v;
+      let set: Awaited<ReturnType<typeof setVerification>> = null, typeKey: string | null = null, until: Date | null = null;
+      if (b.decision === "approved") {
+        const t = await verificationType(b.type ?? v.category);
+        if (!t || !t.active) throw badRequest("invalid_verification_type");
+        typeKey = t.key; until = monthsFromNow(b.validMonths === undefined ? t.defaultMonths : b.validMonths);
+        set = await setVerification(tx, { userId: v.userId, typeKey, until, source: "request", requestId: id, reason: b.reason, actorId: me(req).id });
+      }
+      if (b.decision === "revoked") set = await setVerification(tx, { userId: v.userId, typeKey: null, until: null, source: "request", requestId: id, reason: b.reason, actorId: me(req).id });
+      await tx.update(schema.verificationRequests).set({ status: b.decision, reviewerId: me(req).id, decisionReason: b.reason, decidedAt: new Date(), expiresAt: b.decision === "approved" ? until : null, ...(typeKey ? { category: typeKey } : {}) }).where(eq(schema.verificationRequests.id, id));
+      await adminAudit(req, `verification.${b.decision}`, "verification", id, { reason: b.reason, userId: v.userId, type: typeKey, until }, { status: v.status, category: v.category }, tx);
+      return { v, set, typeKey, until };
     });
-    await notify({ userId: out.userId, type: "verification", entityType: "verification", entityId: id, data: { decision: b.decision, reason: b.reason } });
+    if (out.set) await applyAfter(out.v.userId, out.set.action, out.typeKey, out.until);
+    // قرار الطلب نفسه (رفض أو طلب معلومات) يُبلَّغ مع سببه لأنه موجّه لصاحب الطلب
+    if (b.decision === "rejected" || b.decision === "needs_info") await notify({ userId: out.v.userId, type: "verification", entityType: "verification", entityId: id, data: { decision: b.decision, reason: b.reason } });
+    return { ok: true };
+  });
+
+  /* ───────── أنواع التوثيق ومزاياها (بلا تعديل للكود) ───────── */
+  const VT = schema.verificationTypes;
+  const i18n = z.object({ ar: z.string().trim().max(400).optional(), en: z.string().trim().max(400).optional(), fr: z.string().trim().max(400).optional() });
+  const typeBody = z.object({
+    name: i18n, description: i18n.default({}), requirements: i18n.default({}),
+    color: z.string().regex(/^#[0-9a-fA-F]{6}$/), icon: z.enum(VERIFICATION_ICONS),
+    benefits: z.object({ avatarFrame: z.boolean().optional(), animatedAvatar: z.boolean().optional(), backgroundKinds: z.array(z.enum(BG_KINDS)).max(BG_KINDS.length).optional(), searchBoost: z.boolean().optional() }).strict(),
+    defaultMonths: z.number().int().min(1).max(60).nullable().default(null),
+    requestable: z.boolean().default(true), active: z.boolean().default(true), sortOrder: z.number().int().min(0).max(10000).default(100),
+  });
+  app.get("/admin/verification-types", { preHandler: requirePermission("verification.view") }, async () => {
+    const counts = await db.execute(sql`SELECT verified_type AS key, count(*)::int AS n FROM users WHERE verified_type IS NOT NULL GROUP BY 1`);
+    const m = new Map((counts.rows as Array<{ key: string; n: number }>).map((r) => [r.key, r.n]));
+    return { items: (await db.select().from(VT).orderBy(VT.sortOrder, VT.key)).map((t) => ({ ...t, users: m.get(t.key) ?? 0 })), icons: VERIFICATION_ICONS, backgroundKinds: BG_KINDS };
+  });
+  app.post("/admin/verification-types", { preHandler: requirePermission("verification.types") }, async (req) => {
+    const b = parse(typeBody.extend({ key: z.string().regex(/^[a-z][a-z0-9_]{1,31}$/) }), req.body);
+    if (!b.name.ar && !b.name.en && !b.name.fr) throw badRequest("name_required");
+    const [row] = await db.insert(VT).values({ ...b, benefits: { ...b.benefits, backgroundKinds: [...new Set(b.benefits.backgroundKinds ?? [])] } }).onConflictDoNothing().returning();
+    if (!row) throw conflict("type_exists");
+    invalidateVerificationTypes();
+    await adminAudit(req, "verification.type_create", "verification_type", undefined, row);
+    return { type: row };
+  });
+  app.patch("/admin/verification-types/:key", { preHandler: requirePermission("verification.types") }, async (req) => {
+    const { key } = parse(z.object({ key: z.string().max(32) }), req.params);
+    const b = parse(typeBody.partial(), req.body);
+    const [before] = await db.select().from(VT).where(eq(VT.key, key));
+    if (!before) throw notFound();
+    const patch = { ...b, ...(b.benefits ? { benefits: { ...b.benefits, backgroundKinds: [...new Set(b.benefits.backgroundKinds ?? [])] } } : {}), updatedAt: new Date() };
+    const [row] = await db.update(VT).set(patch).where(eq(VT.key, key)).returning();
+    invalidateVerificationTypes();
+    await adminAudit(req, "verification.type_update", "verification_type", undefined, { key, ...b }, before);
+    // تقليص المزايا أو تعطيل النوع: ما لم يعد مسموحاً يُزال من ملفات حاملي هذا النوع الآن
+    if (b.benefits || b.active === false) {
+      const holders = await db.select({ id: U.id }).from(U).where(eq(U.verifiedType, key)).limit(5000);
+      for (const h of holders) await enforceDecor(h.id);
+    }
+    return { type: row };
+  });
+
+  /* ───────── توثيق حساب مباشرة من الإدارة، وسجله ───────── */
+  app.get("/admin/users/:id/verification", { preHandler: requirePermission("verification.view") }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const [u] = await db.select({ type: U.verifiedType, since: U.verifiedAt, until: U.verifiedUntil }).from(U).where(eq(U.id, id));
+    if (!u) throw notFound();
+    const VL = schema.verificationLog;
+    const log = await db.select().from(VL).where(eq(VL.userId, id)).orderBy(desc(VL.createdAt)).limit(100);
+    const ids = [...new Set(log.map((l) => l.actorId).filter((x): x is string => !!x))];
+    const names = new Map((ids.length ? await db.select({ id: U.id, username: U.username }).from(U).where(inArray(U.id, ids)) : []).map((x) => [x.id, x.username]));
+    const requests = await db.select({ id: schema.verificationRequests.id, category: schema.verificationRequests.category, status: schema.verificationRequests.status, createdAt: schema.verificationRequests.createdAt, decidedAt: schema.verificationRequests.decidedAt }).from(schema.verificationRequests).where(eq(schema.verificationRequests.userId, id)).orderBy(desc(schema.verificationRequests.createdAt)).limit(20);
+    return { current: u, log: log.map((l) => ({ ...l, actor: l.actorId ? names.get(l.actorId) ?? null : null })), requests };
+  });
+  app.put("/admin/users/:id/verification", { preHandler: requirePermission("verification.decide") }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const b = parse(z.object({ type: z.string().max(32), months: z.number().int().min(1).max(60).nullable(), reason: z.string().trim().min(3).max(1000) }), req.body);
+    const t = await verificationType(b.type);
+    if (!t || !t.active) throw badRequest("invalid_verification_type");
+    const until = monthsFromNow(b.months);
+    const out = await db.transaction(async (tx) => {
+      const r = await setVerification(tx, { userId: id, typeKey: t.key, until, source: "admin", reason: b.reason, actorId: me(req).id });
+      if (!r) throw notFound();
+      await adminAudit(req, `verification.${r.action}`, "user", id, { type: t.key, until, reason: b.reason }, { type: r.before.t, until: r.before.until }, tx);
+      return r;
+    });
+    await applyAfter(id, out.action, t.key, until);
+    return { ok: true, action: out.action };
+  });
+  app.delete("/admin/users/:id/verification", { preHandler: requirePermission("verification.decide") }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const b = parse(z.object({ reason: z.string().trim().min(3).max(1000) }), req.body);
+    const out = await db.transaction(async (tx) => {
+      const r = await setVerification(tx, { userId: id, typeKey: null, until: null, source: "admin", reason: b.reason, actorId: me(req).id });
+      if (!r) throw notFound();
+      if (r.action === "noop") throw conflict("not_verified");
+      await adminAudit(req, "verification.revoke", "user", id, { reason: b.reason }, { type: r.before.t, until: r.before.until }, tx);
+      return r;
+    });
+    await applyAfter(id, out.action, null, null);
     return { ok: true };
   });
 

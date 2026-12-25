@@ -176,6 +176,13 @@
       "when": 1798210515116,
       "tag": "0024_chat_notes_lock",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798216373181,
+      "tag": "0025_verification_types",
+      "breakpoints": true
     }
   ]
 }
