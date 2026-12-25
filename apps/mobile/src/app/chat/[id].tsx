@@ -1,8 +1,10 @@
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView, TextInput, View } from "react-native";
+import * as DocumentPicker from "expo-document-picker";
 import * as Clipboard from "expo-clipboard";
 import { Image } from "expo-image";
+import { LinearGradient } from "expo-linear-gradient";
 import * as ImagePicker from "expo-image-picker";
 import { router, useLocalSearchParams } from "expo-router";
 import { api, abs, ApiError, isCancelled, uploadUri, waitReady, type MediaRef } from "../../lib/api";
@@ -27,7 +29,8 @@ import { LiveMapSheet, LocationBubble, LocationSheet, type Loc } from "../../com
 import { ChatLockSection, DraftBanner, DraftSheet, LockScreen, NotesSheet, startDraft, type DraftState, type DraftStatus } from "../../components/chat/Collab";
 import { unlockHeaders } from "../../lib/chatLock";
 import { ThreadChip, ThreadSheet, msgText, type ThreadInfo } from "../../components/chat/Threads";
-import { PollBubble, PollSheet, ScheduleSheet, ScheduledListSheet, ToolsSheet, statusLine, type Poll, type Scheduled } from "../../components/chat/Tools";
+import { AttachSheet, ExpressionSheet, HeaderMenu, MessageInfoSheet, ReportSheet, TONES, type AttachItem } from "../../components/chat/Composer";
+import { PollBubble, PollSheet, ScheduleSheet, ScheduledListSheet, statusLine, type Poll, type Scheduled } from "../../components/chat/Tools";
 import { activeHere, onLiveSharesChange, resumeLocal, stopLocal, stopShare } from "../../lib/liveShare";
 import { EphemeralBubble, MessageOptionsSheet, NO_OPTS, OptsChip, TtlBadge, hasOpts, optsPayload, type Eph, type MsgOpts } from "../../components/chat/Ephemeral";
 import { useCalls } from "../../components/Calls";
@@ -43,6 +46,8 @@ import type { StoryAuthor, StoryData } from "../../components/stories/model";
 type Msg = { id: string; clientId?: string | null; pending?: boolean; failed?: string | null; profile?: { id: string; username?: string; displayName?: string; avatarUrl?: string | null; verifiedType?: string | null; unavailable?: boolean } | null; conversationId: string; kind?: string; post?: SharedPost | null; story?: SharedStory | null; body: string | null; createdAt: string; editedAt?: string | null; deleted?: boolean; mine?: boolean; media?: { kind: string; urls: Record<string, string>; durationMs?: number | null } | null; sticker?: { url: string } | null; replyTo?: { id?: string; body: string | null; kind?: string } | null; meta?: Record<string, any> | null; reactions?: { userId: string; type: string }[]; pinned?: boolean; forwarded?: boolean; sender?: { id: string; displayName: string; avatarUrl?: string | null }; ephemeral?: Eph; expiresAt?: string | null; location?: Loc | null; poll?: Poll | null; threadRootId?: string | null; thread?: ThreadInfo | null; bookmarked?: boolean };
 
 type Member = { id: string; displayName: string; avatarUrl?: string | null };
+/** ملف عام (PDF/صوت) من منتقي الملفات */
+type DocFile = { uri: string; name: string; type: string; kind: "file" };
 /** رسالة هدية → حدث للمسرح المركزي (المعرّف = رقم معاملة الهدية، فلا تُعرض مرتين) */
 function giftEventOf(m: Msg, members: Member[], replay = false): GiftEvent | null {
   const meta = m.meta;
@@ -240,7 +245,19 @@ export default function Chat() {
   const [replyTo, setReplyTo] = useState<Msg | null>(null);
   const [editing, setEditing] = useState<Msg | null>(null);
   const [menu, setMenu] = useState<Msg | null>(null);
-  const [forward, setForward] = useState<string | null>(null);
+  const [forward, setForward] = useState<string[] | null>(null);
+  // أزرار شريط الكتابة والقوائم الجديدة
+  const [attachOpen, setAttachOpen] = useState(false);
+  const [exprOpen, setExprOpen] = useState(false);
+  const [headMenu, setHeadMenu] = useState(false);
+  const [infoOf, setInfoOf] = useState<Msg | null>(null);
+  const [reportOf, setReportOf] = useState<Msg | null>(null);
+  // وضع التحديد (null = غير مفعّل)
+  const [selected, setSelected] = useState<string[] | null>(null);
+  const [caps, setCaps] = useState<{ gif: boolean; gifProvider: string | null }>({ gif: false, gifProvider: null });
+  useEffect(() => { api<{ gif: boolean; gifProvider: string | null }>("/chat/capabilities").then(setCaps, () => {}); }, []);
+  useEffect(() => { setSelected(null); }, [id]);
+  const selRef = useRef({ start: 0, end: 0 });
   const [settings, setSettings] = useState(false);
   const [pinnedMsg, setPinnedMsg] = useState<Msg | null>(null);
   const [search, setSearch] = useState<{ q: string; items: Msg[] | null; type?: string } | null>(null);
@@ -250,7 +267,6 @@ export default function Chat() {
   // خيارات الرسالة التالية، وساعة تُخفي الرسائل المنتهية فور انتهائها
   const [opts, setOpts] = useState<MsgOpts>(NO_OPTS);
   const [optsOpen, setOptsOpen] = useState(false);
-  const [toolsOpen, setToolsOpen] = useState(false);
   const [pollOpen, setPollOpen] = useState(false);
   const [sched, setSched] = useState<{ edit?: Scheduled } | null>(null);
   const [schedList, setSchedList] = useState(false);
@@ -274,7 +290,7 @@ export default function Chat() {
   const listRef = useRef<FlatList<Msg>>(null);
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
   // ملف قيد الإرسال في المحادثة: نسبة التقدم، الإلغاء، وإعادة المحاولة دون إعادة الاختيار
-  const [upl, setUpl] = useState<{ cid?: string; file: PickedFile | VoiceResult; voice?: VoiceResult; progress: number; state: "uploading" | "processing" | "error"; error?: unknown; ready?: MediaRef } | null>(null);
+  const [upl, setUpl] = useState<{ cid?: string; file: PickedFile | VoiceResult | DocFile; voice?: VoiceResult; progress: number; state: "uploading" | "processing" | "error"; error?: unknown; ready?: MediaRef } | null>(null);
   const uplCtl = useRef<AbortController | null>(null);
   const lastTyping = useRef(0);
   const typingStop = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -401,6 +417,15 @@ export default function Chat() {
       try { const r = await api<{ message: Msg }>(`/messages/${m.id}`, { method: "PATCH", body: { body: draft } }); setMsgs((x) => x.map((y) => (y.id === m.id ? { ...y, ...r.message, mine: true } : y))); return true; }
       catch (e) { setEditing(m); setComposer(draft, true); toast(errorText(e, t)); return false; }
     }
+    // ملصق أو GIF: رسالة مستقلة لا تأخذ النص المكتوب ولا تمسح الحقل
+    if (extra.kind === "sticker" || extra.kind === "gif") {
+      try {
+        const r = await api<{ message: Msg }>(`/conversations/${id}/messages`, { body: { clientId: uuid(), replyToId: replyTo?.id, ...extra } });
+        setReplyTo(null);
+        setMsgs((x) => (x.some((y) => y.id === r.message.id) ? x : [{ ...r.message, mine: true }, ...x]));
+        return true;
+      } catch (e) { toast(errorText(e, t)); return false; }
+    }
     const media = !!extra.mediaId;
     const draft = media && extra.kind === "audio" ? "" : textRef.current, reply = replyTo;
     if (!draft.trim() && !media) return false;
@@ -424,7 +449,7 @@ export default function Chat() {
       return true;
     } catch (e) { if (draft) setComposer(draft); setReplyTo(reply); toast(errorText(e, t)); return false; }
   };
-  const uploadAndSend = async (file: PickedFile | VoiceResult, readyBefore?: MediaRef, voice?: VoiceResult, cidBefore?: string) => {
+  const uploadAndSend = async (file: PickedFile | VoiceResult | DocFile, readyBefore?: MediaRef, voice?: VoiceResult, cidBefore?: string) => {
     uplCtl.current?.abort();
     const c = new AbortController();
     uplCtl.current = c;
@@ -439,7 +464,7 @@ export default function Chat() {
         ready = up.media.status === "ready" ? up.media : await waitReady(up.media.id, "kind" in file && file.kind === "video" ? 30 * 60_000 : 3 * 60_000, c.signal);
       }
       // الرسالة تُرسل فقط بعد حفظ الملف وتجهيزه؛ وإن فشل الإرسال نعيده بالملف نفسه دون رفع جديد
-      const extra = voice ? { kind: "audio", mediaId: ready.id, waveform: voice.waveform, clientId: cid } : { kind: ready.kind === "video" ? "video" : "image", mediaId: ready.id, clientId: cid };
+      const extra = voice ? { kind: "audio", mediaId: ready.id, waveform: voice.waveform, clientId: cid } : { kind: ready.kind === "video" ? "video" : ready.kind === "image" ? "image" : ready.kind === "audio" ? "audio" : "file", mediaId: ready.id, clientId: cid };
       if (await send(extra)) setUpl(null);
       else setUpl({ cid, file, voice, progress: 1, state: "error", ready });
     } catch (e) {
@@ -458,9 +483,30 @@ export default function Chat() {
     if (bad) { toast(errorText(bad, t)); return; }
     void uploadAndSend(file);
   };
+  const takePhoto = async () => {
+    const perm = await ImagePicker.requestCameraPermissionsAsync();
+    if (!perm.granted) { toast(t("upload.cameraDenied")); return; }
+    const res = await ImagePicker.launchCameraAsync({ mediaTypes: ["images", "videos"], quality: 0.85 });
+    if (res.canceled || !res.assets?.length) return;
+    const file = fileFromAsset(res.assets[0]);
+    const bad = checkFile(file, "message", await getLimits());
+    if (bad) { toast(errorText(bad, t)); return; }
+    void uploadAndSend(file);
+  };
+  /** ملف (PDF أو صوت): الخادم يتحقق من النوع الفعلي ويرفض غير المدعوم برسالة واضحة */
+  const sendDoc = async () => {
+    const r = await DocumentPicker.getDocumentAsync({ type: ["application/pdf", "audio/*"], copyToCacheDirectory: true });
+    if (r.canceled || !r.assets?.length) return;
+    const a = r.assets[0];
+    const l = await getLimits();
+    if (a.size && a.size > l.maxUploadMb * 1048576) { toast(errorText(new ApiError(413, "file_too_large", "too_large", { maxMb: l.maxUploadMb, sizeMb: Math.ceil(a.size / 1048576) }), t)); return; }
+    void uploadAndSend({ uri: a.uri, name: a.name || `file_${Date.now()}`, type: a.mimeType ?? "application/octet-stream", kind: "file" });
+  };
   const cancelUpload = () => { uplCtl.current?.abort(); setUpl(null); };
   const onType = (v: string) => {
     textRef.current = v;
+    // المؤشر في نهاية النص بعد الكتابة؛ يحدّثه onSelectionChange إن نقله المستخدم
+    selRef.current = { start: v.length, end: v.length };
     const has = !!v.trim();
     if (has !== hasText) setHasText(has);
     const d = textDir(v, rtl); if (d !== dir) setDir(d);
@@ -496,7 +542,10 @@ export default function Chat() {
     else if (a === "copy") { await Clipboard.setStringAsync(m.body ?? "").catch(() => {}); toast(t("chat.copied")); }
     else if (a === "edit") { setEditing(m); setReplyTo(null); setComposer(m.body ?? "", true); }
     else if (a === "pin") { try { await api(`/messages/${m.id}/pin`, { body: { pinned: !m.pinned } }); } catch (e) { toast(errorText(e, t)); } }
-    else if (a === "forward") setForward(m.id);
+    else if (a === "forward") setForward([m.id]);
+    else if (a === "select") setSelected([m.id]);
+    else if (a === "info") setInfoOf(m);
+    else if (a === "report") setReportOf(m);
     else if (a === "deleteMe") void del(m, "me");
     else if (a === "deleteAll") void del(m, "everyone");
   };
@@ -539,19 +588,55 @@ export default function Chat() {
   const canEdit = (m: Msg) => !!m.mine && (m.kind ?? "text") === "text" && !m.deleted && Date.now() - new Date(m.createdAt).getTime() < 15 * 60_000;
   const busy = !!upl && upl.state !== "error";
   const showMic = !hasText && !editing;
+  const selMsgs = selected ? msgs.filter((m) => selected.includes(m.id)).sort((x, y) => +new Date(x.createdAt) - +new Date(y.createdAt)) : [];
+  const canForward = (m: Msg) => !m.deleted && !m.ephemeral && !["system", "gift", "poll", "call"].includes(m.kind ?? "text") && !(m.kind === "location" && m.location?.live);
+  const copySelected = async () => {
+    const txt = selMsgs.filter((m) => m.body).map((m) => m.body).join("\n");
+    await Clipboard.setStringAsync(txt).catch(() => {}); toast(t("chat.copied")); setSelected(null);
+  };
+  const deleteSelected = async () => {
+    const ids = [...(selected ?? [])];
+    try {
+      for (const mid of ids) await api(`/messages/${mid}`, { method: "DELETE", query: { for: "me" } });
+      setMsgs((x) => x.filter((m) => !ids.includes(m.id))); setSelected(null);
+    } catch (e) { toast(errorText(e, t)); }
+  };
+  /** إدراج رمز في موضع المؤشر */
+  const insertEmoji = (e: string) => {
+    const v = textRef.current; const { start, end } = selRef.current;
+    const st = Math.min(Math.max(0, start), v.length), en = Math.min(Math.max(st, end), v.length);
+    const next = v.slice(0, st) + e + v.slice(en);
+    setComposer(next); onType(next);
+    selRef.current = { start: st + e.length, end: st + e.length };
+  };
+  const setMe = async (patch: Record<string, unknown>) => {
+    try { await api(`/conversations/${id}/me`, { method: "PATCH", body: patch }); await conv.reload(); } catch (e) { toast(errorText(e, t)); }
+  };
+  const muted = !!c?.me?.mutedUntil && new Date(c.me.mutedUntil).getTime() > now;
+  const attachItems: AttachItem[] = [
+    { key: "media", icon: "image", label: t("cmp.photos"), tone: TONES.purple, onSelect: () => void sendMedia() },
+    { key: "camera", icon: "camera", label: t("cmp.camera"), tone: TONES.pink, onSelect: () => void takePhoto() },
+    { key: "file", icon: "file", label: t("cmp.file"), tone: TONES.blue, onSelect: () => void sendDoc() },
+    { key: "location", icon: "location", label: t("cmp.location"), tone: TONES.green, onSelect: () => setLocOpen(true) },
+    { key: "poll", icon: "poll", label: t("cmp.poll"), tone: TONES.amber, onSelect: () => setPollOpen(true) },
+    ...(others.length > 0 ? [{ key: "gift", icon: "gift", label: t("cmp.gift"), tone: TONES.gold, onSelect: openGift }] : []),
+    { key: "schedule", icon: "clock", label: t("cmp.schedule"), tone: TONES.teal, onSelect: () => setSched({}), badge: scheduled.length || undefined },
+    { key: "options", icon: "lock", label: t("cmp.privacy"), tone: TONES.slate, onSelect: () => setOptsOpen(true) },
+    { key: "notes", icon: "edit", label: t("cmp.notes"), tone: TONES.indigo, onSelect: () => setNotesOpen(true) },
+    { key: "draft", icon: "users", label: draftSt?.active ? t("tools.draftJoin") : t("cmp.draft"), tone: TONES.cyan, onSelect: () => void openDraft(!!draftSt?.active) },
+  ];
   return (
     <Screen>
       <Row style={{ paddingHorizontal: S(1), height: 60, borderBottomWidth: 1, borderBottomColor: C.border }} gap={0.5}>
         <IconButton name="arrow" label={t("common.back")} onPress={() => router.back()} />
-        {c && <Pressable style={{ flex: 1, minWidth: 0 }} onPress={() => others.length === 1 && router.push(`/u/${others[0].username}`)}>
+        {c && <Pressable testID="chat-title" accessibilityRole="button" accessibilityLabel={t("cmp.chatInfo")} style={{ flex: 1, minWidth: 0 }} onPress={() => setSettings(true)}>
           <Row><Avatar uri={c.avatarUrl ?? others[0]?.avatarUrl} name={title} size={40} online={others.length === 1 ? !!peer?.online : others[0]?.online} userId={c.type === "direct" ? others[0]?.id : null} /><View style={{ flex: 1, minWidth: 0 }}><Txt variant="bold" numberOfLines={1}>{title}</Txt><Txt testID="chat-status" variant="faint" numberOfLines={1} style={typing ? { color: C.gold } : undefined}>{status}</Txt></View></Row>
         </Pressable>}
         {c && others.length > 0 && <>
           {anyLive && <IconButton testID="live-map-btn" name="location" size={20} color={C.blue} label={t("loc.map")} onPress={() => setMapOpen(true)} />}
-          <IconButton testID="chat-search" name="search" size={20} label={t("chat.searchIn")} onPress={() => setSearch((s) => (s ? null : { q: "", items: null }))} />
-          <IconButton name="phone" size={20} label={t("messages.call")} onPress={() => calls.start(id, "voice")} />
-          <IconButton name="video" size={20} label={t("messages.video")} onPress={() => calls.start(id, "video")} />
-          <IconButton testID="chat-options" name="more" size={20} label={t("chat.chatOptions")} onPress={() => setSettings(true)} />
+          <IconButton testID="head-call" name="phone" size={20} color={C.violet} label={t("messages.call")} onPress={() => calls.start(id, "voice")} />
+          <IconButton testID="head-video" name="video" size={20} color={C.violet} label={t("messages.video")} onPress={() => calls.start(id, "video")} />
+          <IconButton testID="chat-options" name="more" size={20} label={t("cmp.more")} onPress={() => setHeadMenu(true)} />
         </>}
       </Row>
       {search && (
@@ -615,8 +700,10 @@ export default function Chat() {
                 const voice = m.media?.kind === "audio";
                 return (
                   <View style={{ alignSelf: mine ? "flex-end" : "flex-start", maxWidth: "82%", gap: 2 }}>
-                    <Pressable testID="msg" onLongPress={() => !m.deleted && !m.id.startsWith("local:") && setMenu(mm)} delayLongPress={350} accessibilityHint={t("chat.actions")}
-                      style={{ backgroundColor: mine ? C.purple : C.surface2, borderRadius: R.lg, padding: S(1.5), gap: 4, borderWidth: flash === m.id ? 2 : 0, borderColor: C.gold, ...(bgLight && !mine ? { borderWidth: 1, borderColor: "#0001" } : null) }}>
+                    <Pressable testID={selected ? "sel-item" : "msg"} onPress={selected ? () => !m.id.startsWith("local:") && setSelected((x) => (x ? (x.includes(m.id) ? x.filter((y) => y !== m.id) : [...x, m.id]) : x)) : undefined}
+                      onLongPress={() => !selected && !m.deleted && !m.id.startsWith("local:") && setMenu(mm)} delayLongPress={350} accessibilityHint={t("chat.actions")}
+                      accessibilityState={selected ? { selected: selected.includes(m.id) } : undefined}
+                      style={{ backgroundColor: mine ? C.purple : C.surface2, borderRadius: R.lg, padding: S(1.5), gap: 4, borderWidth: flash === m.id || selected?.includes(m.id) ? 2 : 0, borderColor: selected?.includes(m.id) ? C.violet : C.gold, opacity: selected && !selected.includes(m.id) ? 0.75 : 1, ...(bgLight && !mine ? { borderWidth: 1, borderColor: "#0001" } : null) }}>
                       {m.forwarded && !m.deleted && <Row gap={0.5}><Icon name="forward" size={12} color={mine ? "#E8E0FF" : C.muted} /><Txt variant="faint" style={{ color: mine ? "#E8E0FF" : C.muted, fontStyle: "italic" }}>{t("chat.forwardedTag")}</Txt></Row>}
                       {m.replyTo && (
                         <Pressable onPress={() => jump(m.replyTo?.id)} accessibilityRole="button" style={{ borderStartWidth: 3, borderStartColor: mine ? "#fff" : C.violet, paddingStart: S(1), paddingVertical: 2, backgroundColor: "rgba(0,0,0,0.15)", borderRadius: 6 }}>
@@ -671,7 +758,7 @@ export default function Chat() {
         {upl && (
           <Row style={{ paddingHorizontal: S(2), paddingVertical: S(1), borderTopWidth: 1, borderTopColor: C.border, gap: S(1.5), backgroundColor: C.surface }}>
             <View style={{ width: 44, height: 44, borderRadius: R.sm, overflow: "hidden", backgroundColor: C.surface2, alignItems: "center", justifyContent: "center" }}>
-              {upl.voice ? <Icon name="mic" size={22} color={C.violet} /> : "kind" in upl.file && upl.file.kind === "image" ? <Image source={{ uri: upl.file.uri }} style={{ width: 44, height: 44 }} contentFit="cover" /> : <Icon name="video" size={22} color={C.muted} />}
+              {upl.voice ? <Icon name="mic" size={22} color={C.violet} /> : "kind" in upl.file && upl.file.kind === "image" ? <Image source={{ uri: upl.file.uri }} style={{ width: 44, height: 44 }} contentFit="cover" /> : <Icon name={"kind" in upl.file && upl.file.kind === "file" ? "file" : "video"} size={22} color={C.muted} />}
             </View>
             <View style={{ flex: 1, gap: 4 }}>
               <Txt variant="small" numberOfLines={2} style={{ color: upl.state === "error" ? C.danger : C.text }}>
@@ -690,20 +777,41 @@ export default function Chat() {
           </Pressable>
         )}
         {!editing && <OptsChip o={opts} onEdit={() => setOptsOpen(true)} onClear={() => setOpts(NO_OPTS)} />}
-        <Row style={{ padding: S(1), gap: S(0.5), borderTopWidth: 1, borderTopColor: C.border, backgroundColor: C.surface }}>
+        {selected ? (
+          <Row testID="select-bar" style={{ padding: S(1), gap: S(0.5), borderTopWidth: 1, borderTopColor: C.border, backgroundColor: C.surface }}>
+            <IconButton testID="sel-cancel" name="x" label={t("cmp.cancelSelect")} onPress={() => setSelected(null)} />
+            <Txt testID="sel-count" variant="bold" style={{ flex: 1 }}>{t("cmp.selected", { n: selected.length })}</Txt>
+            <IconButton testID="sel-copy" name="copy" label={t("chat.copy")} disabled={!selMsgs.some((m) => m.body)} onPress={copySelected} />
+            {selMsgs.length > 0 && selMsgs.every(canForward) && <IconButton testID="sel-forward" name="forward" label={t("chat.forward")} onPress={() => setForward(selMsgs.map((m) => m.id))} />}
+            <IconButton testID="sel-delete" name="trash" color={C.danger} label={t("chat.deleteMe")} disabled={!selected.length} onPress={() => void deleteSelected()} />
+          </Row>
+        ) : (
+        <Row style={{ paddingHorizontal: S(1), paddingVertical: S(0.75), gap: S(0.75), borderTopWidth: 1, borderTopColor: C.border, backgroundColor: C.surface, alignItems: "flex-end" }}>
           {!recording && <>
-            {others.length > 0 && <IconButton testID="chat-gift" name="gift" label={t("gifts.send")} color={C.gold} onPress={openGift} />}
-            <IconButton name="image" label={t("feed.addMedia")} onPress={sendMedia} disabled={busy} />
-            {!editing && <IconButton testID="loc-btn" name="location" label={t("loc.share")} onPress={() => setLocOpen(true)} />}
-            {!editing && <IconButton testID="tools-btn" name="plus" label={t("tools.title")} onPress={() => setToolsOpen(true)} />}
-            {!editing && <IconButton testID="msg-options-btn" name="lock" label={t("smart.options")} color={hasOpts(opts) ? C.gold : undefined} filled={hasOpts(opts)} onPress={() => setOptsOpen(true)} />}
-            <TextInput key={seed.key} ref={input} defaultValue={seed.value} onChangeText={onType} onBlur={stopTyping} textAlignVertical="center" placeholder={t("messages.typeMessage")} placeholderTextColor={C.faint} multiline maxLength={4000} accessibilityLabel={t("messages.typeMessage")} testID="composer"
-              style={{ flex: 1, minWidth: 0, maxHeight: 120, minHeight: 44, color: C.text, fontSize: 16, backgroundColor: C.surface2, borderRadius: R.lg, paddingHorizontal: S(2), paddingVertical: S(1.25), textAlign: dir === "rtl" ? "right" : "left", writingDirection: dir }} />
+            {!editing && (
+              <Pressable testID="attach-btn" onPress={() => setAttachOpen(true)} disabled={busy} accessibilityRole="button" accessibilityLabel={t("cmp.attach")} hitSlop={4}
+                style={({ pressed }) => ({ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: hasOpts(opts) ? "rgba(229,178,58,0.18)" : C.surface2, borderWidth: 1, borderColor: hasOpts(opts) ? C.gold : C.border, opacity: busy ? 0.5 : 1, transform: [{ scale: pressed ? 0.9 : 1 }, { rotate: attachOpen ? "45deg" : "0deg" }] })}>
+                <Icon name="plus" size={22} color={hasOpts(opts) ? C.gold : C.violet} />
+              </Pressable>
+            )}
+            <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "flex-end", backgroundColor: C.surface2, borderRadius: 22, borderWidth: 1, borderColor: C.border }}>
+              <TextInput key={seed.key} ref={input} defaultValue={seed.value} onChangeText={onType} onBlur={stopTyping} onSelectionChange={(e) => { selRef.current = e.nativeEvent.selection; }} textAlignVertical="center" placeholder={t("messages.typeMessage")} placeholderTextColor={C.faint} multiline maxLength={4000} accessibilityLabel={t("messages.typeMessage")} testID="composer"
+                style={{ flex: 1, minWidth: 0, maxHeight: 120, minHeight: 42, color: C.text, fontSize: 16, paddingStart: S(2), paddingEnd: S(0.5), paddingVertical: S(1.1), textAlign: dir === "rtl" ? "right" : "left", writingDirection: dir }} />
+              {!editing && <IconButton testID="expr-btn" name="smile" size={22} color={C.muted} label={t("cmp.expressions")} onPress={() => setExprOpen(true)} />}
+            </View>
           </>}
           {showMic
             ? <VoiceRecorder disabled={busy} onActive={setRecording} onError={(msg) => toast(msg)} onSend={(r) => void uploadAndSend(r, undefined, r)} />
-            : <IconButton testID="send" name={editing ? "check" : "send"} label={editing ? t("chat.save") : t("common.send")} color={C.purple} onPress={() => send()} />}
+            : (
+              <Pressable testID="send" onPress={() => send()} accessibilityRole="button" accessibilityLabel={editing ? t("chat.save") : t("common.send")} hitSlop={4}
+                style={({ pressed }) => ({ width: 44, height: 44, borderRadius: 22, overflow: "hidden", transform: [{ scale: pressed ? 0.9 : 1 }] })}>
+                <LinearGradient colors={TONES.purple} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+                  <Icon name={editing ? "check" : "send"} size={20} color="#fff" flip={rtl && !editing} />
+                </LinearGradient>
+              </Pressable>
+            )}
         </Row>
+        )}
         </>}
       </KeyboardAvoidingView>
       {notesOpen && <NotesSheet conversationId={id} onClose={() => setNotesOpen(false)} />}
@@ -712,13 +820,28 @@ export default function Chat() {
       {threadOf && <ThreadSheet conversationId={id} rootId={threadOf} members={(c?.members ?? []) as Member[]} me={user?.id} onClose={() => setThreadOf(null)} onJump={(mid) => { jump(mid); }} />}
       {menu && <MessageMenu m={menu} canEdit={canEdit(menu)} onClose={() => setMenu(null)} onReact={(e) => void react(menu, e)} onAction={(a) => void act(menu, a)} />}
       {locOpen && <LocationSheet conversationId={id} onClose={() => setLocOpen(false)} onSent={(m: Msg) => setMsgs((x) => (x.some((y) => y.id === m.id) ? x : mergeMsgs([{ ...m, mine: true }], x)))} />}
-      {toolsOpen && <ToolsSheet pending={scheduled.length} onClose={() => setToolsOpen(false)} draftActive={!!draftSt?.active} onPick={(k) => (k === "poll" ? setPollOpen(true) : k === "schedule" ? setSched({}) : k === "notes" ? setNotesOpen(true) : k === "draft" ? void openDraft(!!draftSt?.active) : setSchedList(true))} />}
+      {attachOpen && <AttachSheet items={attachItems} onClose={() => setAttachOpen(false)} />}
+      {exprOpen && <ExpressionSheet gifProvider={caps.gif ? caps.gifProvider : null} onClose={() => setExprOpen(false)} onEmoji={insertEmoji}
+        onSticker={(st) => send({ kind: "sticker", stickerId: st.id })} onGif={(g) => send({ kind: "gif", gifUrl: g.url })} />}
+      {headMenu && <HeaderMenu onClose={() => setHeadMenu(false)} items={[
+        { key: "info", icon: "info", label: t("cmp.chatInfo"), onSelect: () => setSettings(true) },
+        ...(others.length === 1 && others[0].username ? [{ key: "profile", icon: "user", label: t("nav.profile"), onSelect: () => router.push(`/u/${others[0].username}`) }] : []),
+        { key: "search", icon: "search", label: t("chat.searchIn"), onSelect: () => setSearch({ q: "", items: null }) },
+        { key: "select", icon: "check", label: t("cmp.selectMessages"), onSelect: () => setSelected([]) },
+        ...(scheduled.length ? [{ key: "scheduled", icon: "inbox", label: t("tools.pendingN", { n: scheduled.length }), onSelect: () => setSchedList(true) }] : []),
+        ...(anyLive ? [{ key: "map", icon: "location", label: t("loc.map"), onSelect: () => setMapOpen(true) }] : []),
+        { key: "mute", icon: muted ? "bell" : "bell-off", label: muted ? t("chat.unmute") : t("chat.mute"), on: muted, onSelect: () => void setMe({ mutedUntil: muted ? null : new Date(Date.now() + 365 * 86400_000).toISOString() }) },
+        { key: "pin", icon: "pin", label: c?.me?.pinned ? t("chat.unpinChat") : t("chat.pinChat"), on: !!c?.me?.pinned, onSelect: () => void setMe({ pinned: !c?.me?.pinned }) },
+        { key: "archive", icon: "archive", label: c?.me?.archived ? t("chat.unarchive") : t("chat.archive"), on: !!c?.me?.archived, onSelect: () => void setMe({ archived: !c?.me?.archived }) },
+      ]} />}
+      {infoOf && <MessageInfoSheet m={infoOf} members={(c?.members ?? []).map((u: any) => ({ ...u, lastReadAt: readAt[u.id] ?? u.lastReadAt, lastDeliveredAt: delivAt[u.id] ?? u.lastDeliveredAt }))} me={user?.id} onClose={() => setInfoOf(null)} />}
+      {reportOf && <ReportSheet m={reportOf} onClose={() => setReportOf(null)} />}
       {pollOpen && <PollSheet conversationId={id} onClose={() => setPollOpen(false)} onSent={(m: Msg) => setMsgs((x) => (x.some((y) => y.id === m.id) ? x : mergeMsgs([{ ...m, mine: true }], x)))} />}
       {sched && <ScheduleSheet conversationId={id} edit={sched.edit} initial={sched.edit ? undefined : textRef.current} onClose={() => setSched(null)} onSaved={() => { if (!sched.edit) setComposer("", false); void loadScheduled(); }} />}
       {schedList && <ScheduledListSheet items={scheduled} onClose={() => setSchedList(false)} onChange={() => void loadScheduled()} onEdit={(x) => setSched({ edit: x })} />}
       {mapOpen && <LiveMapSheet conversationId={id} onClose={() => setMapOpen(false)} />}
       {optsOpen && <MessageOptionsSheet value={opts} onChange={setOpts} onClose={() => setOptsOpen(false)} />}
-      {forward && <ForwardSheet messageId={forward} onClose={() => setForward(null)} />}
+      {forward && <ForwardSheet messageIds={forward} onClose={() => setForward(null)} onDone={() => setSelected(null)} />}
       {settings && c && <ChatSettings conv={c} onClose={() => setSettings(false)} onSaved={conv.reload} extra={<ChatLockSection conversationId={id} locked={!!c.me?.locked} onChange={() => conv.reload()} />} />}
       {chooseGift && (
         <Sheet title={t("gifts.send")} onClose={() => setChooseGift(false)}>
