@@ -16,13 +16,15 @@ import { textDir } from "../../lib/textDir";
 import { useAsync } from "../../lib/useAsync";
 import { uuid } from "../../lib/uuid";
 import { timeAgo } from "@whsto/i18n";
-import { Avatar, Empty, ErrorState, IconButton, Loading, Row, Screen, Txt, Verified, useToast } from "../../components/ui";
+import { Avatar, Button, Empty, ErrorState, IconButton, Loading, Row, Screen, Txt, Verified, useToast } from "../../components/ui";
 import { VideoBlock } from "../../components/Post";
 import { Icon } from "../../components/Icon";
 import { convName, lastPreview } from "../../lib/chat";
 import { ChatBackground, isLightBg } from "../../lib/chatBg";
 import { ChatSettings, ForwardSheet, MessageMenu, Reactions, Ticks, type MenuAction } from "../../components/chat/ChatParts";
 import { VoicePlayer, VoiceRecorder, type VoiceResult } from "../../components/chat/Voice";
+import { LiveMapSheet, LocationBubble, LocationSheet, type Loc } from "../../components/chat/Location";
+import { activeHere, onLiveSharesChange, resumeLocal, stopLocal, stopShare } from "../../lib/liveShare";
 import { EphemeralBubble, MessageOptionsSheet, NO_OPTS, OptsChip, TtlBadge, hasOpts, optsPayload, type Eph, type MsgOpts } from "../../components/chat/Ephemeral";
 import { useCalls } from "../../components/Calls";
 import { C, R, S } from "../../lib/theme";
@@ -34,7 +36,7 @@ import { Sheet } from "../../components/ui";
 import { viewerStore } from "../../components/stories/viewerStore";
 import type { StoryAuthor, StoryData } from "../../components/stories/model";
 
-type Msg = { id: string; clientId?: string | null; pending?: boolean; failed?: string | null; profile?: { id: string; username?: string; displayName?: string; avatarUrl?: string | null; verifiedType?: string | null; unavailable?: boolean } | null; conversationId: string; kind?: string; post?: SharedPost | null; story?: SharedStory | null; body: string | null; createdAt: string; editedAt?: string | null; deleted?: boolean; mine?: boolean; media?: { kind: string; urls: Record<string, string>; durationMs?: number | null } | null; sticker?: { url: string } | null; replyTo?: { id?: string; body: string | null; kind?: string } | null; meta?: Record<string, any> | null; reactions?: { userId: string; type: string }[]; pinned?: boolean; forwarded?: boolean; sender?: { id: string; displayName: string; avatarUrl?: string | null }; ephemeral?: Eph; expiresAt?: string | null };
+type Msg = { id: string; clientId?: string | null; pending?: boolean; failed?: string | null; profile?: { id: string; username?: string; displayName?: string; avatarUrl?: string | null; verifiedType?: string | null; unavailable?: boolean } | null; conversationId: string; kind?: string; post?: SharedPost | null; story?: SharedStory | null; body: string | null; createdAt: string; editedAt?: string | null; deleted?: boolean; mine?: boolean; media?: { kind: string; urls: Record<string, string>; durationMs?: number | null } | null; sticker?: { url: string } | null; replyTo?: { id?: string; body: string | null; kind?: string } | null; meta?: Record<string, any> | null; reactions?: { userId: string; type: string }[]; pinned?: boolean; forwarded?: boolean; sender?: { id: string; displayName: string; avatarUrl?: string | null }; ephemeral?: Eph; expiresAt?: string | null; location?: Loc | null };
 
 type Member = { id: string; displayName: string; avatarUrl?: string | null };
 /** رسالة هدية → حدث للمسرح المركزي (المعرّف = رقم معاملة الهدية، فلا تُعرض مرتين) */
@@ -187,6 +189,10 @@ function ProfileCard({ p }: { p: Msg["profile"] }) {
 function SystemNote({ m, members }: { m: Msg; members: Member[] }) {
   const { t } = useI18n();
   const b = m.body ?? "";
+  if (b === "loc_arrived" || b === "loc_left") {
+    const name = members.find((u) => u.id === m.meta?.userId)?.displayName ?? m.sender?.displayName ?? "";
+    return <View testID="loc-note" style={{ alignSelf: "center", backgroundColor: "rgba(0,0,0,0.35)", borderRadius: R.pill, paddingHorizontal: S(1.5), paddingVertical: 4 }}><Txt variant="faint" style={{ color: "#ddd" }}>📍 {t(b === "loc_arrived" ? "loc.arrived" : "loc.left", { name, place: (m.meta?.label as string) || t("loc.destDefault") })}</Txt></View>;
+  }
   if (b === "screenshot") {
     const who = members.find((u) => u.id === m.meta?.userId)?.displayName ?? m.sender?.displayName ?? "";
     return <View style={{ alignSelf: "center", backgroundColor: "rgba(0,0,0,0.35)", borderRadius: R.pill, paddingHorizontal: S(1.5), paddingVertical: 4 }}><Txt variant="faint" style={{ color: "#ddd" }}>📸 {t("smart.screenshotTaken", { name: who })}</Txt></View>;
@@ -234,7 +240,16 @@ export default function Chat() {
   const [opts, setOpts] = useState<MsgOpts>(NO_OPTS);
   const [optsOpen, setOptsOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
-  const timedMsgs = msgs.some((m) => m.expiresAt);
+  const [locOpen, setLocOpen] = useState(false);
+  const [mapOpen, setMapOpen] = useState(false);
+  const [, setShareTick] = useState(0);
+  useEffect(() => onLiveSharesChange(() => setShareTick((x) => x + 1)), []);
+  const liveActive = (m: Msg) => m.kind === "location" && !!m.location?.live && !!m.location.active && !m.deleted && (!m.location.expiresAt || new Date(m.location.expiresAt).getTime() > now);
+  const anyLive = msgs.some(liveActive);
+  const myLiveHere = msgs.filter((m) => liveActive(m) && m.sender?.id === user?.id && activeHere().includes(m.id));
+  // استئناف مشاركاتي المباشرة التي بدأت من هذا الجهاز (إن ما زالت نشطة)
+  useEffect(() => { void resumeLocal(msgs.filter((m) => liveActive(m) && m.sender?.id === user?.id).map((m) => ({ id: m.id, expiresAt: m.location!.expiresAt! }))); }, [msgs.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  const timedMsgs = msgs.some((m) => m.expiresAt || liveActive(m));
   useEffect(() => { if (!timedMsgs) return; const tm = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(tm); }, [timedMsgs]);
   const listRef = useRef<FlatList<Msg>>(null);
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
@@ -322,10 +337,20 @@ export default function Chat() {
       }));
     };
     s?.on("message:opened", onOpened);
+    const onLocUp = (p: { messageId: string; conversationId: string; lat: number; lng: number; accuracy: number | null; heading: number | null; updatedAt: string; atDest: boolean | null }) => {
+      if (p.conversationId !== id) return;
+      setMsgs((x) => x.map((y) => (y.id === p.messageId && y.location ? { ...y, location: { ...y.location, lat: p.lat, lng: p.lng, accuracy: p.accuracy, heading: p.heading, updatedAt: p.updatedAt, dest: y.location.dest ? { ...y.location.dest, atDest: p.atDest } : null } } : y)));
+    };
+    const onLocStop = (p: { messageId: string; conversationId: string }) => {
+      if (p.conversationId !== id) return;
+      void stopLocal(p.messageId);
+      setMsgs((x) => x.map((y) => (y.id === p.messageId && y.location ? { ...y, location: { ...y.location, active: false, lat: null, lng: null, dest: null } } : y)));
+    };
+    s?.on("location:update", onLocUp); s?.on("location:stopped", onLocStop);
     s?.on("message:new", onMsg); s?.on("typing", onTyping); s?.on("message:updated", onUpd); s?.on("message:deleted", onDel); s?.on("message:reaction", onReact); s?.on("message:pinned", onPin); s?.on("message:read", onRead);
     s?.on("message:delivered", onDelivered); s?.on("presence", onPresence); s?.on("connect", onConnect);
     return () => {
-      s?.off("message:opened", onOpened);
+      s?.off("message:opened", onOpened); s?.off("location:update", onLocUp); s?.off("location:stopped", onLocStop);
       if (typingTimer) clearTimeout(typingTimer);
       s?.off("message:delivered", onDelivered); s?.off("presence", onPresence); s?.off("connect", onConnect); s?.off("message:new", onMsg); s?.off("typing", onTyping); s?.off("message:updated", onUpd); s?.off("message:deleted", onDel); s?.off("message:reaction", onReact); s?.off("message:pinned", onPin); s?.off("message:read", onRead); };
   }, [id, user?.id, markRead, fx, loadPinned, load]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -465,6 +490,7 @@ export default function Chat() {
           <Row><Avatar uri={c.avatarUrl ?? others[0]?.avatarUrl} name={title} size={40} online={others.length === 1 ? !!peer?.online : others[0]?.online} /><View style={{ flex: 1, minWidth: 0 }}><Txt variant="bold" numberOfLines={1}>{title}</Txt><Txt testID="chat-status" variant="faint" numberOfLines={1} style={typing ? { color: C.gold } : undefined}>{status}</Txt></View></Row>
         </Pressable>}
         {c && others.length > 0 && <>
+          {anyLive && <IconButton testID="live-map-btn" name="location" size={20} color={C.blue} label={t("loc.map")} onPress={() => setMapOpen(true)} />}
           <IconButton testID="chat-search" name="search" size={20} label={t("chat.searchIn")} onPress={() => setSearch((s) => (s ? null : { q: "", items: null }))} />
           <IconButton name="phone" size={20} label={t("messages.call")} onPress={() => calls.start(id, "voice")} />
           <IconButton name="video" size={20} label={t("messages.video")} onPress={() => calls.start(id, "video")} />
@@ -486,6 +512,12 @@ export default function Chat() {
             </View>
           )}
         </View>
+      )}
+      {myLiveHere.length > 0 && (
+        <Row testID="live-banner" style={{ paddingHorizontal: S(2), paddingVertical: S(0.75), backgroundColor: "rgba(66,133,232,0.15)", borderBottomWidth: 1, borderBottomColor: C.border }}>
+          <Icon name="location" size={16} color={C.blue} /><Txt variant="small" style={{ flex: 1 }}>{t("loc.sharingNow")}</Txt>
+          <Button small kind="danger" title={t("loc.stop")} onPress={() => myLiveHere.forEach((m) => void stopShare(m.id))} />
+        </Row>
       )}
       {pinnedMsg && (
         <Pressable testID="pinned-bar" onPress={() => jump(pinnedMsg.id)} accessibilityRole="button" style={{ flexDirection: "row", alignItems: "center", gap: S(1), paddingHorizontal: S(2), paddingVertical: S(1), backgroundColor: C.surface, borderBottomWidth: 1, borderBottomColor: C.border }}>
@@ -525,7 +557,7 @@ export default function Chat() {
                           <Txt variant="faint" numberOfLines={2} style={{ color: mine ? "#E8E0FF" : C.muted }}>{m.replyTo.body ?? t((m.replyTo as { protected?: boolean }).protected ? "messages.preview.ephemeral" : `messages.preview.${m.replyTo.kind ?? "file"}`)}</Txt>
                         </Pressable>
                       )}
-                      {m.deleted ? <Txt variant="muted" style={{ fontStyle: "italic" }}>{t("messages.deleted")}</Txt> : m.ephemeral ? <EphemeralBubble m={{ ...m, mine, ephemeral: m.ephemeral }} onOpened={(r) => setMsgs((x) => x.map((y) => (y.id === m.id && y.ephemeral ? { ...y, expiresAt: r.expiresAt, ephemeral: { ...y.ephemeral, myOpens: r.opens, remaining: r.remaining } } : y)))} /> : <>
+                      {m.deleted ? <Txt variant="muted" style={{ fontStyle: "italic" }}>{t("messages.deleted")}</Txt> : m.kind === "location" ? <LocationBubble m={m} now={now} mine={mine} /> : m.ephemeral ? <EphemeralBubble m={{ ...m, mine, ephemeral: m.ephemeral }} onOpened={(r) => setMsgs((x) => x.map((y) => (y.id === m.id && y.ephemeral ? { ...y, expiresAt: r.expiresAt, ephemeral: { ...y.ephemeral, myOpens: r.opens, remaining: r.remaining } } : y)))} /> : <>
                         {m.media?.kind === "image" && <Image source={{ uri: abs(m.media.urls.md ?? m.media.urls.lg) }} style={{ width: 220, height: 220, borderRadius: R.md }} contentFit="cover" />}
                         {m.media?.kind === "video" && <View style={{ width: 240, borderRadius: R.md, overflow: "hidden" }}><VideoBlock m={{ id: m.id, kind: "video", status: "ready", urls: m.media.urls }} height={180} /></View>}
                         {voice && m.media && <VoicePlayer id={m.id} src={abs(m.media.urls.audio ?? Object.values(m.media.urls)[0]) ?? ""} waveform={m.meta?.waveform} durationMs={m.meta?.durationMs ?? m.media.durationMs} mine={mine} />}
@@ -587,6 +619,7 @@ export default function Chat() {
           {!recording && <>
             {others.length > 0 && <IconButton testID="chat-gift" name="gift" label={t("gifts.send")} color={C.gold} onPress={openGift} />}
             <IconButton name="image" label={t("feed.addMedia")} onPress={sendMedia} disabled={busy} />
+            {!editing && <IconButton testID="loc-btn" name="location" label={t("loc.share")} onPress={() => setLocOpen(true)} />}
             {!editing && <IconButton testID="msg-options-btn" name="lock" label={t("smart.options")} color={hasOpts(opts) ? C.gold : undefined} filled={hasOpts(opts)} onPress={() => setOptsOpen(true)} />}
             <TextInput key={seed.key} ref={input} defaultValue={seed.value} onChangeText={onType} onBlur={stopTyping} textAlignVertical="center" placeholder={t("messages.typeMessage")} placeholderTextColor={C.faint} multiline maxLength={4000} accessibilityLabel={t("messages.typeMessage")} testID="composer"
               style={{ flex: 1, minWidth: 0, maxHeight: 120, minHeight: 44, color: C.text, fontSize: 16, backgroundColor: C.surface2, borderRadius: R.lg, paddingHorizontal: S(2), paddingVertical: S(1.25), textAlign: dir === "rtl" ? "right" : "left", writingDirection: dir }} />
@@ -597,6 +630,8 @@ export default function Chat() {
         </Row>
       </KeyboardAvoidingView>
       {menu && <MessageMenu m={menu} canEdit={canEdit(menu)} onClose={() => setMenu(null)} onReact={(e) => void react(menu, e)} onAction={(a) => void act(menu, a)} />}
+      {locOpen && <LocationSheet conversationId={id} onClose={() => setLocOpen(false)} onSent={(m: Msg) => setMsgs((x) => (x.some((y) => y.id === m.id) ? x : mergeMsgs([{ ...m, mine: true }], x)))} />}
+      {mapOpen && <LiveMapSheet conversationId={id} onClose={() => setMapOpen(false)} />}
       {optsOpen && <MessageOptionsSheet value={opts} onChange={setOpts} onClose={() => setOptsOpen(false)} />}
       {forward && <ForwardSheet messageId={forward} onClose={() => setForward(null)} />}
       {settings && c && <ChatSettings conv={c} onClose={() => setSettings(false)} onSaved={conv.reload} />}

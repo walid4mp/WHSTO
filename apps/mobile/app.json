@@ -32,7 +32,12 @@
         "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION",
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.VIBRATE",
-        "android.permission.READ_CONTACTS"
+        "android.permission.READ_CONTACTS",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION"
+      ],
+      "blockedPermissions": [
+        "android.permission.ACCESS_BACKGROUND_LOCATION"
       ]
     },
     "web": {
@@ -103,6 +108,15 @@
         {
           "cameraPermission": "يحتاج WHSTO إلى الكاميرا للبث المباشر ومكالمات الفيديو",
           "microphonePermission": "يحتاج WHSTO إلى الميكروفون للغرف الصوتية والبث والمكالمات"
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "يستخدم WHSTO موقعك فقط عندما تختار مشاركته في محادثة، والتطبيق مفتوح. WHSTO uses your location only when you choose to share it in a chat, while the app is open.",
+          "isAndroidBackgroundLocationEnabled": false,
+          "isAndroidForegroundServiceEnabled": false,
+          "isIosBackgroundLocationEnabled": false
         }
       ]
     ],

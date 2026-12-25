@@ -5,7 +5,7 @@
 import { sql } from "drizzle-orm";
 import {
   pgTable, pgEnum, uuid, text, varchar, timestamp, boolean, integer, bigint, jsonb,
-  primaryKey, index, uniqueIndex, check, date, smallint, real,
+  primaryKey, index, uniqueIndex, check, date, smallint, real, doublePrecision,
 } from "drizzle-orm/pg-core";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 
@@ -43,6 +43,8 @@ export const messageKind = pgEnum("message_kind", [
   "story_share",
   // مشاركة حساب داخل محادثة: meta.userId
   "profile_share",
+  // موقع: ثابت (meta.lat/lng) أو مباشر (meta.live، وآخر نقطة في live_locations)
+  "location",
 ]);
 export const walletCurrency = pgEnum("wallet_currency", ["coins", "promo_coins", "diamonds"]);
 export const txType = pgEnum("tx_type", [
@@ -647,6 +649,35 @@ export const messageViews = pgTable("message_views", {
   /** مفتاح آخر طلب فتح: تكرار الطلب نفسه (شبكة ضعيفة) لا يستهلك مرة ثانية */
   lastOpenKey: varchar("last_open_key", { length: 64 }),
 }, (t) => [primaryKey({ columns: [t.messageId, t.userId] }), check("mv_opens_ck", sql`${t.opens} >= 0`)]);
+
+/**
+ * مشاركة الموقع المباشر: آخر نقطة فقط (لا سجل مسار). تُمسح الإحداثيات فور الإيقاف أو انتهاء المدة.
+ * الوجهة اختيارية يحددها المشارك نفسه لتنبيهات الوصول والمغادرة.
+ */
+export const liveLocations = pgTable("live_locations", {
+  messageId: uuid("message_id").primaryKey().references(() => messages.id, { onDelete: "cascade" }),
+  conversationId: uuid("conversation_id").notNull().references(() => conversations.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  lat: doublePrecision("lat"),
+  lng: doublePrecision("lng"),
+  accuracy: real("accuracy"),
+  heading: real("heading"),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+  expiresAt: ts("expires_at").notNull(),
+  stoppedAt: ts("stopped_at"),
+  destLat: doublePrecision("dest_lat"),
+  destLng: doublePrecision("dest_lng"),
+  destRadius: integer("dest_radius"),
+  destLabel: varchar("dest_label", { length: 80 }),
+  /** null: لم يُعرف بعد، true: داخل نطاق الوجهة، false: خارجه */
+  atDest: boolean("at_dest"),
+}, (t) => [
+  index("ll_conv_active_idx").on(t.conversationId).where(sql`${t.stoppedAt} IS NULL`),
+  index("ll_expires_idx").on(t.expiresAt).where(sql`${t.stoppedAt} IS NULL`),
+  check("ll_lat_ck", sql`${t.lat} IS NULL OR (${t.lat} BETWEEN -90 AND 90)`),
+  check("ll_lng_ck", sql`${t.lng} IS NULL OR (${t.lng} BETWEEN -180 AND 180)`),
+  check("ll_radius_ck", sql`${t.destRadius} IS NULL OR (${t.destRadius} BETWEEN 50 AND 5000)`),
+]);
 
 /** حذف الرسالة لدى مستخدم واحد فقط */
 export const messageHides = pgTable("message_hides", {

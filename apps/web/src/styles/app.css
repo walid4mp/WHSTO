@@ -931,3 +931,23 @@ a.mention { color: var(--violet, #a78bfa); font-weight: 600; }
 .sv-track span { display: block; height: 100%; background: var(--gold); }
 @media (prefers-reduced-motion: reduce) { .sv-bar span, .sv-body { transition: none; } }
 .composer .icon-btn.on { color: var(--gold); background: color-mix(in srgb, var(--purple) 22%, transparent); }
+
+/* ───── مشاركة الموقع ───── */
+.mini-map { position: relative; overflow: hidden; border-radius: var(--r-md); background: #1d2430; max-width: 100%; user-select: none; }
+.mini-map > img { position: absolute; width: 256px; height: 256px; max-width: none; }
+.mm-circle { position: absolute; border-radius: 50%; background: color-mix(in srgb, var(--blue) 18%, transparent); border: 1px solid color-mix(in srgb, var(--blue) 55%, transparent); pointer-events: none; }
+.mm-circle.dest { background: color-mix(in srgb, var(--gold, #E5B23A) 14%, transparent); border: 2px dashed var(--gold, #E5B23A); }
+.mm-pin { position: absolute; width: 34px; height: 34px; margin: -34px 0 0 -17px; border-radius: 50% 50% 50% 4px; transform: rotate(-45deg); background: var(--grad); display: grid; place-items: center; box-shadow: 0 4px 12px rgba(0,0,0,.4); border: 2px solid #fff; color: #fff; }
+.mm-pin.me { background: var(--blue); }
+.mm-pin > * { transform: rotate(45deg); }
+.mm-pin img { width: 26px; height: 26px; border-radius: 50%; object-fit: cover; }
+.mm-attr { position: absolute; bottom: 0; right: 0; font-size: 10px; padding: 1px 5px; background: rgba(255,255,255,.75); color: #222; border-top-left-radius: 4px; pointer-events: none; }
+.loc-bubble { display: flex; flex-direction: column; gap: 8px; min-width: 250px; }
+.loc-bubble .loc-info { display: flex; flex-direction: column; gap: 2px; }
+.loc-bubble .loc-info small { opacity: .8; }
+.loc-ended { display: flex; align-items: center; gap: 8px; opacity: .75; font-style: italic; }
+.option-card { display: flex; align-items: center; gap: 12px; text-align: start; padding: 12px 14px; border-radius: var(--r-md); border: 1px solid var(--border); background: var(--surface-2); color: var(--text); cursor: pointer; }
+.option-card span { display: flex; flex-direction: column; gap: 2px; }
+.option-card.active { border-color: var(--primary, #7652D6); box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary, #7652D6) 35%, transparent); }
+.plain-list { list-style: none; margin: 0; padding: 0; }
+.live-banner { display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: color-mix(in srgb, var(--blue) 15%, transparent); border-bottom: 1px solid var(--border); font-size: var(--fs-sm); }

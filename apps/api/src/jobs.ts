@@ -9,6 +9,7 @@ import { notify } from "./lib/notify.js";
 import { resumePendingMedia } from "./lib/media-processing.js";
 import { cleanStaleUploads, purgeMedia } from "./lib/media-cleanup.js";
 import { sweepExpiredPerks } from "./lib/profile-perks.js";
+import { expireLiveLocations } from "./modules/locations.js";
 
 /**
  * مهام دورية. تعمل نسخة واحدة فقط عبر كل الخوادم بفضل pg_try_advisory_lock،
@@ -39,11 +40,13 @@ export async function runJobsOnce(log?: FastifyBaseLogger, opts: { force?: boole
     await step("disappearingMessages", async () => {
       // نلتقط الوسائط قبل فصلها عن الرسائل ثم نحذف ملفاتها من التخزين (محتوى خاص انتهت مدته)
       const rows = (await db.execute(sql`WITH old AS (SELECT id, media_id FROM messages WHERE expires_at <= now() AND deleted_at IS NULL FOR UPDATE)
-        UPDATE messages SET body = NULL, media_id = NULL, deleted_at = now() FROM old WHERE messages.id = old.id RETURNING old.media_id AS "mediaId"`)).rows as Array<{ mediaId: string | null }>;
+        UPDATE messages SET body = NULL, media_id = NULL, deleted_at = now(), meta = CASE WHEN messages.kind = 'location' THEN '{}'::jsonb ELSE messages.meta END FROM old WHERE messages.id = old.id RETURNING old.media_id AS "mediaId"`)).rows as Array<{ mediaId: string | null }>;
       const ids = rows.map((r) => r.mediaId).filter((x): x is string => !!x);
       if (ids.length) await purgeMedia(ids, "message_expired");
       return rows.length;
     });
+    // مشاركات الموقع المباشر المنتهية: مسح الإحداثيات وإبلاغ الأعضاء
+    await step("liveLocations", expireLiveLocations);
     // 3) المسابقات: تشغيل المجدولة وإنهاء المنتهية
     await step("competitions", async () => {
       await db.update(schema.competitions).set({ status: "running" }).where(and(eq(schema.competitions.status, "scheduled"), lte(schema.competitions.startsAt, new Date())));

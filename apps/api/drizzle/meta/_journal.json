@@ -148,6 +148,13 @@
       "when": 1798196465883,
       "tag": "0020_smart_chat_ephemeral",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798197580553,
+      "tag": "0021_smart_chat_location",
+      "breakpoints": true
     }
   ]
 }

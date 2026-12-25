@@ -45,7 +45,7 @@ function Chip({ label, on, onPress }: { label: string; on: boolean; onPress: () 
     </Pressable>
   );
 }
-function Choice<T>({ label, value, items, onChange, testID }: { label: string; value: T; items: Array<[T, string]>; onChange: (v: T) => void; testID: string }) {
+export function Choice<T>({ label, value, items, onChange, testID }: { label: string; value: T; items: Array<[T, string]>; onChange: (v: T) => void; testID: string }) {
   return (
     <View style={{ gap: S(0.75) }} testID={testID} accessibilityRole="radiogroup" accessibilityLabel={label}>
       <Txt variant="bold">{label}</Txt>

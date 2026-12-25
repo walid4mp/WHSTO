@@ -30,7 +30,7 @@ export async function requireMember(conversationId: string, userId: string) {
   if (!m) throw notFound("conversation_not_found");
   return m;
 }
-async function activeMemberIds(conversationId: string) {
+export async function activeMemberIds(conversationId: string) {
   return (await db.select({ id: CM.userId }).from(CM).where(and(eq(CM.conversationId, conversationId), isNull(CM.leftAt)))).map((r) => r.id);
 }
 
@@ -72,7 +72,9 @@ type SendInput = { kind?: (typeof schema.messageKind.enumValues)[number]; body?:
   /** رسالة محمية تُفتح بعدد مرات أو تنتهي بعد الفتح */
   ephemeral?: Ephemeral;
   /** تنتهي الرسالة بعد هذه المدة من الإرسال (أقصر من مؤقت المحادثة إن وُجد) */
-  ttlSec?: number };
+  ttlSec?: number;
+  /** يُنفَّذ بعد حفظ الرسالة وقبل إرسالها للأعضاء (مثل حفظ حالة المشاركة المباشرة للموقع) */
+  afterInsert?: (msg: typeof MS.$inferSelect) => Promise<void> };
 
 /** أنواع الرسائل التي يمكن جعلها محمية (تُفتح بعارض آمن) */
 const PROTECTABLE = new Set(["text", "image", "video", "audio", "file"]);
@@ -82,6 +84,19 @@ export const isProtected = (m: { viewLimit: number | null; expireAfterOpenSec: n
 const DEFAULT_VIEW_SEC = 10;
 /** مدة صلاحية روابط المحتوى المحمي: تكفي للتحميل فقط ولا تصلح للمشاركة */
 const PROTECTED_URL_TTL = 120;
+
+/** عرض الموقع: الثابت من meta، والمباشر من آخر نقطة (تُمسح الإحداثيات بعد الانتهاء) */
+function locationView(r: typeof MS.$inferSelect, l?: typeof schema.liveLocations.$inferSelect) {
+  const m = (r.meta ?? {}) as { live?: boolean; lat?: number; lng?: number; accuracy?: number | null; label?: string | null; durationSec?: number };
+  if (!m.live) return { live: false, lat: m.lat ?? null, lng: m.lng ?? null, accuracy: m.accuracy ?? null, label: m.label ?? null };
+  const active = !!l && !l.stoppedAt && l.expiresAt > new Date() && l.lat != null;
+  return {
+    live: true, active, durationSec: m.durationSec ?? null,
+    lat: active ? l!.lat : null, lng: active ? l!.lng : null, accuracy: active ? l!.accuracy : null, heading: active ? l!.heading : null,
+    updatedAt: l?.updatedAt ?? null, expiresAt: l?.expiresAt ?? null, stoppedAt: l?.stoppedAt ?? null,
+    dest: active && l!.destLat != null ? { lat: l!.destLat, lng: l!.destLng, radius: l!.destRadius, label: l!.destLabel, atDest: l!.atDest } : null,
+  };
+}
 
 export async function hydrateMessages(rows: Array<typeof MS.$inferSelect>, viewer: string) {
   if (!rows.length) return [];
@@ -93,7 +108,8 @@ export async function hydrateMessages(rows: Array<typeof MS.$inferSelect>, viewe
   const sharedUserIds = rows.filter((r) => r.kind === "profile_share" && !r.deletedAt).map((r) => (r.meta as { userId?: string })?.userId).filter((x): x is string => typeof x === "string");
   const sharedStoryIds = rows.filter((r) => (r.kind === "story_share" || r.kind === "story_reply") && !r.deletedAt).map((r) => sharedStoryId(r.meta)).filter(Boolean) as string[];
   const protIds = rows.filter(isProtected).map((r) => r.id);
-  const [medias, stickers, reacts, replies, senders, shared, sharedStories, views] = await Promise.all([
+  const liveIds = rows.filter((r) => r.kind === "location" && (r.meta as { live?: boolean })?.live).map((r) => r.id);
+  const [medias, stickers, reacts, replies, senders, shared, sharedStories, views, lives] = await Promise.all([
     mediaIds.length ? db.select().from(schema.media).where(inArray(schema.media.id, mediaIds)) : [],
     stickerIds.length ? db.select().from(schema.stickers).where(inArray(schema.stickers.id, stickerIds)) : [],
     db.select({ messageId: schema.reactions.targetId, userId: schema.reactions.userId, type: schema.reactions.type }).from(schema.reactions).where(and(eq(schema.reactions.targetType, "message"), inArray(schema.reactions.targetId, ids))),
@@ -102,6 +118,7 @@ export async function hydrateMessages(rows: Array<typeof MS.$inferSelect>, viewe
     postPreviews(sharedIds, viewer),
     storyPreviews(sharedStoryIds, viewer),
     protIds.length ? db.select().from(schema.messageViews).where(inArray(schema.messageViews.messageId, protIds)) : [],
+    liveIds.length ? db.select().from(schema.liveLocations).where(inArray(schema.liveLocations.messageId, liveIds)) : [],
   ]);
   const sharedUsers = sharedUserIds.length ? await db.select(userCard).from(schema.users).where(and(inArray(schema.users.id, sharedUserIds), eq(schema.users.status, "active"))) : [];
   return rows.map((r) => {
@@ -136,6 +153,7 @@ export async function hydrateMessages(rows: Array<typeof MS.$inferSelect>, viewe
       replyTo: rep ? { id: rep.id, kind: rep.kind, senderId: rep.senderId, body: rep.deletedAt || isProtected(rep) ? null : rep.body?.slice(0, 200), ...(isProtected(rep) ? { protected: true } : {}) } : null,
       forwarded: !!r.forwardedFromId, meta: r.meta, clientId: r.clientId,
       ...(r.kind === "post_share" ? { post: deleted ? null : (() => { const pid = sharedPostId(r.meta); return (pid && shared.get(pid)) ?? { id: pid, unavailable: true }; })() } : {}),
+      ...(r.kind === "location" ? { location: deleted ? null : locationView(r, lives.find((l) => l.messageId === r.id)) } : {}),
       ...(r.kind === "profile_share" ? { profile: deleted ? null : sharedUsers.find((u) => u.id === (r.meta as { userId?: string })?.userId) ?? { id: (r.meta as { userId?: string })?.userId, unavailable: true } } : {}),
       ...(r.kind === "story_share" || r.kind === "story_reply" ? { story: deleted ? null : (() => { const sid = sharedStoryId(r.meta); return (sid && sharedStories.get(sid)) ?? { id: sid, unavailable: true }; })() } : {}),
       reactions: reacts.filter((x) => x.messageId === r.id).map(({ userId, type }) => ({ userId, type })),
@@ -221,6 +239,7 @@ export async function sendMessage(conversationId: string, senderId: string, inpu
     expiresAt: ttls.length ? new Date(now.getTime() + Math.min(...ttls) * 1000) : null,
     ...(prot ? { viewLimit: eph.viewLimit ?? null, viewSeconds: eph.viewSeconds ?? null, expireAfterOpenSec: eph.expireAfterOpenSec ?? null } : {}),
   }).returning();
+  if (input.afterInsert) await input.afterInsert(msg);
   await db.update(CV).set({ lastMessageAt: now }).where(eq(CV.id, conversationId));
   await db.update(CM).set({ archived: false }).where(and(eq(CM.conversationId, conversationId), ne(CM.userId, senderId), eq(CM.archived, true)));
   await db.update(CM).set({ lastReadAt: now }).where(and(eq(CM.conversationId, conversationId), eq(CM.userId, senderId)));
@@ -341,7 +360,7 @@ export default async function messageRoutes(app: FastifyInstance) {
       SELECT c.id, c.type, c.title, c.avatar_url AS "avatarUrl", c.theme, c.last_message_at AS "lastMessageAt", c.disappearing_seconds AS "disappearingSeconds",
         cm.pinned, cm.archived, cm.muted_until AS "mutedUntil", cm.is_request AS "isRequest",
         (SELECT count(*)::int FROM messages m WHERE m.conversation_id = c.id AND m.sender_id <> ${uid} AND m.deleted_at IS NULL AND m.created_at > coalesce(cm.last_read_at, 'epoch')) AS unread,
-        (SELECT json_build_object('id', m.id, 'kind', m.kind, 'body', CASE WHEN m.deleted_at IS NULL AND m.view_limit IS NULL AND m.expire_after_open_sec IS NULL THEN left(m.body, 120) END, 'ephemeral', m.view_limit IS NOT NULL OR m.expire_after_open_sec IS NOT NULL, 'expiresAt', m.expires_at, 'senderId', m.sender_id, 'createdAt', m.created_at, 'deleted', m.deleted_at IS NOT NULL, 'voice', coalesce((m.meta->>'voice')::boolean, false), 'durationMs', (m.meta->>'durationMs')::int, 'call', CASE WHEN m.kind = 'call' THEN m.meta END)
+        (SELECT json_build_object('id', m.id, 'kind', m.kind, 'body', CASE WHEN m.deleted_at IS NULL AND m.view_limit IS NULL AND m.expire_after_open_sec IS NULL THEN left(m.body, 120) END, 'ephemeral', m.view_limit IS NOT NULL OR m.expire_after_open_sec IS NOT NULL, 'expiresAt', m.expires_at, 'senderId', m.sender_id, 'createdAt', m.created_at, 'deleted', m.deleted_at IS NOT NULL, 'voice', coalesce((m.meta->>'voice')::boolean, false), 'durationMs', (m.meta->>'durationMs')::int, 'live', coalesce((m.meta->>'live')::boolean, false), 'call', CASE WHEN m.kind = 'call' THEN m.meta END)
           FROM messages m WHERE m.conversation_id = c.id AND (m.expires_at IS NULL OR m.expires_at > now()) AND NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.message_id = m.id AND h.user_id = ${uid}) ORDER BY m.created_at DESC LIMIT 1) AS "lastMessage",
         (SELECT json_agg(json_build_object('id', u.id, 'username', u.username, 'displayName', u.display_name, 'avatarUrl', u.avatar_url, 'verifiedType', u.verified_type))
           FROM conversation_members om JOIN users u ON u.id = om.user_id WHERE om.conversation_id = c.id AND om.user_id <> ${uid} AND om.left_at IS NULL) AS members
@@ -543,7 +562,13 @@ export default async function messageRoutes(app: FastifyInstance) {
       const mem = await memberOf(m.conversationId, me(req).id);
       if (!mem || !["owner", "admin"].includes(mem.role)) throw forbidden();
     }
-    await db.update(MS).set({ deletedAt: new Date(), body: null, mediaId: null }).where(eq(MS.id, id));
+    // الموقع: تُمسح إحداثياته مع الرسالة، والمشاركة المباشرة تتوقف فوراً
+    await db.update(MS).set({ deletedAt: new Date(), body: null, mediaId: null, ...(m.kind === "location" ? { meta: {} } : {}) }).where(eq(MS.id, id));
+    if (m.kind === "location") {
+      const stopped = await db.update(schema.liveLocations).set({ stoppedAt: new Date(), lat: null, lng: null, accuracy: null, heading: null, destLat: null, destLng: null, destLabel: null, destRadius: null, atDest: null })
+        .where(and(eq(schema.liveLocations.messageId, id), isNull(schema.liveLocations.stoppedAt))).returning({ userId: schema.liveLocations.userId });
+      if (stopped.length) await broadcast(m.conversationId, "location:stopped", { messageId: id, conversationId: m.conversationId, userId: stopped[0].userId, reason: "stopped" });
+    }
     purgeLater([m.mediaId], "message_deleted");
     await broadcast(m.conversationId, "message:deleted", { id, conversationId: m.conversationId });
     return { ok: true };
@@ -552,10 +577,10 @@ export default async function messageRoutes(app: FastifyInstance) {
     const { id } = parse(idParam, req.params);
     const { conversationIds } = parse(z.object({ conversationIds: z.array(z.string().uuid()).min(1).max(5) }), req.body);
     const m = await ownMessage(id, me(req).id);
-    // المحتوى المحمي لا يُعاد توجيهه
-    if (m.deletedAt || m.kind === "system" || isProtected(m)) throw badRequest("cannot_forward");
+    // المحتوى المحمي والموقع المباشر لا يُعاد توجيههما
+    if (m.deletedAt || m.kind === "system" || isProtected(m) || (m.kind === "location" && (m.meta as { live?: boolean })?.live)) throw badRequest("cannot_forward");
     const out = [];
-    for (const c of conversationIds) out.push(await sendMessage(c, me(req).id, { kind: m.kind, body: m.body ?? undefined, mediaId: m.mediaId ?? undefined, stickerId: m.stickerId ?? undefined, forwardedFromId: m.id, meta: m.kind === "gif" || m.kind === "post_share" ? m.meta : (m.meta as { voice?: boolean } | null)?.voice ? { voice: true, waveform: (m.meta as { waveform?: number[] }).waveform ?? [] } : {} }));
+    for (const c of conversationIds) out.push(await sendMessage(c, me(req).id, { kind: m.kind, body: m.body ?? undefined, mediaId: m.mediaId ?? undefined, stickerId: m.stickerId ?? undefined, forwardedFromId: m.id, meta: m.kind === "gif" || m.kind === "post_share" || m.kind === "location" ? m.meta : (m.meta as { voice?: boolean } | null)?.voice ? { voice: true, waveform: (m.meta as { waveform?: number[] }).waveform ?? [] } : {} }));
     return { messages: out };
   });
   app.post("/messages/:id/react", { preHandler: requireVerified }, async (req) => {

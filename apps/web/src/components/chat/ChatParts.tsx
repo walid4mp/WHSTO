@@ -51,7 +51,7 @@ export function MessageMenu({ m, x, y, canEdit, onReact, onAction, onClose }: { 
     ...(m.body ? [["copy", "copy", t("chat.copy")] as [MenuAction, string, string]] : []),
     ...(canEdit ? [["edit", "edit", t("chat.edit")] as [MenuAction, string, string]] : []),
     ["pin", "pin", m.pinned ? t("chat.unpin") : t("chat.pin")],
-    ...(m.kind !== "system" && m.kind !== "gift" && !m.ephemeral ? [["forward", "forward", t("chat.forward")] as [MenuAction, string, string]] : []),
+    ...(m.kind !== "system" && m.kind !== "gift" && !m.ephemeral && !(m.kind === "location" && m.location?.live) ? [["forward", "forward", t("chat.forward")] as [MenuAction, string, string]] : []),
     ["deleteMe", "trash", t("chat.deleteMe")],
     ...(m.mine ? [["deleteAll", "trash", t("chat.deleteAll"), true] as [MenuAction, string, string, boolean]] : []),
   ];

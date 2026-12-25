@@ -18,6 +18,8 @@ import { convName, isMuted, lastPreview, type Conv } from "../lib/chat";
 import { chatBgStyle } from "../lib/chatBg";
 import { VoicePlayer, VoiceRecorder } from "../components/chat/Voice";
 import { ChatSettings, ForwardModal, MessageMenu, Reactions, Ticks, type MenuAction } from "../components/chat/ChatParts";
+import { LiveMapSheet, LocationBubble, LocationSheet } from "../components/chat/Location";
+import { activeHere, onLiveSharesChange, resumeLocal, stopLocal, stopShare } from "../lib/liveShare";
 import { EphemeralBubble, MessageOptionsSheet, NO_OPTS, OptsChip, TtlBadge, hasOpts, optsPayload, type MsgOpts } from "../components/chat/Ephemeral";
 import { StoryThumb } from "../components/stories/Highlights";
 import { StoryViewer, type StoryAuthor } from "../components/stories/StoryViewer";
@@ -118,6 +120,10 @@ function NewChat({ onClose }: { onClose: () => void }) {
 function SystemNote({ m, members = [] }: { m: Msg; members?: Array<{ id: string; displayName: string }> }) {
   const { t } = useI18n();
   const b: string = m.body ?? "";
+  if (b === "loc_arrived" || b === "loc_left") {
+    const name = members.find((u) => u.id === m.meta?.userId)?.displayName ?? m.sender?.displayName ?? "";
+    return <div className="sys-note" role="note" data-testid="loc-note">📍 {t(b === "loc_arrived" ? "loc.arrived" : "loc.left", { name, place: m.meta?.label || t("loc.destDefault") })}</div>;
+  }
   if (b === "screenshot") return <div className="sys-note" role="note">📸 {t("smart.screenshotTaken", { name: members.find((u) => u.id === m.meta?.userId)?.displayName ?? m.sender?.displayName ?? "" })}</div>;
   const txt = b.startsWith("disappearing:") ? `${t("chat.disappearing")}: ${Number(b.slice(13)) ? t(Number(b.slice(13)) <= 3600 ? "chat.dHour" : Number(b.slice(13)) <= 86400 ? "chat.dDay" : "chat.dWeek") : t("chat.dOff")}` : b.startsWith("theme:") || b === "updated" ? "⚙️" : b === "group_created" ? t("chat.groupCreated") : b;
   return <div className="sys-note" role="note">{txt}</div>;
@@ -157,7 +163,16 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
   const [opts, setOpts] = useState<MsgOpts>(NO_OPTS);
   const [optsOpen, setOptsOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
-  const timed = msgs.some((m) => m.expiresAt);
+  const [locOpen, setLocOpen] = useState(false);
+  const [mapOpen, setMapOpen] = useState(false);
+  const [, setShareTick] = useState(0);
+  useEffect(() => onLiveSharesChange(() => setShareTick((x) => x + 1)), []);
+  const liveActive = (m: Msg) => m.kind === "location" && m.location?.live && m.location.active && !m.deleted && (!m.location.expiresAt || new Date(m.location.expiresAt).getTime() > now);
+  const anyLive = msgs.some(liveActive);
+  const myLiveHere = msgs.filter((m) => liveActive(m) && m.mine && activeHere().includes(m.id));
+  // استئناف مشاركاتي المباشرة التي بدأت من هذا المتصفح (إن ما زالت نشطة)
+  useEffect(() => { resumeLocal(msgs.filter((m) => liveActive(m) && m.mine).map((m) => ({ id: m.id, expiresAt: m.location.expiresAt }))); }, [msgs.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  const timed = msgs.some((m) => m.expiresAt || liveActive(m));
   useEffect(() => { if (!timed) return; const tm = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(tm); }, [timed]);
 
   const load = async (c: string | null) => {
@@ -190,8 +205,18 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
       }));
     };
     s?.on("message:opened", onOpened);
+    const onLocUp = (p: { messageId: string; conversationId: string; lat: number; lng: number; accuracy: number | null; heading: number | null; updatedAt: string; atDest: boolean | null }) => {
+      if (p.conversationId !== id) return;
+      setMsgs((x) => x.map((y) => (y.id === p.messageId && y.location ? { ...y, location: { ...y.location, lat: p.lat, lng: p.lng, accuracy: p.accuracy, heading: p.heading, updatedAt: p.updatedAt, dest: y.location.dest ? { ...y.location.dest, atDest: p.atDest } : null } } : y)));
+    };
+    const onLocStop = (p: { messageId: string; conversationId: string }) => {
+      if (p.conversationId !== id) return;
+      stopLocal(p.messageId);
+      setMsgs((x) => x.map((y) => (y.id === p.messageId && y.location ? { ...y, location: { ...y.location, active: false, lat: null, lng: null, dest: null } } : y)));
+    };
+    s?.on("location:update", onLocUp); s?.on("location:stopped", onLocStop);
     s?.on("message:new", onMsg); s?.on("typing", onTyping); s?.on("message:updated", onUpd); s?.on("message:deleted", onDel); s?.on("message:reaction", onReact); s?.on("message:pinned", onPin); s?.on("message:read", onRead2);
-    return () => { s?.off("message:opened", onOpened); s?.off("message:new", onMsg); s?.off("typing", onTyping); s?.off("message:updated", onUpd); s?.off("message:deleted", onDel); s?.off("message:reaction", onReact); s?.off("message:pinned", onPin); s?.off("message:read", onRead2); };
+    return () => { s?.off("location:update", onLocUp); s?.off("location:stopped", onLocStop); s?.off("message:opened", onOpened); s?.off("message:new", onMsg); s?.off("typing", onTyping); s?.off("message:updated", onUpd); s?.off("message:deleted", onDel); s?.off("message:reaction", onReact); s?.off("message:pinned", onPin); s?.off("message:read", onRead2); };
   }, [id, user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const send = async (extra: Record<string, unknown> = {}) => {
@@ -287,6 +312,7 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
       <header className="thread-head">
         <Link to="/messages" className="icon-btn" aria-label={t("common.back")}><Icon name="arrow" /></Link>
         {c && <><Avatar src={c.avatarUrl ?? others[0]?.avatarUrl} name={convName({ ...c, members: others })} online={others[0]?.online} /><div className="grow" style={{ minWidth: 0 }}><div className="bold ellipsis">{convName({ ...c, members: others })}</div><div className="faint xs">{typing ? t("messages.typing") : others[0]?.online ? t("messages.online") : ""}</div></div>
+          {anyLive && <button className="icon-btn on" onClick={() => setMapOpen(true)} aria-label={t("loc.map")} title={t("loc.map")} data-testid="live-map-btn"><Icon name="location" /></button>}
           <button className="icon-btn" onClick={() => setSearch((s) => (s ? null : { q: "", items: null }))} aria-label={t("chat.searchIn")} aria-pressed={!!search} data-testid="chat-search"><Icon name="search" /></button>
           <button className="icon-btn" onClick={() => startCall(false)} aria-label={t("messages.call")}><Icon name="phone" /></button>
           <button className="icon-btn" onClick={() => startCall(true)} aria-label={t("messages.video")}><Icon name="video" /></button>
@@ -305,6 +331,12 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
           )}
         </div>
       )}
+      {myLiveHere.length > 0 && (
+        <div className="live-banner" role="status" data-testid="live-banner">
+          <Icon name="location" size={16} /><span className="grow">{t("loc.sharingNow")}</span>
+          <button type="button" className="btn btn-sm btn-danger" onClick={() => myLiveHere.forEach((m) => void stopShare(m.id))}>{t("loc.stop")}</button>
+        </div>
+      )}
       {pinnedMsg && (
         <button type="button" className="pinned-bar" onClick={() => jump(pinnedMsg.id)} data-testid="pinned-bar">
           <Icon name="pin" size={16} /><span className="grow ellipsis" style={{ textAlign: "start" }}><b className="xs">{t("chat.pinnedMsg")}</b><br /><span className="small" dir="auto">{pinnedMsg.body ?? lastPreview({ body: null, kind: pinnedMsg.kind, voice: pinnedMsg.meta?.voice, durationMs: pinnedMsg.meta?.durationMs }, t)}</span></span>
@@ -321,7 +353,7 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
               onDoubleClick={() => !m.deleted && setReplyTo(m)}>
               {m.forwarded && !m.deleted && <div className="xs fwd-tag"><Icon name="forward" size={12} /> {t("chat.forwardedTag")}</div>}
               {m.replyTo && <button type="button" className="reply-quote xs" onClick={() => jump(m.replyTo.id)}>{m.replyTo.body ?? t(m.replyTo.protected ? "messages.preview.ephemeral" : `messages.preview.${m.replyTo.kind}`)}</button>}
-              {m.deleted ? <i className="muted">{t("messages.deleted")}</i> : m.ephemeral ? <EphemeralBubble m={m as any} onOpened={(r) => setMsgs((x) => x.map((y) => (y.id === m.id && y.ephemeral ? { ...y, expiresAt: r.expiresAt, ephemeral: { ...y.ephemeral, myOpens: r.opens, remaining: r.remaining } } : y)))} /> : <>
+              {m.deleted ? <i className="muted">{t("messages.deleted")}</i> : m.kind === "location" ? <LocationBubble m={m as any} now={now} mine={!!m.mine} /> : m.ephemeral ? <EphemeralBubble m={m as any} onOpened={(r) => setMsgs((x) => x.map((y) => (y.id === m.id && y.ephemeral ? { ...y, expiresAt: r.expiresAt, ephemeral: { ...y.ephemeral, myOpens: r.opens, remaining: r.remaining } } : y)))} /> : <>
                 {m.media?.kind === "image" && <img src={m.media.urls.md ?? m.media.urls.lg} alt="" style={{ borderRadius: 12, maxHeight: 320, maxWidth: "100%" }} />}
                 {m.media?.kind === "video" && <video src={m.media.urls.mp4} controls style={{ borderRadius: 12, maxHeight: 320, maxWidth: "100%" }} />}
                 {m.media?.kind === "audio" && (m.meta?.voice
@@ -365,6 +397,7 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
         <div className="composer">
           <input ref={file} type="file" hidden onChange={(e) => { void sendFile(e.target.files?.[0]); e.target.value = ""; }} />
           <button className="icon-btn" onClick={() => file.current?.click()} disabled={voiceBusy} aria-label={t("feed.addMedia")}><Icon name="image" /></button>
+          {!editing && <button className="icon-btn" onClick={() => setLocOpen(true)} aria-label={t("loc.share")} title={t("loc.share")} data-testid="loc-btn"><Icon name="location" /></button>}
           {!editing && <button className={`icon-btn ${hasOpts(opts) ? "on" : ""}`} onClick={() => setOptsOpen(true)} aria-label={t("smart.options")} title={t("smart.options")} aria-pressed={hasOpts(opts)} data-testid="msg-options-btn"><Icon name="lock" /></button>}
           {others.length > 0 && <button className="icon-btn" onClick={openGift} aria-label={t("gifts.send")} title={t("gifts.send")} data-testid="chat-gift"><Icon name="gift" /></button>}
           <textarea ref={input} className="textarea" rows={1} placeholder={t("messages.typeMessage")} value={text} maxLength={4000} onChange={(e) => onType(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && text.trim()) { e.preventDefault(); void send().catch(() => {}); } if (e.key === "Escape" && (editing || replyTo)) { setEditing(null); setReplyTo(null); if (editing) setText(""); } }} dir="auto" aria-label={t("messages.typeMessage")} />
@@ -374,6 +407,8 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
         </div>
       </div>
       {menu && <MessageMenu m={menu.m} x={menu.x} y={menu.y} canEdit={canEdit(menu.m)} onReact={(e) => void react(menu.m, e)} onAction={(a) => void act(menu.m, a)} onClose={() => setMenu(null)} />}
+      {locOpen && <LocationSheet conversationId={id} onClose={() => setLocOpen(false)} onSent={(m) => setMsgs((x) => (x.some((y) => y.id === m.id) ? x : [...x, { ...m, mine: true }]))} />}
+      {mapOpen && <LiveMapSheet conversationId={id} onClose={() => setMapOpen(false)} />}
       {optsOpen && <MessageOptionsSheet value={opts} onChange={setOpts} onClose={() => setOptsOpen(false)} />}
       {forward && <ForwardModal messageId={forward} onClose={() => setForward(null)} />}
       {settings && c && <ChatSettings conv={c} onClose={() => setSettings(false)} onSaved={() => conv.reload()} />}

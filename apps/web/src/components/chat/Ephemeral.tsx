@@ -33,7 +33,7 @@ export function clock(ms: number) {
   return h ? `${h}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}` : `${m}:${String(r).padStart(2, "0")}`;
 }
 
-function Choice<T>({ label, value, items, onChange, testid }: { label: string; value: T; items: Array<[T, string]>; onChange: (v: T) => void; testid: string }) {
+export function Choice<T>({ label, value, items, onChange, testid }: { label: string; value: T; items: Array<[T, string]>; onChange: (v: T) => void; testid: string }) {
   return (
     <div className="stack-1" style={{ gap: 6 }}>
       <b className="small">{label}</b>
