@@ -24,6 +24,7 @@ import { ChatBackground, isLightBg } from "../../lib/chatBg";
 import { ChatSettings, ForwardSheet, MessageMenu, Reactions, Ticks, type MenuAction } from "../../components/chat/ChatParts";
 import { VoicePlayer, VoiceRecorder, type VoiceResult } from "../../components/chat/Voice";
 import { LiveMapSheet, LocationBubble, LocationSheet, type Loc } from "../../components/chat/Location";
+import { PollBubble, PollSheet, ScheduleSheet, ScheduledListSheet, ToolsSheet, statusLine, type Poll, type Scheduled } from "../../components/chat/Tools";
 import { activeHere, onLiveSharesChange, resumeLocal, stopLocal, stopShare } from "../../lib/liveShare";
 import { EphemeralBubble, MessageOptionsSheet, NO_OPTS, OptsChip, TtlBadge, hasOpts, optsPayload, type Eph, type MsgOpts } from "../../components/chat/Ephemeral";
 import { useCalls } from "../../components/Calls";
@@ -36,7 +37,7 @@ import { Sheet } from "../../components/ui";
 import { viewerStore } from "../../components/stories/viewerStore";
 import type { StoryAuthor, StoryData } from "../../components/stories/model";
 
-type Msg = { id: string; clientId?: string | null; pending?: boolean; failed?: string | null; profile?: { id: string; username?: string; displayName?: string; avatarUrl?: string | null; verifiedType?: string | null; unavailable?: boolean } | null; conversationId: string; kind?: string; post?: SharedPost | null; story?: SharedStory | null; body: string | null; createdAt: string; editedAt?: string | null; deleted?: boolean; mine?: boolean; media?: { kind: string; urls: Record<string, string>; durationMs?: number | null } | null; sticker?: { url: string } | null; replyTo?: { id?: string; body: string | null; kind?: string } | null; meta?: Record<string, any> | null; reactions?: { userId: string; type: string }[]; pinned?: boolean; forwarded?: boolean; sender?: { id: string; displayName: string; avatarUrl?: string | null }; ephemeral?: Eph; expiresAt?: string | null; location?: Loc | null };
+type Msg = { id: string; clientId?: string | null; pending?: boolean; failed?: string | null; profile?: { id: string; username?: string; displayName?: string; avatarUrl?: string | null; verifiedType?: string | null; unavailable?: boolean } | null; conversationId: string; kind?: string; post?: SharedPost | null; story?: SharedStory | null; body: string | null; createdAt: string; editedAt?: string | null; deleted?: boolean; mine?: boolean; media?: { kind: string; urls: Record<string, string>; durationMs?: number | null } | null; sticker?: { url: string } | null; replyTo?: { id?: string; body: string | null; kind?: string } | null; meta?: Record<string, any> | null; reactions?: { userId: string; type: string }[]; pinned?: boolean; forwarded?: boolean; sender?: { id: string; displayName: string; avatarUrl?: string | null }; ephemeral?: Eph; expiresAt?: string | null; location?: Loc | null; poll?: Poll | null };
 
 type Member = { id: string; displayName: string; avatarUrl?: string | null };
 /** رسالة هدية → حدث للمسرح المركزي (المعرّف = رقم معاملة الهدية، فلا تُعرض مرتين) */
@@ -239,6 +240,15 @@ export default function Chat() {
   // خيارات الرسالة التالية، وساعة تُخفي الرسائل المنتهية فور انتهائها
   const [opts, setOpts] = useState<MsgOpts>(NO_OPTS);
   const [optsOpen, setOptsOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [pollOpen, setPollOpen] = useState(false);
+  const [sched, setSched] = useState<{ edit?: Scheduled } | null>(null);
+  const [schedList, setSchedList] = useState(false);
+  const [scheduled, setScheduled] = useState<Scheduled[]>([]);
+  const loadScheduled = () => api<{ items: Scheduled[] }>(`/conversations/${id}/scheduled`).then((r) => setScheduled(r.items)).catch(() => {});
+  useEffect(() => { setScheduled([]); void loadScheduled(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // القائمة الفارغة تُغلق تلقائياً (بعد «إرسال الآن» أو الإلغاء)
+  useEffect(() => { if (schedList && !scheduled.length) setSchedList(false); }, [schedList, scheduled.length]);
   const [now, setNow] = useState(() => Date.now());
   const [locOpen, setLocOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
@@ -347,10 +357,13 @@ export default function Chat() {
       setMsgs((x) => x.map((y) => (y.id === p.messageId && y.location ? { ...y, location: { ...y.location, active: false, lat: null, lng: null, dest: null } } : y)));
     };
     s?.on("location:update", onLocUp); s?.on("location:stopped", onLocStop);
+    const onPoll = (p: { conversationId: string; messageId: string; poll: Poll }) => { if (p.conversationId === id) setMsgs((x) => x.map((y) => (y.id === p.messageId ? { ...y, poll: p.poll } : y))); };
+    const onSched = (p: { conversationId: string }) => { if (p.conversationId === id) void loadScheduled(); };
+    s?.on("poll:update", onPoll); s?.on("scheduled:update", onSched);
     s?.on("message:new", onMsg); s?.on("typing", onTyping); s?.on("message:updated", onUpd); s?.on("message:deleted", onDel); s?.on("message:reaction", onReact); s?.on("message:pinned", onPin); s?.on("message:read", onRead);
     s?.on("message:delivered", onDelivered); s?.on("presence", onPresence); s?.on("connect", onConnect);
     return () => {
-      s?.off("message:opened", onOpened); s?.off("location:update", onLocUp); s?.off("location:stopped", onLocStop);
+      s?.off("message:opened", onOpened); s?.off("location:update", onLocUp); s?.off("location:stopped", onLocStop); s?.off("poll:update", onPoll); s?.off("scheduled:update", onSched);
       if (typingTimer) clearTimeout(typingTimer);
       s?.off("message:delivered", onDelivered); s?.off("presence", onPresence); s?.off("connect", onConnect); s?.off("message:new", onMsg); s?.off("typing", onTyping); s?.off("message:updated", onUpd); s?.off("message:deleted", onDel); s?.off("message:reaction", onReact); s?.off("message:pinned", onPin); s?.off("message:read", onRead); };
   }, [id, user?.id, markRead, fx, loadPinned, load]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -476,7 +489,7 @@ export default function Chat() {
   const readers = others.map((m: any) => readAt[m.id] ?? null);
   const delivered = others.map((m: any) => delivAt[m.id] ?? null);
   const peer = others.length === 1 ? presence[others[0].id] : undefined;
-  const status = typing ? t("messages.typing") : peer?.online ? t("messages.online") : peer?.lastSeenAt ? t("chat.lastSeen", { time: timeAgo(peer.lastSeenAt, t) }) : "";
+  const status = typing ? t("messages.typing") : (others.length === 1 && statusLine(t, others[0])) || (peer?.online ? t("messages.online") : peer?.lastSeenAt ? t("chat.lastSeen", { time: timeAgo(peer.lastSeenAt, t) }) : "");
   const bgLight = isLightBg(c?.me?.background);
   const openGift = () => { if (others.length === 1) setGiftTo(others[0]); else setChooseGift(true); };
   const canEdit = (m: Msg) => !!m.mine && (m.kind ?? "text") === "text" && !m.deleted && Date.now() - new Date(m.createdAt).getTime() < 15 * 60_000;
@@ -557,7 +570,7 @@ export default function Chat() {
                           <Txt variant="faint" numberOfLines={2} style={{ color: mine ? "#E8E0FF" : C.muted }}>{m.replyTo.body ?? t((m.replyTo as { protected?: boolean }).protected ? "messages.preview.ephemeral" : `messages.preview.${m.replyTo.kind ?? "file"}`)}</Txt>
                         </Pressable>
                       )}
-                      {m.deleted ? <Txt variant="muted" style={{ fontStyle: "italic" }}>{t("messages.deleted")}</Txt> : m.kind === "location" ? <LocationBubble m={m} now={now} mine={mine} /> : m.ephemeral ? <EphemeralBubble m={{ ...m, mine, ephemeral: m.ephemeral }} onOpened={(r) => setMsgs((x) => x.map((y) => (y.id === m.id && y.ephemeral ? { ...y, expiresAt: r.expiresAt, ephemeral: { ...y.ephemeral, myOpens: r.opens, remaining: r.remaining } } : y)))} /> : <>
+                      {m.deleted ? <Txt variant="muted" style={{ fontStyle: "italic" }}>{t("messages.deleted")}</Txt> : m.kind === "location" ? <LocationBubble m={m} now={now} mine={mine} /> : m.kind === "poll" ? <PollBubble m={m} mine={mine} now={now} names={(uid) => (uid === user?.id ? t("loc.you") : c?.members?.find((u: { id: string }) => u.id === uid)?.displayName ?? "")} onPoll={(p) => setMsgs((x) => x.map((y) => (y.id === m.id ? { ...y, poll: p } : y)))} /> : m.ephemeral ? <EphemeralBubble m={{ ...m, mine, ephemeral: m.ephemeral }} onOpened={(r) => setMsgs((x) => x.map((y) => (y.id === m.id && y.ephemeral ? { ...y, expiresAt: r.expiresAt, ephemeral: { ...y.ephemeral, myOpens: r.opens, remaining: r.remaining } } : y)))} /> : <>
                         {m.media?.kind === "image" && <Image source={{ uri: abs(m.media.urls.md ?? m.media.urls.lg) }} style={{ width: 220, height: 220, borderRadius: R.md }} contentFit="cover" />}
                         {m.media?.kind === "video" && <View style={{ width: 240, borderRadius: R.md, overflow: "hidden" }}><VideoBlock m={{ id: m.id, kind: "video", status: "ready", urls: m.media.urls }} height={180} /></View>}
                         {voice && m.media && <VoicePlayer id={m.id} src={abs(m.media.urls.audio ?? Object.values(m.media.urls)[0]) ?? ""} waveform={m.meta?.waveform} durationMs={m.meta?.durationMs ?? m.media.durationMs} mine={mine} />}
@@ -614,12 +627,19 @@ export default function Chat() {
             <IconButton name="x" size={18} label={upl.state === "error" ? t("common.delete") : t("upload.cancel")} onPress={cancelUpload} />
           </Row>
         )}
+        {scheduled.length > 0 && !editing && (
+          <Pressable testID="sched-bar" accessibilityRole="button" onPress={() => setSchedList(true)} style={{ flexDirection: "row", alignItems: "center", gap: S(0.75), paddingHorizontal: S(2), paddingVertical: S(0.75), backgroundColor: "rgba(229,178,58,0.12)", borderTopWidth: 1, borderTopColor: C.border }}>
+            <Icon name="clock" size={14} color={C.gold} />
+            <Txt variant="small" style={{ flex: 1 }}>{t("tools.pendingN", { n: scheduled.length })}{scheduled.some((x) => x.status === "failed") ? ` · ${t("tools.failed")}` : ""}</Txt>
+          </Pressable>
+        )}
         {!editing && <OptsChip o={opts} onEdit={() => setOptsOpen(true)} onClear={() => setOpts(NO_OPTS)} />}
         <Row style={{ padding: S(1), gap: S(0.5), borderTopWidth: 1, borderTopColor: C.border, backgroundColor: C.surface }}>
           {!recording && <>
             {others.length > 0 && <IconButton testID="chat-gift" name="gift" label={t("gifts.send")} color={C.gold} onPress={openGift} />}
             <IconButton name="image" label={t("feed.addMedia")} onPress={sendMedia} disabled={busy} />
             {!editing && <IconButton testID="loc-btn" name="location" label={t("loc.share")} onPress={() => setLocOpen(true)} />}
+            {!editing && <IconButton testID="tools-btn" name="plus" label={t("tools.title")} onPress={() => setToolsOpen(true)} />}
             {!editing && <IconButton testID="msg-options-btn" name="lock" label={t("smart.options")} color={hasOpts(opts) ? C.gold : undefined} filled={hasOpts(opts)} onPress={() => setOptsOpen(true)} />}
             <TextInput key={seed.key} ref={input} defaultValue={seed.value} onChangeText={onType} onBlur={stopTyping} textAlignVertical="center" placeholder={t("messages.typeMessage")} placeholderTextColor={C.faint} multiline maxLength={4000} accessibilityLabel={t("messages.typeMessage")} testID="composer"
               style={{ flex: 1, minWidth: 0, maxHeight: 120, minHeight: 44, color: C.text, fontSize: 16, backgroundColor: C.surface2, borderRadius: R.lg, paddingHorizontal: S(2), paddingVertical: S(1.25), textAlign: dir === "rtl" ? "right" : "left", writingDirection: dir }} />
@@ -631,6 +651,10 @@ export default function Chat() {
       </KeyboardAvoidingView>
       {menu && <MessageMenu m={menu} canEdit={canEdit(menu)} onClose={() => setMenu(null)} onReact={(e) => void react(menu, e)} onAction={(a) => void act(menu, a)} />}
       {locOpen && <LocationSheet conversationId={id} onClose={() => setLocOpen(false)} onSent={(m: Msg) => setMsgs((x) => (x.some((y) => y.id === m.id) ? x : mergeMsgs([{ ...m, mine: true }], x)))} />}
+      {toolsOpen && <ToolsSheet pending={scheduled.length} onClose={() => setToolsOpen(false)} onPick={(k) => (k === "poll" ? setPollOpen(true) : k === "schedule" ? setSched({}) : setSchedList(true))} />}
+      {pollOpen && <PollSheet conversationId={id} onClose={() => setPollOpen(false)} onSent={(m: Msg) => setMsgs((x) => (x.some((y) => y.id === m.id) ? x : mergeMsgs([{ ...m, mine: true }], x)))} />}
+      {sched && <ScheduleSheet conversationId={id} edit={sched.edit} initial={sched.edit ? undefined : textRef.current} onClose={() => setSched(null)} onSaved={() => { if (!sched.edit) setComposer("", false); void loadScheduled(); }} />}
+      {schedList && <ScheduledListSheet items={scheduled} onClose={() => setSchedList(false)} onChange={() => void loadScheduled()} onEdit={(x) => setSched({ edit: x })} />}
       {mapOpen && <LiveMapSheet conversationId={id} onClose={() => setMapOpen(false)} />}
       {optsOpen && <MessageOptionsSheet value={opts} onChange={setOpts} onClose={() => setOptsOpen(false)} />}
       {forward && <ForwardSheet messageId={forward} onClose={() => setForward(null)} />}

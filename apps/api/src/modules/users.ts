@@ -215,8 +215,17 @@ export default async function userRoutes(app: FastifyInstance) {
       feedScope: z.object({ local: z.boolean(), regional: z.boolean(), global: z.boolean(), language: z.boolean() })
         .refine((v) => v.local || v.regional || v.global, "feed_scope_empty"),
       suggestNotifications: z.boolean(),
+      showTyping: z.boolean(),
+      presenceStatus: z.enum(["auto", "busy", "dnd"]),
+      presenceText: z.string().trim().max(80).nullable(),
+      // مدة الحالة بالدقائق (حتى 7 أيام)، أو null = حتى أغيّرها
+      presenceMinutes: z.number().int().min(1).max(10080).nullable(),
     }).partial(), req.body);
-    const [s] = await db.update(schema.userSettings).set({ ...b, updatedAt: new Date() }).where(eq(schema.userSettings.userId, me(req).id)).returning();
+    const { presenceMinutes, ...rest } = b;
+    const patch: Partial<typeof schema.userSettings.$inferInsert> = { ...rest, ...(rest.presenceText !== undefined ? { presenceText: rest.presenceText || null } : {}) };
+    if (presenceMinutes !== undefined) patch.presenceUntil = presenceMinutes ? new Date(Date.now() + presenceMinutes * 60_000) : null;
+    if (rest.presenceStatus === "auto" && !rest.presenceText) { patch.presenceUntil = null; }
+    const [s] = await db.update(schema.userSettings).set({ ...patch, updatedAt: new Date() }).where(eq(schema.userSettings.userId, me(req).id)).returning();
     return { settings: s };
   });
 

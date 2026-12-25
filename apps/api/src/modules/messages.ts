@@ -98,6 +98,39 @@ function locationView(r: typeof MS.$inferSelect, l?: typeof schema.liveLocations
   };
 }
 
+/** المستخدمون في وضع «عدم الإزعاج» الآن (حالة لم تنتهِ مدتها) */
+export async function dndUsers(ids: string[]) {
+  if (!ids.length) return new Set<string>();
+  const rows = await db.select({ id: schema.userSettings.userId }).from(schema.userSettings).where(and(inArray(schema.userSettings.userId, ids), eq(schema.userSettings.presenceStatus, "dnd"),
+    or(isNull(schema.userSettings.presenceUntil), gt(schema.userSettings.presenceUntil, new Date()))));
+  return new Set(rows.map((r) => r.id));
+}
+
+/** عرض الاستطلاعات لمشاهد: عدد الأصوات لكل خيار، اختياراته، والمصوّتون إن لم يكن الاستطلاع مجهول الهوية */
+export async function pollViews(ids: string[], viewer: string) {
+  const out = new Map<string, { question: string; options: Array<{ text: string; votes: number; voters?: string[] }>; multiple: boolean; anonymous: boolean; closesAt: Date | null; closed: boolean; myVotes: number[]; totalVoters: number }>();
+  if (!ids.length) return out;
+  const [polls, votes] = await Promise.all([
+    db.select().from(schema.chatPolls).where(inArray(schema.chatPolls.messageId, ids)),
+    db.select().from(schema.chatPollVotes).where(inArray(schema.chatPollVotes.messageId, ids)),
+  ]);
+  const now = Date.now();
+  for (const p of polls) {
+    const v = votes.filter((x) => x.messageId === p.messageId);
+    out.set(p.messageId, {
+      question: p.question, multiple: p.multiple, anonymous: p.anonymous, closesAt: p.closesAt,
+      closed: !!p.closedAt || (!!p.closesAt && p.closesAt.getTime() <= now),
+      options: p.options.map((text, i) => {
+        const ov = v.filter((x) => x.option === i);
+        return { text, votes: ov.length, ...(p.anonymous ? {} : { voters: ov.map((x) => x.userId) }) };
+      }),
+      myVotes: v.filter((x) => x.userId === viewer).map((x) => x.option).sort(),
+      totalVoters: new Set(v.map((x) => x.userId)).size,
+    });
+  }
+  return out;
+}
+
 export async function hydrateMessages(rows: Array<typeof MS.$inferSelect>, viewer: string) {
   if (!rows.length) return [];
   const ids = rows.map((r) => r.id);
@@ -109,7 +142,8 @@ export async function hydrateMessages(rows: Array<typeof MS.$inferSelect>, viewe
   const sharedStoryIds = rows.filter((r) => (r.kind === "story_share" || r.kind === "story_reply") && !r.deletedAt).map((r) => sharedStoryId(r.meta)).filter(Boolean) as string[];
   const protIds = rows.filter(isProtected).map((r) => r.id);
   const liveIds = rows.filter((r) => r.kind === "location" && (r.meta as { live?: boolean })?.live).map((r) => r.id);
-  const [medias, stickers, reacts, replies, senders, shared, sharedStories, views, lives] = await Promise.all([
+  const pollIds = rows.filter((r) => r.kind === "poll" && !r.deletedAt).map((r) => r.id);
+  const [medias, stickers, reacts, replies, senders, shared, sharedStories, views, lives, polls] = await Promise.all([
     mediaIds.length ? db.select().from(schema.media).where(inArray(schema.media.id, mediaIds)) : [],
     stickerIds.length ? db.select().from(schema.stickers).where(inArray(schema.stickers.id, stickerIds)) : [],
     db.select({ messageId: schema.reactions.targetId, userId: schema.reactions.userId, type: schema.reactions.type }).from(schema.reactions).where(and(eq(schema.reactions.targetType, "message"), inArray(schema.reactions.targetId, ids))),
@@ -119,6 +153,7 @@ export async function hydrateMessages(rows: Array<typeof MS.$inferSelect>, viewe
     storyPreviews(sharedStoryIds, viewer),
     protIds.length ? db.select().from(schema.messageViews).where(inArray(schema.messageViews.messageId, protIds)) : [],
     liveIds.length ? db.select().from(schema.liveLocations).where(inArray(schema.liveLocations.messageId, liveIds)) : [],
+    pollViews(pollIds, viewer),
   ]);
   const sharedUsers = sharedUserIds.length ? await db.select(userCard).from(schema.users).where(and(inArray(schema.users.id, sharedUserIds), eq(schema.users.status, "active"))) : [];
   return rows.map((r) => {
@@ -153,6 +188,7 @@ export async function hydrateMessages(rows: Array<typeof MS.$inferSelect>, viewe
       replyTo: rep ? { id: rep.id, kind: rep.kind, senderId: rep.senderId, body: rep.deletedAt || isProtected(rep) ? null : rep.body?.slice(0, 200), ...(isProtected(rep) ? { protected: true } : {}) } : null,
       forwarded: !!r.forwardedFromId, meta: r.meta, clientId: r.clientId,
       ...(r.kind === "post_share" ? { post: deleted ? null : (() => { const pid = sharedPostId(r.meta); return (pid && shared.get(pid)) ?? { id: pid, unavailable: true }; })() } : {}),
+      ...(r.kind === "poll" ? { poll: deleted ? null : polls.get(r.id) ?? null } : {}),
       ...(r.kind === "location" ? { location: deleted ? null : locationView(r, lives.find((l) => l.messageId === r.id)) } : {}),
       ...(r.kind === "profile_share" ? { profile: deleted ? null : sharedUsers.find((u) => u.id === (r.meta as { userId?: string })?.userId) ?? { id: (r.meta as { userId?: string })?.userId, unavailable: true } } : {}),
       ...(r.kind === "story_share" || r.kind === "story_reply" ? { story: deleted ? null : (() => { const sid = sharedStoryId(r.meta); return (sid && sharedStories.get(sid)) ?? { id: sid, unavailable: true }; })() } : {}),
@@ -245,6 +281,7 @@ export async function sendMessage(conversationId: string, senderId: string, inpu
   await db.update(CM).set({ lastReadAt: now }).where(and(eq(CM.conversationId, conversationId), eq(CM.userId, senderId)));
   // تنبيه المستلم: كتم المحادثة ونغمتها الخاصة لكل عضو (ليشغّل العميل النغمة الصحيحة أو يصمت)
   const prefs = await db.select({ userId: CM.userId, muted: CM.mutedUntil, tone: CM.tone }).from(CM).where(eq(CM.conversationId, conversationId));
+  const dnd = await dndUsers(members.filter((m) => m !== senderId));
   for (const uid of members) {
     const [h] = await hydrateMessages([msg], uid);
     const p = prefs.find((x) => x.userId === uid);
@@ -254,7 +291,8 @@ export async function sendMessage(conversationId: string, senderId: string, inpu
     // ولا شيء لمن يقرأ هذه المحادثة نفسها الآن. من التطبيق مفتوح عنده يرى الرسالة فوراً في القائمة.
     if (uid !== senderId && !(await isForeground(uid)) && !(await isViewing(uid, conversationId))) {
       // المحتوى المحمي لا يظهر في الإشعار
-      if (!muted) await notify({ userId: uid, type: "message", actorId: senderId, entityType: "conversation", entityId: conversationId, data: { preview: prot ? "ephemeral" : kind === "text" ? input.body?.slice(0, 80) : kind } });
+      // «عدم الإزعاج»: تصل الرسالة داخل التطبيق دون إشعار هاتف
+      if (!muted && !dnd.has(uid)) await notify({ userId: uid, type: "message", actorId: senderId, entityType: "conversation", entityId: conversationId, data: { preview: prot ? "ephemeral" : kind === "text" ? input.body?.slice(0, 80) : kind } });
     }
   }
   return (await hydrateMessages([msg], senderId))[0];
@@ -304,6 +342,8 @@ export default async function messageRoutes(app: FastifyInstance) {
       if (!p?.conversationId || !/^[0-9a-f-]{36}$/.test(p.conversationId)) return;
       if (!(await social("social.presence")).typing) return;
       if (!(await memberOf(p.conversationId, uid))) return;
+      const [st] = await db.select({ show: schema.userSettings.showTyping }).from(schema.userSettings).where(eq(schema.userSettings.userId, uid));
+      if (st?.show === false) return;
       for (const m of await activeMemberIds(p.conversationId)) if (m !== uid) emitToUser(m, "typing", { conversationId: p.conversationId, userId: uid, typing: p.typing !== false });
     });
   });
@@ -578,7 +618,7 @@ export default async function messageRoutes(app: FastifyInstance) {
     const { conversationIds } = parse(z.object({ conversationIds: z.array(z.string().uuid()).min(1).max(5) }), req.body);
     const m = await ownMessage(id, me(req).id);
     // المحتوى المحمي والموقع المباشر لا يُعاد توجيههما
-    if (m.deletedAt || m.kind === "system" || isProtected(m) || (m.kind === "location" && (m.meta as { live?: boolean })?.live)) throw badRequest("cannot_forward");
+    if (m.deletedAt || m.kind === "system" || isProtected(m) || m.kind === "poll" || (m.kind === "location" && (m.meta as { live?: boolean })?.live)) throw badRequest("cannot_forward");
     const out = [];
     for (const c of conversationIds) out.push(await sendMessage(c, me(req).id, { kind: m.kind, body: m.body ?? undefined, mediaId: m.mediaId ?? undefined, stickerId: m.stickerId ?? undefined, forwardedFromId: m.id, meta: m.kind === "gif" || m.kind === "post_share" || m.kind === "location" ? m.meta : (m.meta as { voice?: boolean } | null)?.voice ? { voice: true, waveform: (m.meta as { waveform?: number[] }).waveform ?? [] } : {} }));
     return { messages: out };

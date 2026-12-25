@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Linking, Pressable, ScrollView, View } from "react-native";
+import { Linking, Pressable, ScrollView, TextInput, View } from "react-native";
 import { router } from "expo-router";
 import Constants from "expo-constants";
 import { NOTIF_PREFS, fmtDate } from "@whsto/i18n";
@@ -11,7 +11,7 @@ import { useAsync } from "../lib/useAsync";
 import { WEB_URL } from "../lib/config";
 import { confirmAction } from "../lib/confirm";
 import { Button, Card, ErrorState, Field, Header, Loading, Notice, Row, Screen, SwitchRow, Txt, useToast } from "../components/ui";
-import { C, R, S } from "../lib/theme";
+import { C, FONT, R, S } from "../lib/theme";
 import { useAppearance, type AppearancePref } from "../lib/appearance";
 import { useMotion, type MotionPref } from "../lib/motion";
 import { Pressy } from "../components/motion";
@@ -20,7 +20,7 @@ import { PushTest } from "../components/PushTest";
 import { ContactsSyncSection, CountryCard, FeedScopeSection, GenderCard, type FeedScope } from "../components/Identity";
 import { MESSAGE_TONES, RINGTONES, playSound, setTonePrefs, type MessageTone, type Ringtone } from "../lib/tones";
 
-type Settings = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; ringtone?: Ringtone; messageTone?: MessageTone; vibrate?: boolean; feedScope?: FeedScope; suggestNotifications?: boolean };
+type Settings = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; ringtone?: Ringtone; messageTone?: MessageTone; vibrate?: boolean; feedScope?: FeedScope; suggestNotifications?: boolean; showTyping?: boolean; presenceStatus?: "auto" | "busy" | "dnd"; presenceText?: string | null; presenceUntil?: string | null };
 type Sess = { id: string; deviceName: string | null; userAgent: string | null; lastUsedAt: string; current: boolean };
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -108,6 +108,36 @@ function DeleteAccount() {
   );
 }
 
+/** حالتي: تلقائي/مشغول/عدم الإزعاج مع نص ومدة اختياريين */
+function StatusSection({ v, onSaved }: { v: Settings; onSaved: (x: Partial<Settings>) => void }) {
+  const { t, locale, rtl } = useI18n();
+  const toast = useToast();
+  const live = !v.presenceUntil || new Date(v.presenceUntil).getTime() > Date.now();
+  const [mode, setMode] = useState<"auto" | "busy" | "dnd">(live ? v.presenceStatus ?? "auto" : "auto");
+  const [text, setText] = useState(live ? v.presenceText ?? "" : "");
+  const [mins, setMins] = useState("0");
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try {
+      const r = await api<{ settings: Settings }>("/me/settings", { method: "PATCH", body: { presenceStatus: mode, presenceText: text.trim() || null, presenceMinutes: mode === "auto" && !text.trim() ? null : Number(mins) || null } });
+      onSaved(r.settings); toast(t("common.saved"));
+    } catch (x) { toast(errorText(x, t)); } finally { setBusy(false); }
+  };
+  return (
+    <View testID="status-card" style={{ gap: S(1.25), padding: S(1.5) }}>
+      <Txt variant="faint">{t("tools.statusHint")}</Txt>
+      <View testID="status-mode"><Choice value={mode} options={(["auto", "busy", "dnd"] as const).map((k) => ({ key: k, label: t(`tools.${k}`) }))} onChange={setMode} /></View>
+      <TextInput testID="status-text" maxLength={80} value={text} onChangeText={setText} placeholder={t("tools.statusText")} placeholderTextColor={C.faint} accessibilityLabel={t("tools.statusText")}
+        style={{ minHeight: 44, borderRadius: R.md, backgroundColor: C.surface2, color: C.text, paddingHorizontal: S(1.5), fontFamily: FONT.regular, textAlign: rtl ? "right" : "left" }} />
+      <Txt>{t("tools.statusFor")}</Txt>
+      <View testID="status-for"><Choice value={mins} options={[["0", "tools.untilChange"], ["60", "tools.h1"], ["480", "tools.h8"], ["1440", "tools.h24"]].map(([k, l]) => ({ key: k, label: t(l) }))} onChange={setMins} /></View>
+      {live && !!v.presenceUntil && (v.presenceStatus !== "auto" || !!v.presenceText) && <Txt variant="faint">⏱ {t("tools.statusUntil", { t: fmtDate(v.presenceUntil, locale) })}</Txt>}
+      <Button testID="status-save" title={t("tools.saveStatus")} loading={busy} disabled={busy} onPress={() => void save()} />
+    </View>
+  );
+}
+
 export default function SettingsScreen() {
   const { t, locale, setLocale } = useI18n();
   const { pref, setPref } = useAppearance();
@@ -146,10 +176,12 @@ export default function SettingsScreen() {
         <GenderCard />
         <CountryCard />
         {s.loading && !v ? <Loading /> : s.error && !v ? <ErrorState error={s.error} onRetry={s.reload} /> : v && <>
+          <Section title={t("tools.status")}><StatusSection v={v} onSaved={(x) => s.setData({ settings: { ...v, ...x } })} /></Section>
           <Section title={t("settings.privacy")}>
             <Toggle label={t("settings.showOnline")} value={v.showOnline} onChange={(x) => save({ showOnline: x })} />
             <Toggle label={t("settings.showLastSeen")} value={v.showLastSeen} onChange={(x) => save({ showLastSeen: x })} />
             <Toggle label={t("settings.readReceipts")} value={v.readReceipts} onChange={(x) => save({ readReceipts: x })} />
+            <Toggle label={t("tools.showTyping")} hint={t("tools.showTypingHint")} value={v.showTyping !== false} onChange={(x) => save({ showTyping: x })} />
             <Toggle label={t("settings.personalization")} hint={t("settings.personalizationHint")} value={v.personalization} onChange={(x) => save({ personalization: x })} />
             <Toggle label={t("settings.adPersonalization")} value={v.adPersonalization} onChange={(x) => save({ adPersonalization: x })} />
             <Toggle label={t("settings.sensitiveFilter")} value={v.sensitiveContentFilter} onChange={(x) => save({ sensitiveContentFilter: x })} />

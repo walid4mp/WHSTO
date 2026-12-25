@@ -10,6 +10,7 @@ import { resumePendingMedia } from "./lib/media-processing.js";
 import { cleanStaleUploads, purgeMedia } from "./lib/media-cleanup.js";
 import { sweepExpiredPerks } from "./lib/profile-perks.js";
 import { expireLiveLocations } from "./modules/locations.js";
+import { sendDueScheduled } from "./modules/chatTools.js";
 
 /**
  * مهام دورية. تعمل نسخة واحدة فقط عبر كل الخوادم بفضل pg_try_advisory_lock،
@@ -47,6 +48,7 @@ export async function runJobsOnce(log?: FastifyBaseLogger, opts: { force?: boole
     });
     // مشاركات الموقع المباشر المنتهية: مسح الإحداثيات وإبلاغ الأعضاء
     await step("liveLocations", expireLiveLocations);
+    await step("scheduledMessages", () => sendDueScheduled());
     // 3) المسابقات: تشغيل المجدولة وإنهاء المنتهية
     await step("competitions", async () => {
       await db.update(schema.competitions).set({ status: "running" }).where(and(eq(schema.competitions.status, "scheduled"), lte(schema.competitions.startsAt, new Date())));

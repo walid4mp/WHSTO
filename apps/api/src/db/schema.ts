@@ -45,6 +45,8 @@ export const messageKind = pgEnum("message_kind", [
   "profile_share",
   // موقع: ثابت (meta.lat/lng) أو مباشر (meta.live، وآخر نقطة في live_locations)
   "location",
+  // استطلاع داخل محادثة: السؤال والخيارات في chat_polls والأصوات في chat_poll_votes
+  "poll",
 ]);
 export const walletCurrency = pgEnum("wallet_currency", ["coins", "promo_coins", "diamonds"]);
 export const txType = pgEnum("tx_type", [
@@ -157,6 +159,12 @@ export const userSettings = pgTable("user_settings", {
   suggestNotifications: boolean("suggest_notifications").notNull().default(true),
   contactsSync: boolean("contacts_sync").notNull().default(false),
   contactsSyncedAt: ts("contacts_synced_at"),
+  /** إظهار «يكتب الآن» للآخرين */
+  showTyping: boolean("show_typing").notNull().default(true),
+  /** حالة التوفر: auto (حسب الاتصال) | busy | dnd (لا إشعارات هاتف للرسائل)، ونص حالة اختياري حتى presenceUntil */
+  presenceStatus: varchar("presence_status", { length: 8 }).notNull().default("auto"),
+  presenceText: varchar("presence_text", { length: 80 }),
+  presenceUntil: ts("presence_until"),
   updatedAt: updatedAt(),
 });
 export type FeedScope = { local: boolean; regional: boolean; global: boolean; language: boolean };
@@ -654,6 +662,42 @@ export const messageViews = pgTable("message_views", {
  * مشاركة الموقع المباشر: آخر نقطة فقط (لا سجل مسار). تُمسح الإحداثيات فور الإيقاف أو انتهاء المدة.
  * الوجهة اختيارية يحددها المشارك نفسه لتنبيهات الوصول والمغادرة.
  */
+/** استطلاع داخل محادثة: صف واحد لكل رسالة من نوع poll */
+export const chatPolls = pgTable("chat_polls", {
+  messageId: uuid("message_id").primaryKey().references(() => messages.id, { onDelete: "cascade" }),
+  question: varchar("question", { length: 300 }).notNull(),
+  options: jsonb("options").$type<string[]>().notNull(),
+  multiple: boolean("multiple").notNull().default(false),
+  anonymous: boolean("anonymous").notNull().default(false),
+  closesAt: ts("closes_at"),
+  closedAt: ts("closed_at"),
+}, (t) => [check("chat_polls_options_ck", sql`jsonb_array_length(${t.options}) BETWEEN 2 AND 12`)]);
+export const chatPollVotes = pgTable("chat_poll_votes", {
+  messageId: uuid("message_id").notNull().references(() => chatPolls.messageId, { onDelete: "cascade" }),
+  option: smallint("option").notNull(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  createdAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.messageId, t.option, t.userId] }), index("chat_poll_votes_user_idx").on(t.messageId, t.userId)]);
+
+/** رسائل مجدولة: نصية، يرسلها الخادم في وقتها عبر sendMessage (بنفس فحوص العضوية والحظر) */
+export const scheduledMessages = pgTable("scheduled_messages", {
+  id: id(),
+  conversationId: uuid("conversation_id").notNull().references(() => conversations.id, { onDelete: "cascade" }),
+  senderId: uuid("sender_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  body: varchar("body", { length: 4000 }).notNull(),
+  replyToId: uuid("reply_to_id"),
+  sendAt: ts("send_at").notNull(),
+  status: varchar("status", { length: 12 }).notNull().default("pending"), // pending|sending|sent|failed|cancelled
+  sentMessageId: uuid("sent_message_id"),
+  error: varchar("error", { length: 64 }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [
+  index("scheduled_due_idx").on(t.sendAt).where(sql`status = 'pending'`),
+  index("scheduled_conv_idx").on(t.conversationId, t.senderId),
+  check("scheduled_status_ck", sql`${t.status} IN ('pending','sending','sent','failed','cancelled')`),
+]);
+
 export const liveLocations = pgTable("live_locations", {
   messageId: uuid("message_id").primaryKey().references(() => messages.id, { onDelete: "cascade" }),
   conversationId: uuid("conversation_id").notNull().references(() => conversations.id, { onDelete: "cascade" }),

@@ -15,7 +15,40 @@ import { waitReady } from "../components/Composer";
 import { Icon } from "../components/Icon";
 import { UsernameCard } from "../components/UsernameCard";
 
-type S = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; feedScope: FeedScope; suggestNotifications: boolean; ringtone: Ringtone; messageTone: MessageTone; vibrate: boolean };
+type S = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; feedScope: FeedScope; suggestNotifications: boolean; ringtone: Ringtone; messageTone: MessageTone; vibrate: boolean; showTyping?: boolean; presenceStatus?: "auto" | "busy" | "dnd"; presenceText?: string | null; presenceUntil?: string | null };
+
+/** حالتي: تلقائي/مشغول/عدم الإزعاج مع نص ومدة اختياريين */
+function StatusCard({ v, onSaved }: { v: S; onSaved: (x: Partial<S>) => void }) {
+  const { t, locale } = useI18n();
+  const toast = useToast();
+  const live = !v.presenceUntil || new Date(v.presenceUntil).getTime() > Date.now();
+  const [mode, setMode] = useState<"auto" | "busy" | "dnd">(live ? v.presenceStatus ?? "auto" : "auto");
+  const [text, setText] = useState(live ? v.presenceText ?? "" : "");
+  const [mins, setMins] = useState<number>(0);
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try {
+      const r = await api<{ settings: S }>("/me/settings", { method: "PATCH", body: { presenceStatus: mode, presenceText: text.trim() || null, presenceMinutes: mode === "auto" && !text.trim() ? null : mins || null } });
+      onSaved(r.settings); toast(t("common.saved"));
+    } catch (x) { toast(errorText(x, t)); } finally { setBusy(false); }
+  };
+  return (
+    <div className="card stack-1" data-testid="status-card" style={{ gap: 10 }}>
+      <b>{t("tools.status")}</b>
+      <p className="small muted">{t("tools.statusHint")}</p>
+      <div className="chip-row" role="radiogroup" aria-label={t("tools.status")} data-testid="status-mode" style={{ flexWrap: "wrap", overflow: "visible", marginBottom: 0 }}>
+        {(["auto", "busy", "dnd"] as const).map((k) => <button key={k} type="button" role="radio" aria-checked={mode === k} className={`chip ${mode === k ? "active" : ""}`} onClick={() => setMode(k)}>{t(`tools.${k}`)}</button>)}
+      </div>
+      <input className="input" data-testid="status-text" maxLength={80} value={text} onChange={(e) => setText(e.target.value)} placeholder={t("tools.statusText")} aria-label={t("tools.statusText")} />
+      <div className="chip-row" role="radiogroup" aria-label={t("tools.statusFor")} data-testid="status-for" style={{ flexWrap: "wrap", overflow: "visible", marginBottom: 0 }}>
+        {([[0, "tools.untilChange"], [60, "tools.h1"], [480, "tools.h8"], [1440, "tools.h24"]] as Array<[number, string]>).map(([m, k]) => <button key={m} type="button" role="radio" aria-checked={mins === m} className={`chip ${mins === m ? "active" : ""}`} onClick={() => setMins(m)}>{t(k)}</button>)}
+      </div>
+      {live && v.presenceUntil && (v.presenceStatus !== "auto" || v.presenceText) && <small className="muted">⏱ {t("tools.statusUntil", { t: fmtDate(v.presenceUntil, locale) })}</small>}
+      <button type="button" className="btn btn-primary" data-testid="status-save" disabled={busy} onClick={() => void save()}>{t("tools.saveStatus")}</button>
+    </div>
+  );
+}
 
 export default function Settings() {
   const { t } = useI18n();
@@ -163,11 +196,13 @@ function Prefs({ section }: { section: "privacy" | "notifications" }) {
   };
   return <Async s={s}>{({ settings: v }) => section === "privacy" ? (
     <div className="stack">
+    <StatusCard v={v} onSaved={(x) => s.setData({ settings: { ...v, ...x } })} />
     {v.feedScope && <FeedScopeCard value={v.feedScope} onSave={(x) => save({ feedScope: x })} />}
     <div className="card stack-1">
       <Toggle label={t("settings.showOnline")} checked={v.showOnline} onChange={(x) => save({ showOnline: x })} />
       <Toggle label={t("settings.showLastSeen")} checked={v.showLastSeen} onChange={(x) => save({ showLastSeen: x })} />
       <Toggle label={t("settings.readReceipts")} checked={v.readReceipts} onChange={(x) => save({ readReceipts: x })} />
+      <Toggle label={t("tools.showTyping")} hint={t("tools.showTypingHint")} checked={v.showTyping !== false} onChange={(x) => save({ showTyping: x })} />
       <Toggle label={t("settings.personalization")} checked={v.personalization} onChange={(x) => save({ personalization: x })} hint={t("settings.personalizationHint")} />
       <Toggle label={t("settings.adPersonalization")} checked={v.adPersonalization} onChange={(x) => save({ adPersonalization: x })} />
       <Toggle label={t("settings.sensitiveFilter")} checked={v.sensitiveContentFilter} onChange={(x) => save({ sensitiveContentFilter: x })} />

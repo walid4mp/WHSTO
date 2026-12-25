@@ -24,6 +24,6 @@ export function lastPreview(lm: LastMsg | null | undefined, t: (k: string) => st
   if (lm.voice) { const s = Math.round((lm.durationMs ?? 0) / 1000); return `🎤 ${t("chat.voice")} ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }
   const label = lm.kind ? t(`messages.preview.${lm.kind}`) : "";
   const known = !!lm.kind && label !== `messages.preview.${lm.kind}`;
-  if (lm.body) return (lm.kind === "post_share" || lm.kind === "story_share" || lm.kind === "story_reply") && known ? `${label}: ${lm.body}` : lm.body;
+  if (lm.body) return (lm.kind === "post_share" || lm.kind === "story_share" || lm.kind === "story_reply" || lm.kind === "poll") && known ? `${label}: ${lm.body}` : lm.body;
   return known ? label : "📎";
 }

@@ -24,4 +24,5 @@ import discovery from "./discovery.js";
 import adminIdentity from "./admin-identity.js";
 import social from "./social.js";
 import locations from "./locations.js";
-export const modules = [auth, media, users, posts, notifications, stories, messages, love, calls, economy, live, verification, ai, communities, games, ads, creator, admin, site, rooms, gameRooms, matchmaking, discovery, adminIdentity, social, locations];
+import chatTools from "./chatTools.js";
+export const modules = [auth, media, users, posts, notifications, stories, messages, love, calls, economy, live, verification, ai, communities, games, ads, creator, admin, site, rooms, gameRooms, matchmaking, discovery, adminIdentity, social, locations, chatTools];

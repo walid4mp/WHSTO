@@ -951,3 +951,13 @@ a.mention { color: var(--violet, #a78bfa); font-weight: 600; }
 .option-card.active { border-color: var(--primary, #7652D6); box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary, #7652D6) 35%, transparent); }
 .plain-list { list-style: none; margin: 0; padding: 0; }
 .live-banner { display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: color-mix(in srgb, var(--blue) 15%, transparent); border-bottom: 1px solid var(--border); font-size: var(--fs-sm); }
+
+/* استطلاعات المحادثة */
+.poll-opt { position: relative; overflow: hidden; display: block; width: 100%; text-align: start; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2, rgba(255,255,255,0.04)); color: inherit; cursor: pointer; font: inherit; }
+.poll-opt:disabled { cursor: default; }
+.poll-opt.on { border-color: var(--primary, #7c5cff); }
+.poll-bar { position: absolute; inset-block: 0; inset-inline-start: 0; background: rgba(124, 92, 255, 0.22); transition: width .3s ease; pointer-events: none; }
+.poll-label { position: relative; display: flex; justify-content: space-between; gap: 10px; font-size: 14px; }
+.sched-bar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; font-size: 13px; background: rgba(229, 178, 58, 0.12); border-top: 1px solid var(--border); cursor: pointer; width: 100%; color: inherit; border-inline: 0; border-bottom: 0; font-family: inherit; }
+.presence-status { font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { .poll-bar { transition: none; } }
