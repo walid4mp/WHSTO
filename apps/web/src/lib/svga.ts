@@ -5,11 +5,12 @@
  */
 import { decodeSvga, sniff, type Movie } from "@whsto/svga";
 import { absUrl } from "./api";
+import { pub } from "./base";
 
 /** روابط أصول الهدايا: /assets على موقع الويب نفسه، و/static و/v1 على الخادم */
 export function giftAsset(u?: string | null): string | null {
   if (!u) return null;
-  if (u.startsWith("/assets/")) return u;
+  if (u.startsWith("/assets/")) return pub(u);
   return absUrl(u);
 }
 

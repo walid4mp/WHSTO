@@ -1,0 +1,17 @@
+# Cloudflare Worker لربط https://www.whsto.com/WHSTO.SOCIAL بموقع WHSTO SOCIAL على Render.
+# يتطلب أن يكون النطاق whsto.com مضافاً إلى Cloudflare (Nameservers من Cloudflare).
+name = "whsto-social"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+routes = [
+  { pattern = "www.whsto.com/WHSTO.SOCIAL*", zone_name = "whsto.com" },
+  { pattern = "whsto.com/WHSTO.SOCIAL*", zone_name = "whsto.com" },
+  { pattern = "www.whsto.com/whsto.social*", zone_name = "whsto.com" },
+  { pattern = "whsto.com/whsto.social*", zone_name = "whsto.com" },
+]
+
+[vars]
+UPSTREAM = "https://whsto-2d89.onrender.com"
+CANONICAL_HOST = "www.whsto.com"

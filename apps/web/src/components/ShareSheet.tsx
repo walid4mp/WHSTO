@@ -5,6 +5,7 @@ import { errorText } from "../lib/errors";
 import { convName, type Conv } from "../lib/chat";
 import { Avatar, Sheet, Spinner, Verified, useAsync, useToast } from "./ui";
 import { Icon } from "./Icon";
+import { siteUrl } from "../lib/base";
 
 type Target = { key: string; kind: "conv" | "user"; id: string; name: string; avatar: string | null; sub: string; verifiedType?: string | null };
 type SendResult = { userId?: string; conversationId?: string; ok: boolean; error?: string };
@@ -12,7 +13,7 @@ type UserLite = { id: string; username: string; displayName: string; avatarUrl: 
 const MAX = 20;
 
 /** رابط المنشور على الموقع (نفس الرابط الذي يرسله التطبيق) */
-export const postUrl = (id: string) => `${location.origin}/post/${id}`;
+export const postUrl = (id: string) => siteUrl(`/post/${id}`);
 
 /** يؤخر القيمة حتى يتوقف المستخدم عن الكتابة (لا طلب بحث مع كل حرف) */
 function useDebounced<T>(v: T, ms: number) {

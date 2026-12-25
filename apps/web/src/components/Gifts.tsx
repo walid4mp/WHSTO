@@ -10,6 +10,7 @@ import { Async, Modal, useAsync, useToast } from "./ui";
 import { Icon } from "./Icon";
 import { stagger, useFx } from "./motion";
 import type { GiftInfo } from "./gifts/GiftStage";
+import { ROUTE_BASE } from "../lib/base";
 
 export type Gift = GiftInfo & { category: string; priceCoins: number; rarity: string };
 
@@ -100,7 +101,7 @@ export default function GiftPicker({ receiverId, receiverName, liveId, postId, s
           </div>
         )}
         {err && <div className="alert alert-error">{err}</div>}
-        {sel && total > balance && <div className="alert alert-info">{t("errors.insufficient_funds")} — <a href="/wallet">{t("wallet.recharge")}</a></div>}
+        {sel && total > balance && <div className="alert alert-info">{t("errors.insufficient_funds")} — <a href={`${ROUTE_BASE}/wallet`}>{t("wallet.recharge")}</a></div>}
         <button className="btn btn-primary btn-block" data-testid="gift-send" disabled={!sel || busy || total > balance} onClick={send}>{busy ? t("common.loading") : t("common.send")}</button>
       </div>
     </Modal>

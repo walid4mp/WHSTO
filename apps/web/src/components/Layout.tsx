@@ -10,9 +10,10 @@ import { CallProvider } from "./Calls";
 import { FxProvider } from "./motion";
 import { loadTonePrefs, playMessageTone, type MessageTone } from "../lib/tones";
 import { AvatarOpenHost } from "./stories/AvatarOpenHost";
+import { pub } from "../lib/base";
 
 export function Brand() {
-  return <Link to="/" className="brand"><img src="/brand/whsto-icon-64.png" alt="" width={36} height={36} /><span>WHSTO</span></Link>;
+  return <Link to="/" className="brand"><img src={pub("/brand/whsto-icon-64.png")} alt="" width={36} height={36} /><span>WHSTO</span></Link>;
 }
 export function LangSelect() {
   const { locale, setLocale, t } = useI18n();

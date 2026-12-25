@@ -9,6 +9,7 @@ import { Async, Avatar, Empty, ErrorState, Field, Loading, Modal, Tabs, useAsync
 import { Icon } from "../components/Icon";
 import RtcRoom from "../components/RtcRoom";
 import { RichText } from "../components/Post";
+import { siteUrl } from "../lib/base";
 
 type Community = { id: string; name: string; slug: string; description?: string; iconUrl: string | null; isPrivate: boolean; memberCount: number };
 type Channel = { id: string; name: string; type: "text" | "voice" | "video" | "stage" | "announcement"; topic: string | null; category: string | null; voice: string[] };
@@ -97,7 +98,7 @@ export function CommunityView() {
     if (!d) return;
     try {
       const r = await api<{ invite: { code: string } }>(`/communities/${d.community.id}/invites`, { body: {} });
-      const url = `${location.origin}/invite/${r.invite.code}`;
+      const url = siteUrl(`/invite/${r.invite.code}`);
       await navigator.clipboard?.writeText(url).catch(() => {});
       toast(`${t("communities.inviteCreated")}: ${url}`);
     } catch (x) { toast(errorText(x, t)); }

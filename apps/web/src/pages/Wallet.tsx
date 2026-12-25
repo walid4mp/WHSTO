@@ -6,6 +6,7 @@ import { useI18n } from "../lib/i18n";
 import { fmtDate, fmtMoney, fmtNum } from "../lib/format";
 import { Async, Empty, Tabs, useAsync } from "../components/ui";
 import { Icon } from "../components/Icon";
+import { siteUrl } from "../lib/base";
 
 type W = { coins: number; promoCoins: number; diamonds: number; frozen: boolean; diamondsEstimatedValueUsd: number };
 type Pkg = { id: string; sku: string; coins: number; bonusCoins: number; priceCents: number; currency: string };
@@ -32,7 +33,7 @@ export default function Wallet() {
   const buy = async (p: Pkg) => {
     setBuying(p.id); setErr(null);
     try {
-      const base = `${location.origin}/wallet`;
+      const base = siteUrl(`/wallet`);
       const r = await api<{ checkoutUrl: string }>("/wallet/recharge/stripe", { body: { packageId: p.id, successUrl: `${base}?payment=success`, cancelUrl: `${base}?payment=cancelled` } });
       location.assign(r.checkoutUrl);
     } catch (e) { setErr(errorText(e, t)); setBuying(null); }

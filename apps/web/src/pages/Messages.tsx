@@ -446,7 +446,7 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
                   ? <VoicePlayer id={m.id} src={m.media.urls.audio ?? (Object.values(m.media.urls)[0] as string)} waveform={m.meta.waveform} durationMs={m.meta.durationMs ?? m.media.durationMs} />
                   : <audio src={m.media.urls.audio ?? (Object.values(m.media.urls)[0] as string)} controls />)}
                 {m.media && !["image", "video", "audio"].includes(m.media.kind) && <a href={Object.values(m.media.urls)[0] as string} target="_blank" rel="noopener noreferrer" className="row"><Icon name="download" size={16} /> {t("messages.preview.file")}</a>}
-                {m.sticker && <img src={m.sticker.url} alt="" width={96} height={96} />}
+                {m.sticker && <img src={giftAsset(m.sticker.url) ?? undefined} alt="" width={96} height={96} />}
                 {m.kind === "gif" && m.meta?.gifUrl && <img src={m.meta.gifUrl} alt="GIF" style={{ borderRadius: 12, maxWidth: 240 }} />}
                 {m.kind === "post_share" && <SharedPostCard p={m.post} />}
                 {(m.kind === "story_share" || m.kind === "story_reply") && <SharedStoryCard st={m.story} reply={m.kind === "story_reply"} />}

@@ -1,3 +1,5 @@
+import { cpSync, copyFileSync, existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 
@@ -16,9 +18,29 @@ const spaFallback = (): Plugin => ({
   },
 });
 
-const api = process.env.WHSTO_API_URL ?? "http://localhost:4000";
-export default defineConfig({
-  plugins: [react(), spaFallback()],
-  server: { port: 5173, proxy: { "/v1": api, "/realtime": { target: api, ws: true }, "/health": api } },
-  build: { target: "es2022", sourcemap: true, chunkSizeWarningLimit: 900 },
+/**
+ * WHSTO SOCIAL يُبنى تحت ‎/WHSTO.SOCIAL/‎ ليعمل على https://www.whsto.com/WHSTO.SOCIAL (عبر Cloudflare Worker)،
+ * ويبقى الرابط القديم على Render يعمل: نضع في جذر dist نسخة من صفحة التطبيق (تحمّل ملفاتها من ‎/WHSTO.SOCIAL/assets)
+ * ونسخة من ملفات public لأن نسخ التطبيق الحالية تطلب الهدايا والملصقات من جذر الموقع القديم.
+ */
+const SOCIAL_BASE = "/WHSTO.SOCIAL/";
+const rootMirror = (): Plugin => ({
+  name: "whsto-root-mirror",
+  apply: "build",
+  closeBundle() {
+    const out = resolve(__dirname, "dist", SOCIAL_BASE.slice(1, -1));
+    const root = resolve(__dirname, "dist");
+    if (!existsSync(resolve(out, "index.html"))) return;
+    cpSync(resolve(__dirname, "public"), root, { recursive: true });
+    for (const f of ["index.html", "404.html"]) copyFileSync(resolve(out, f), resolve(root, f));
+  },
 });
+
+const api = process.env.WHSTO_API_URL ?? "http://localhost:4000";
+export default defineConfig(({ command }) => ({
+  // خادم التطوير على الجذر؛ البادئة للبناء فقط
+  base: process.env.WHSTO_BASE ?? (command === "build" ? SOCIAL_BASE : "/"),
+  plugins: [react(), spaFallback(), rootMirror()],
+  server: { port: 5173, proxy: { "/v1": api, "/realtime": { target: api, ws: true }, "/health": api } },
+  build: { outDir: `dist${SOCIAL_BASE.slice(0, -1)}`, emptyOutDir: true, target: "es2022", sourcemap: true, chunkSizeWarningLimit: 900 },
+}));

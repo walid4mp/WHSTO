@@ -6,6 +6,7 @@ import { Loading, ToastProvider } from "./components/ui";
 import Layout from "./components/Layout";
 import { CmsPage, Landing, NotFound } from "./pages/Site";
 import { Forgot, Login, Register, Verify } from "./pages/Auth";
+import { ROUTE_BASE, pub } from "./lib/base";
 
 // تقسيم الحزمة: كل قسم يُحمَّل عند الحاجة فقط
 const Home = lazy(() => import("./pages/Home"));
@@ -48,7 +49,7 @@ function SessionPending() {
     <main className="page">
       <div className="state" role="alert" aria-live="polite">
         {/* الشعار «يتنفس» ما دامت إعادة المحاولة جارية، ويهدأ حين تتوقف */}
-        <div className={`brand-loader${connecting ? "" : " idle"}`} aria-hidden="true"><img src="/brand/whsto-icon-192.png" alt="" width={72} height={72} /></div>
+        <div className={`brand-loader${connecting ? "" : " idle"}`} aria-hidden="true"><img src={pub("/brand/whsto-icon-192.png")} alt="" width={72} height={72} /></div>
         <div className="state-title">{t("mobile.connectFailed")}</div>
         <div className="small">{t("mobile.connectFailedHint")}</div>
         <button className="btn btn-primary" onClick={retry} disabled={connecting}>{connecting ? t("common.loading") : t("common.retry")}</button>
@@ -82,7 +83,7 @@ export default function App() {
     <I18nProvider>
       <AuthProvider>
         <ToastProvider>
-          <BrowserRouter>
+          <BrowserRouter basename={ROUTE_BASE}>
             <Suspense fallback={<Fallback />}>
               <Routes>
                 <Route path="/" element={<Landing />} />

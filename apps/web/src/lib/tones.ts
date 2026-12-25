@@ -3,6 +3,7 @@
  * الملفات أصلية مُركّبة (tools/sounds/synth.py) ومخدومة من /sounds. التفضيلات من /me/settings.
  */
 import { api } from "./api";
+import { pub } from "./base";
 
 export const RINGTONES = ["whsto", "classic", "chime", "pulse", "silent"] as const;
 export const MESSAGE_TONES = ["pop", "ding", "bubble", "none"] as const;
@@ -38,7 +39,7 @@ const none: Handle = { stop: () => {} };
 /** يشغّل ملف نغمة؛ loop للتكرار حتى الإيقاف. المتصفح قد يمنع الصوت قبل أي تفاعل: نتجاهل ذلك بهدوء */
 export function playSound(name: string, opts: { loop?: boolean; volume?: number } = {}): Handle {
   if (typeof Audio === "undefined") return none;
-  const a = new Audio(`/sounds/${name}.mp3`);
+  const a = new Audio(pub(`/sounds/${name}.mp3`));
   a.loop = !!opts.loop;
   a.volume = opts.volume ?? 0.9;
   a.play().catch(() => {});

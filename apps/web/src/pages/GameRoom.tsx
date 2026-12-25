@@ -20,6 +20,7 @@ import { useFx, type GiftEvent } from "../components/motion";
 import { giftAsset } from "../lib/svga";
 import { MatchBoard, useMatch } from "../components/games/MatchBoard";
 import { Countdown, JoinByCode, RoomSettingsFields, UserSearch } from "../components/games/RoomBits";
+import { siteUrl } from "../lib/base";
 
 type Ctx = {
   data: RoomFor; uid: string; can: (p: ModPerm) => boolean; isOwner: boolean; isMember: boolean;
@@ -178,7 +179,7 @@ function RoomHeader({ ctx, onModal }: { ctx: Ctx; onModal: (m: "settings" | "inv
         <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
           <span className="small muted">{t("gr.code")}:</span><b dir="ltr" style={{ letterSpacing: 3 }}>{shownCode}</b>
           <button className="btn btn-ghost btn-sm" onClick={() => copy(shownCode)}><Icon name="link" size={14} /> {t("gr.copyCode")}</button>
-          <button className="btn btn-ghost btn-sm" onClick={() => copy(`${location.origin}/games/rooms/${room.id}`)}>{t("gr.copyLink")}</button>
+          <button className="btn btn-ghost btn-sm" onClick={() => copy(siteUrl(`/games/rooms/${room.id}`))}>{t("gr.copyLink")}</button>
           {ctx.isOwner && <button className="btn btn-ghost btn-sm" onClick={rotate}>{t("gr.rotateCode")}</button>}
         </div>
       )}

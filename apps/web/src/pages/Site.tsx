@@ -8,6 +8,7 @@ import { ErrorState, Loading, useAsync } from "../components/ui";
 import { Icon } from "../components/Icon";
 import { Brand, LangSelect } from "../components/Layout";
 import { Aurora } from "../components/motion";
+import { pub } from "../lib/base";
 
 type AppLink = { published: boolean; url?: string };
 type Config = { brand?: { name: string; tagline: string; website: string }; contact?: { email: string }; social?: Record<string, string>; apps: { android: AppLink; ios: AppLink } };
@@ -71,7 +72,7 @@ export function Landing() {
             </div>
           ) : cfg.data ? <p className="small faint">{t("site.appsSoon")}</p> : null}
         </div>
-        <div className="hero-art"><Aurora /><img src="/brand/whsto-icon-512.png" alt="WHSTO" /></div>
+        <div className="hero-art"><Aurora /><img src={pub("/brand/whsto-icon-512.png")} alt="WHSTO" /></div>
       </section>
       <section className="section" style={{ maxWidth: 1120, margin: "0 auto", padding: "0 24px" }}>
         <h2 className="h2" style={{ textAlign: "center", marginBottom: 32 }}>{t("site.featuresTitle")}</h2>

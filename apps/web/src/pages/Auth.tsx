@@ -8,6 +8,7 @@ import { errorText } from "../lib/errors";
 import { Field } from "../components/ui";
 import { LangSelect } from "../components/Layout";
 import { Aurora } from "../components/motion";
+import { pub } from "../lib/base";
 
 const device = () => `${navigator.platform || "web"} · ${navigator.userAgent.match(/(Chrome|Firefox|Safari|Edg)\/[\d.]+/)?.[0] ?? "browser"}`.slice(0, 120);
 
@@ -17,7 +18,7 @@ function AuthCard({ title, sub, children }: { title: string; sub: string; childr
       <Aurora />
       <div className="auth-card">
         <div className="row between" style={{ marginBottom: 24 }}>
-          <Link to="/" className="row" style={{ gap: 12 }}><img src="/brand/whsto-icon-64.png" alt="WHSTO" width={44} height={44} style={{ borderRadius: 12 }} /></Link>
+          <Link to="/" className="row" style={{ gap: 12 }}><img src={pub("/brand/whsto-icon-64.png")} alt="WHSTO" width={44} height={44} style={{ borderRadius: 12 }} /></Link>
           <LangSelect />
         </div>
         <h1 className="h2">{title}</h1>

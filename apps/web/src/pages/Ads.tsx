@@ -7,6 +7,7 @@ import { useI18n } from "../lib/i18n";
 import { fmtDay, fmtMoney, fmtNum } from "../lib/format";
 import { Async, Empty, Field, Modal, Tabs, useAsync, useToast } from "../components/ui";
 import { Icon } from "../components/Icon";
+import { siteUrl } from "../lib/base";
 
 type Metrics = { impressions: number; reach: number; clicks: number; ctr: number; spent: number; budget: number };
 type Campaign = { id: string; kind: "boost" | "ad"; name: string; objective: string; status: string; startsAt: string; endsAt: string; reviewReason: string | null; metrics: Metrics };
@@ -41,7 +42,7 @@ function CampaignCard({ c, onChange }: { c: Campaign; onChange: () => void }) {
     try { await api(`/campaigns/${c.id}/${a}`, { body: {} }); onChange(); } catch (x) { toast(errorText(x, t)); }
   };
   const pay = async () => {
-    try { const r = await api<{ checkoutUrl: string }>(`/campaigns/${c.id}/pay`, { body: { successUrl: `${location.origin}/ads?payment=success`, cancelUrl: `${location.origin}/ads` } }); location.assign(r.checkoutUrl); }
+    try { const r = await api<{ checkoutUrl: string }>(`/campaigns/${c.id}/pay`, { body: { successUrl: siteUrl(`/ads?payment=success`), cancelUrl: siteUrl(`/ads`) } }); location.assign(r.checkoutUrl); }
     catch (x) { toast(errorText(x, t)); }
   };
   return (

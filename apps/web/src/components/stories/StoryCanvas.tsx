@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type CSSP
 import { Link } from "react-router-dom";
 import { absUrl } from "../../lib/api";
 import { Icon } from "../Icon";
+import { pub } from "../../lib/base";
 
 /** عرض القصة: الخلفية أو الصورة أو الفيديو، ثم الرسم، ثم النصوص والملصقات. كل المواضع نسبية (0..1) فتظهر بالشكل نفسه في أي حجم. */
 /** start/end بالثواني وخط ومحاذاة وحركة: للريلز (القصص تتجاهلها) — نفس صيغة الخادم والتطبيق */
@@ -162,7 +163,7 @@ export function StaticSticker({ s, inert, results }: { s: Sticker; inert?: boole
     const d = WHSTO_STICKERS.find((x) => x.key === s.key) ?? WHSTO_STICKERS[0];
     return (
       <span className="story-sticker whsto" style={{ background: `linear-gradient(135deg, ${d.colors[0]}, ${d.colors[1]})`, fontSize: `${(s.scale ?? 1) * 16}px` }}>
-        {d.key === "logo" ? <img src="/brand/whsto-icon-64.png" alt="" width={28} height={28} /> : <span aria-hidden="true">{d.emoji}</span>}<b>{d.label ?? "WHSTO"}</b>
+        {d.key === "logo" ? <img src={pub("/brand/whsto-icon-64.png")} alt="" width={28} height={28} /> : <span aria-hidden="true">{d.emoji}</span>}<b>{d.label ?? "WHSTO"}</b>
       </span>
     );
   }
