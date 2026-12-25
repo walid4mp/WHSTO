@@ -10,17 +10,18 @@ import { errorText } from "../lib/errors";
 import { useAsync } from "../lib/useAsync";
 import { WEB_URL } from "../lib/config";
 import { confirmAction } from "../lib/confirm";
-import { Button, Card, ErrorState, Field, Header, Loading, Notice, Row, Screen, SwitchRow, Txt, useToast } from "../components/ui";
+import { Button, Card, Chip, ErrorState, Field, Header, Loading, Notice, Row, Screen, SwitchRow, Txt, useToast } from "../components/ui";
 import { C, FONT, R, S } from "../lib/theme";
 import { useAppearance, type AppearancePref } from "../lib/appearance";
 import { useMotion, type MotionPref } from "../lib/motion";
 import { Pressy } from "../components/motion";
 import { Icon } from "../components/Icon";
 import { PushTest } from "../components/PushTest";
+import { ChatLockSettings } from "../components/chat/Collab";
 import { ContactsSyncSection, CountryCard, FeedScopeSection, GenderCard, type FeedScope } from "../components/Identity";
 import { MESSAGE_TONES, RINGTONES, playSound, setTonePrefs, type MessageTone, type Ringtone } from "../lib/tones";
 
-type Settings = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; ringtone?: Ringtone; messageTone?: MessageTone; vibrate?: boolean; feedScope?: FeedScope; suggestNotifications?: boolean; showTyping?: boolean; presenceStatus?: "auto" | "busy" | "dnd" | "calls"; presenceText?: string | null; presenceUntil?: string | null };
+type Settings = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; ringtone?: Ringtone; messageTone?: MessageTone; vibrate?: boolean; feedScope?: FeedScope; suggestNotifications?: boolean; showTyping?: boolean; presenceStatus?: "auto" | "busy" | "dnd" | "calls"; presenceText?: string | null; presenceUntil?: string | null; defaultDisappearingSeconds?: number | null };
 type Sess = { id: string; deviceName: string | null; userAgent: string | null; lastUsedAt: string; current: boolean };
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -188,6 +189,16 @@ export default function SettingsScreen() {
             <View style={{ paddingTop: S(1.5), paddingHorizontal: S(1.5) }}><Txt>{t("settings.whoCanMessage")}</Txt></View>
             <Choice value={v.messagesFrom} options={["everyone", "following", "friends", "none"].map((k) => ({ key: k, label: t(`settings.msgFrom.${k}`) }))} onChange={(x) => save({ messagesFrom: x })} />
           </Section>
+          <Section title={t("tools.defTtl")}>
+            <View testID="def-ttl" style={{ padding: S(1.5), gap: S(1) }}>
+              <Txt variant="faint">{t("tools.defTtlHint")}</Txt>
+              <Row gap={0.75} style={{ flexWrap: "wrap" }}>
+                {([[0, "dOff"], [3600, "dHour"], [86400, "dDay"], [604800, "dWeek"]] as const).map(([sec, k]) => (
+                  <View key={sec} testID={`def-ttl-${sec}`}><Chip label={t(`chat.${k}`)} active={(v.defaultDisappearingSeconds ?? 0) === sec} onPress={() => save({ defaultDisappearingSeconds: sec || null })} /></View>))}
+              </Row>
+            </View>
+          </Section>
+          <Section title={t("tools.lockTitle")}><View style={{ padding: S(1.5) }}><ChatLockSettings /></View></Section>
           <Section title={t("idn.feed.title")}>
             <FeedScopeSection value={v.feedScope ?? { local: true, regional: true, global: true, language: true }} onSave={(x) => save({ feedScope: x })} />
           </Section>

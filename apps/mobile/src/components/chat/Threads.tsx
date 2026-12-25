@@ -8,6 +8,7 @@ import { errorText } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import { getSocket } from "../../lib/realtime";
 import { lastPreview } from "../../lib/chat";
+import { unlockHeaders } from "../../lib/chatLock";
 import { uuid } from "../../lib/uuid";
 import { C, FONT, R, S } from "../../lib/theme";
 import { Avatar, Button, Empty, ErrorState, Loading, Row, Sheet, Txt, useToast } from "../ui";
@@ -39,7 +40,7 @@ export function ThreadChip({ th, mine, onOpen }: { th: ThreadInfo; mine?: boolea
 }
 
 /** السلسلة: الرسالة الأصلية وردودها، وكتابة رد جديد. تتحدث لحظياً */
-export function ThreadSheet({ rootId, members, me, onClose, onJump }: { rootId: string; members: Member[]; me?: string; onClose: () => void; onJump: (id: string) => void }) {
+export function ThreadSheet({ rootId, conversationId, members, me, onClose, onJump }: { rootId: string; conversationId?: string; members: Member[]; me?: string; onClose: () => void; onJump: (id: string) => void }) {
   const { t } = useI18n();
   const toast = useToast();
   const [root, setRoot] = useState<M | null>(null);
@@ -53,7 +54,7 @@ export function ThreadSheet({ rootId, members, me, onClose, onJump }: { rootId: 
   const down = () => setTimeout(() => scroll.current?.scrollToEnd({ animated: true }), 50);
   const load = () => {
     setState("loading");
-    api<{ root: M; items: M[] }>(`/messages/${rootId}/thread`, { query: { limit: 100 } })
+    api<{ root: M; items: M[] }>(`/messages/${rootId}/thread`, { query: { limit: 100 }, headers: unlockHeaders(conversationId) })
       .then((r) => { setRoot(r.root); setItems(r.items); setState("ready"); down(); }, (e) => { setErr(e); setState("error"); });
   };
   useEffect(load, [rootId]); // eslint-disable-line react-hooks/exhaustive-deps

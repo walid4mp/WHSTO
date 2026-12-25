@@ -11,9 +11,10 @@ export type Poll = { question: string; options: Array<{ text: string; votes: num
 export type Scheduled = { id: string; conversationId: string; body: string; sendAt: string; status: "pending" | "sending" | "sent" | "failed" | "cancelled"; error: string | null };
 
 /** لوح أدوات المحادثة: زر واحد في شريط الكتابة يفتحه */
-export function ToolsSheet({ pending, onPick, onClose }: { pending: number; onPick: (k: "poll" | "schedule" | "list") => void; onClose: () => void }) {
+type ToolKey = "poll" | "schedule" | "list" | "notes" | "draft";
+export function ToolsSheet({ pending, onPick, onClose, draftActive }: { pending: number; onPick: (k: ToolKey) => void; onClose: () => void; draftActive?: boolean }) {
   const { t } = useI18n();
-  const card = (k: "poll" | "schedule" | "list", icon: string, title: string, hint: string) => (
+  const card = (k: ToolKey, icon: string, title: string, hint: string) => (
     <button type="button" data-testid={`tool-${k}`} className="option-card" onClick={() => { onClose(); onPick(k); }}>
       <Icon name={icon} size={20} /><span><b>{title}</b><small className="muted">{hint}</small></span>
     </button>
@@ -24,6 +25,8 @@ export function ToolsSheet({ pending, onPick, onClose }: { pending: number; onPi
         {card("poll", "poll", t("tools.poll"), t("tools.pollHint"))}
         {card("schedule", "clock", t("tools.schedule"), t("tools.scheduleHint"))}
         {pending > 0 && card("list", "inbox", t("tools.scheduled"), t("tools.pendingN", { n: pending }))}
+        {card("notes", "edit", t("tools.notes"), t("tools.notesEmpty"))}
+        {card("draft", "users", draftActive ? t("tools.draftJoin") : t("tools.draftStart"), t("tools.draftHint"))}
       </div>
     </Sheet>
   );

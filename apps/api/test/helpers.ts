@@ -10,11 +10,12 @@ export async function getApp() {
 let n = 0;
 export const uniq = () => `${Date.now().toString(36)}${(n++).toString(36)}${Math.floor(Math.random() * 1e4)}`;
 
-export async function api(method: string, url: string, opts: { token?: string; body?: unknown } = {}) {
+export async function api(method: string, url: string, opts: { token?: string; body?: unknown; headers?: Record<string, string>; query?: Record<string, string> } = {}) {
   const a = await getApp();
+  const qs = opts.query ? `${url.includes("?") ? "&" : "?"}${new URLSearchParams(opts.query).toString()}` : "";
   const res = await a.inject({
-    method: method as "GET", url: `/v1${url}`,
-    headers: { ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}), ...(opts.body !== undefined ? { "content-type": "application/json" } : {}) },
+    method: method as "GET", url: `/v1${url}${qs}`,
+    headers: { ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}), ...(opts.body !== undefined ? { "content-type": "application/json" } : {}), ...(opts.headers ?? {}) },
     payload: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
   });
   let json: any = null;

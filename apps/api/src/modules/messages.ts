@@ -7,6 +7,7 @@ import { requireAuth, requireVerified, me } from "../lib/auth.js";
 import { parse, idParam } from "../lib/validate.js";
 import { AppError, badRequest, forbidden, notFound, tooMany } from "../lib/errors.js";
 import { areFriends, isBlockedEither, isFollowing, pair, userCard } from "../lib/social.js";
+import { assertUnlocked } from "../lib/chatLock.js";
 import { notify } from "../lib/notify.js";
 import { emitToUser, isForeground, isOnline, isViewing, onPresence, onSocket } from "../lib/realtime.js";
 import { presenceFor } from "../lib/presence.js";
@@ -59,12 +60,18 @@ export async function getOrCreateDirect(a: string, b: string, type: "direct" | "
   const [{ n }] = (await db.execute(sql`SELECT count(*)::int AS n FROM conversations WHERE created_by = ${a} AND created_at > now() - interval '1 day'`)).rows as Array<{ n: number }>;
   if (n >= 50) throw tooMany("too_many_new_conversations");
   const conv = await db.transaction(async (tx) => {
-    const [c] = await tx.insert(CV).values({ type, directKey: key, createdBy: a, theme: type === "love" ? "love" : "default" }).onConflictDoNothing().returning();
+    const [c] = await tx.insert(CV).values({ type, directKey: key, createdBy: a, theme: type === "love" ? "love" : "default", disappearingSeconds: type === "direct" ? await defaultTtl(a) : null }).onConflictDoNothing().returning();
     if (!c) return (await tx.select().from(CV).where(eq(CV.directKey, key)))[0];
     await tx.insert(CM).values([{ conversationId: c.id, userId: a, role: "member" }, { conversationId: c.id, userId: b, role: "member", isRequest: perm.request }]);
     return c;
   });
   return { conv, created: true };
+}
+
+/** مؤقت الرسائل المؤقتة الافتراضي الذي اختاره المستخدم للمحادثات الجديدة */
+async function defaultTtl(uid: string) {
+  const [s] = await db.select({ d: schema.userSettings.defaultDisappearingSeconds }).from(schema.userSettings).where(eq(schema.userSettings.userId, uid));
+  return s?.d ?? null;
 }
 
 export type Ephemeral = { viewLimit?: number | null; viewSeconds?: number | null; expireAfterOpenSec?: number | null };
@@ -315,19 +322,19 @@ export async function sendMessage(conversationId: string, senderId: string, inpu
   // الإرسال يوقف مؤشر «يكتب الآن» لدى الآخرين فوراً
   stopTyping(senderId, conversationId, members);
   // تنبيه المستلم: كتم المحادثة ونغمتها الخاصة لكل عضو (ليشغّل العميل النغمة الصحيحة أو يصمت)
-  const prefs = await db.select({ userId: CM.userId, muted: CM.mutedUntil, tone: CM.tone }).from(CM).where(eq(CM.conversationId, conversationId));
+  const prefs = await db.select({ userId: CM.userId, muted: CM.mutedUntil, tone: CM.tone, locked: CM.locked }).from(CM).where(eq(CM.conversationId, conversationId));
   const dnd = await dndUsers(members.filter((m) => m !== senderId));
   for (const uid of members) {
     const [h] = await hydrateMessages([msg], uid);
     const p = prefs.find((x) => x.userId === uid);
     const muted = (!!p?.muted && p.muted > now) || (!!inThread && !inThread.has(uid));
-    emitToUser(uid, "message:new", uid === senderId ? h : { ...h, alert: { muted, tone: p?.tone ?? null } });
+    emitToUser(uid, "message:new", uid === senderId ? h : { ...h, alert: { muted, tone: p?.tone ?? null, locked: !!p?.locked } });
     // إشعار الهاتف لكل من لا يشاهد التطبيق الآن (مغلق أو في الخلفية حتى لو بقي الاتصال اللحظي قائماً)،
     // ولا شيء لمن يقرأ هذه المحادثة نفسها الآن. من التطبيق مفتوح عنده يرى الرسالة فوراً في القائمة.
     if (uid !== senderId && !(await isForeground(uid)) && !(await isViewing(uid, conversationId))) {
       // المحتوى المحمي لا يظهر في الإشعار
       // «عدم الإزعاج»: تصل الرسالة داخل التطبيق دون إشعار هاتف
-      if (!muted && !dnd.has(uid)) await notify({ userId: uid, type: "message", actorId: senderId, entityType: "conversation", entityId: conversationId, data: { preview: prot ? "ephemeral" : kind === "text" ? input.body?.slice(0, 80) : kind, ...(inThread ? { threadRootId: input.threadRootId } : {}) } });
+      if (!muted && !dnd.has(uid)) await notify({ userId: uid, type: "message", actorId: senderId, entityType: "conversation", entityId: conversationId, data: { preview: p?.locked ? "locked" : prot ? "ephemeral" : kind === "text" ? input.body?.slice(0, 80) : kind, ...(inThread ? { threadRootId: input.threadRootId } : {}) } });
     }
   }
   return (await hydrateMessages([msg], senderId))[0];
@@ -438,8 +445,9 @@ export default async function messageRoutes(app: FastifyInstance) {
       const p = await canMessage(uid, o);
       if (!p.ok || p.request) throw forbidden("cannot_add_user", o);
     }
+    const ttl = await defaultTtl(uid);
     const conv = await db.transaction(async (tx) => {
-      const [c] = await tx.insert(CV).values({ type: "group", title: b.title ?? null, createdBy: uid }).returning();
+      const [c] = await tx.insert(CV).values({ type: "group", title: b.title ?? null, createdBy: uid, disappearingSeconds: ttl }).returning();
       await tx.insert(CM).values([{ conversationId: c.id, userId: uid, role: "owner" }, ...others.map((userId) => ({ conversationId: c.id, userId }))]);
       await tx.insert(MS).values({ conversationId: c.id, senderId: uid, kind: "system", body: "group_created" });
       return c;
@@ -453,7 +461,7 @@ export default async function messageRoutes(app: FastifyInstance) {
     const uid = me(req).id;
     const rows = await db.execute(sql`
       SELECT c.id, c.type, c.title, c.avatar_url AS "avatarUrl", c.theme, c.last_message_at AS "lastMessageAt", c.disappearing_seconds AS "disappearingSeconds",
-        cm.pinned, cm.archived, cm.muted_until AS "mutedUntil", cm.is_request AS "isRequest",
+        cm.pinned, cm.archived, cm.muted_until AS "mutedUntil", cm.is_request AS "isRequest", cm.locked,
         (SELECT count(*)::int FROM messages m WHERE m.conversation_id = c.id AND m.sender_id <> ${uid} AND m.deleted_at IS NULL AND m.thread_root_id IS NULL AND m.created_at > coalesce(cm.last_read_at, 'epoch')) AS unread,
         (SELECT json_build_object('id', m.id, 'kind', m.kind, 'body', CASE WHEN m.deleted_at IS NULL AND m.view_limit IS NULL AND m.expire_after_open_sec IS NULL THEN left(m.body, 120) END, 'ephemeral', m.view_limit IS NOT NULL OR m.expire_after_open_sec IS NOT NULL, 'expiresAt', m.expires_at, 'senderId', m.sender_id, 'createdAt', m.created_at, 'deleted', m.deleted_at IS NOT NULL, 'voice', coalesce((m.meta->>'voice')::boolean, false), 'durationMs', (m.meta->>'durationMs')::int, 'live', coalesce((m.meta->>'live')::boolean, false), 'call', CASE WHEN m.kind = 'call' THEN m.meta END)
           FROM messages m WHERE m.conversation_id = c.id AND m.thread_root_id IS NULL AND (m.expires_at IS NULL OR m.expires_at > now()) AND NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.message_id = m.id AND h.user_id = ${uid}) ORDER BY m.created_at DESC LIMIT 1) AS "lastMessage",
@@ -468,7 +476,9 @@ export default async function messageRoutes(app: FastifyInstance) {
     const pres = await presenceFor(uid, ids);
     // فتح القائمة يعني أن الرسائل وصلت إلى هذا الجهاز
     void markDelivered(uid, rows.rows.filter((r) => Number(r.unread) > 0).map((r) => r.id as string)).catch(() => {});
-    return { items: rows.rows.map((r) => ({ ...r, members: ((r.members as Array<{ id: string }>) ?? []).map((m) => ({ ...m, ...(pres.get(m.id) ?? { online: null, lastSeenAt: null }) })) })) };
+    // المحادثة المقفلة: لا معاينة لآخر رسالة (يبقى وقتها للترتيب فقط)
+    const masked = rows.rows.map((r) => (r.locked && r.lastMessage ? { ...r, lastMessage: { id: (r.lastMessage as { id: string }).id, createdAt: (r.lastMessage as { createdAt: string }).createdAt, kind: "text", body: null, locked: true } } : r));
+    return { items: masked.map((r) => ({ ...r, members: ((r.members as Array<{ id: string }>) ?? []).map((m) => ({ ...m, ...(pres.get(m.id) ?? { online: null, lastSeenAt: null }) })) })) };
   });
 
   app.get("/conversations/:id", { preHandler: requireAuth }, async (req) => {
@@ -565,6 +575,7 @@ export default async function messageRoutes(app: FastifyInstance) {
       type: z.enum(["media", "audio", "file", "link", "location", "poll"]).optional() }), req.query);
     const uid = me(req).id;
     const mem = await requireMember(id, uid);
+    await assertUnlocked(req, mem, uid, id);
     const c = decodeCursor(q.cursor);
     const [conv] = await db.select({ t: CV.type }).from(CV).where(eq(CV.id, id));
     // أعضاء المجموعة الجدد لا يرون الرسائل السابقة لانضمامهم
@@ -805,7 +816,8 @@ export default async function messageRoutes(app: FastifyInstance) {
     const { id } = parse(idParam, req.params);
     const q = parse(z.object({ cursor: z.string().optional(), limit: z.coerce.number().min(1).max(100).default(50) }), req.query);
     const uid = me(req).id;
-    const { m, groupSince } = await visibleMessage(id, uid);
+    const { m, mem, groupSince } = await visibleMessage(id, uid);
+    await assertUnlocked(req, mem, uid, m.conversationId);
     if (m.threadRootId) throw badRequest("invalid_thread");
     const c = decodeCursor(q.cursor);
     const rows = await db.select().from(MS).where(and(eq(MS.threadRootId, id), gt(MS.createdAt, groupSince),
@@ -841,7 +853,7 @@ export default async function messageRoutes(app: FastifyInstance) {
     const uid = me(req).id;
     const c = decodeCursor(q.cursor);
     const MB = schema.messageBookmarks;
-    const rows = await db.select({ m: MS, at: MB.createdAt, title: CV.title, type: CV.type }).from(MB)
+    const rows = await db.select({ m: MS, at: MB.createdAt, title: CV.title, type: CV.type, locked: CM.locked }).from(MB)
       .innerJoin(MS, eq(MS.id, MB.messageId)).innerJoin(CV, eq(CV.id, MS.conversationId))
       .innerJoin(CM, and(eq(CM.conversationId, MS.conversationId), eq(CM.userId, uid), isNull(CM.leftAt)))
       .where(and(eq(MB.userId, uid), isNull(MS.deletedAt), isNull(MS.viewLimit), isNull(MS.expireAfterOpenSec), or(isNull(MS.expiresAt), gt(MS.expiresAt, new Date())),
@@ -853,7 +865,8 @@ export default async function messageRoutes(app: FastifyInstance) {
     const hyd = await hydrateMessages(page.map((r) => r.m), uid);
     const last = page[page.length - 1];
     return {
-      items: page.map((r, i) => ({ ...hyd[i], savedAt: r.at, conversation: { id: r.m.conversationId, type: r.type, title: r.title } })),
+      // رسالة محفوظة من محادثة مقفلة: تظهر كعنصر مقفل بلا محتوى حتى تُفتح المحادثة
+      items: page.map((r, i) => ({ ...(r.locked ? { id: hyd[i].id, conversationId: hyd[i].conversationId, createdAt: hyd[i].createdAt, sender: hyd[i].sender, kind: "text", body: null, media: null, locked: true } : hyd[i]), savedAt: r.at, conversation: { id: r.m.conversationId, type: r.type, title: r.title } })),
       nextCursor: rows.length > q.limit && last ? encodeCursor(last.at, last.m.id) : null,
     };
   });
@@ -862,7 +875,7 @@ export default async function messageRoutes(app: FastifyInstance) {
     const { q } = parse(z.object({ q: z.string().trim().min(2).max(100) }), req.query);
     const uid = me(req).id;
     const rows = await db.select().from(MS).where(and(isNull(MS.deletedAt), isNull(MS.viewLimit), isNull(MS.expireAfterOpenSec),
-      sql`${MS.conversationId} IN (SELECT conversation_id FROM conversation_members WHERE user_id = ${uid} AND left_at IS NULL)`,
+      sql`${MS.conversationId} IN (SELECT conversation_id FROM conversation_members WHERE user_id = ${uid} AND left_at IS NULL AND NOT locked)`,
       sql`lower(${MS.body}) LIKE ${"%" + q.toLowerCase().replace(/[%_\\]/g, "") + "%"}`,
       or(isNull(MS.expiresAt), gt(MS.expiresAt, new Date())),
       sql`NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.message_id = ${MS.id} AND h.user_id = ${uid})`)).orderBy(desc(MS.createdAt)).limit(50);

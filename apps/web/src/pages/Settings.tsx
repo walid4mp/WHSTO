@@ -14,8 +14,9 @@ import { Async, Field, Tabs, useAsync, useToast } from "../components/ui";
 import { waitReady } from "../components/Composer";
 import { Icon } from "../components/Icon";
 import { UsernameCard } from "../components/UsernameCard";
+import { ChatLockSettings } from "../components/chat/Collab";
 
-type S = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; feedScope: FeedScope; suggestNotifications: boolean; ringtone: Ringtone; messageTone: MessageTone; vibrate: boolean; showTyping?: boolean; presenceStatus?: "auto" | "busy" | "dnd" | "calls"; presenceText?: string | null; presenceUntil?: string | null };
+type S = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; feedScope: FeedScope; suggestNotifications: boolean; ringtone: Ringtone; messageTone: MessageTone; vibrate: boolean; showTyping?: boolean; presenceStatus?: "auto" | "busy" | "dnd" | "calls"; presenceText?: string | null; presenceUntil?: string | null; defaultDisappearingSeconds?: number | null };
 
 /** حالتي: تلقائي/مشغول/عدم الإزعاج مع نص ومدة اختياريين */
 function StatusCard({ v, onSaved }: { v: S; onSaved: (x: Partial<S>) => void }) {
@@ -213,6 +214,16 @@ function Prefs({ section }: { section: "privacy" | "notifications" }) {
         </select>
       </Field>
     </div>
+    <div className="card stack-1" data-testid="def-ttl">
+      <b>{t("tools.defTtl")}</b>
+      <span className="xs muted">{t("tools.defTtlHint")}</span>
+      <div className="chip-row" style={{ marginBottom: 0 }}>
+        {([[0, "dOff"], [3600, "dHour"], [86400, "dDay"], [604800, "dWeek"]] as const).map(([sec, k]) => (
+          <button key={sec} type="button" className={`chip ${(v.defaultDisappearingSeconds ?? 0) === sec ? "active" : ""}`} aria-pressed={(v.defaultDisappearingSeconds ?? 0) === sec}
+            onClick={() => save({ defaultDisappearingSeconds: sec || null })} data-testid={`def-ttl-${sec}`}>{t(`chat.${k}`)}</button>))}
+      </div>
+    </div>
+    <div className="card"><ChatLockSettings /></div>
     </div>
   ) : (
     <div className="stack">

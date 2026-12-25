@@ -6,6 +6,7 @@ import { errorText } from "../../lib/errors";
 import { timeAgo } from "../../lib/format";
 import { getSocket } from "../../lib/realtime";
 import { lastPreview } from "../../lib/chat";
+import { unlockHeaders } from "../../lib/chatLock";
 import { Avatar, Empty, ErrorState, Loading, Sheet, useToast } from "../ui";
 import { Icon } from "../Icon";
 
@@ -32,7 +33,7 @@ export function ThreadChip({ th, onOpen }: { th: ThreadInfo; onOpen: () => void 
 }
 
 /** السلسلة: الرسالة الأصلية وردودها، وكتابة رد جديد. تتحدث لحظياً */
-export function ThreadSheet({ rootId, members, me, onClose, onJump }: { rootId: string; members: Member[]; me?: string; onClose: () => void; onJump: (id: string) => void }) {
+export function ThreadSheet({ rootId, conversationId, members, me, onClose, onJump }: { rootId: string; conversationId?: string; members: Member[]; me?: string; onClose: () => void; onJump: (id: string) => void }) {
   const { t } = useI18n();
   const toast = useToast();
   const [root, setRoot] = useState<M | null>(null);
@@ -46,7 +47,7 @@ export function ThreadSheet({ rootId, members, me, onClose, onJump }: { rootId: 
   const scroll = () => setTimeout(() => list.current?.scrollTo({ top: 1e9 }), 0);
   const load = () => {
     setState("loading");
-    api<{ root: M; items: M[] }>(`/messages/${rootId}/thread`, { query: { limit: 100 } })
+    api<{ root: M; items: M[] }>(`/messages/${rootId}/thread`, { query: { limit: 100 }, headers: unlockHeaders(conversationId) })
       .then((r) => { setRoot(r.root); setItems(r.items); setState("ready"); scroll(); }, (e) => { setErr(e); setState("error"); });
   };
   useEffect(load, [rootId]); // eslint-disable-line react-hooks/exhaustive-deps

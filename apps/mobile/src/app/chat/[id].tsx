@@ -24,6 +24,8 @@ import { ChatBackground, isLightBg } from "../../lib/chatBg";
 import { ChatSettings, ForwardSheet, MessageMenu, Reactions, Ticks, type MenuAction } from "../../components/chat/ChatParts";
 import { VoicePlayer, VoiceRecorder, type VoiceResult } from "../../components/chat/Voice";
 import { LiveMapSheet, LocationBubble, LocationSheet, type Loc } from "../../components/chat/Location";
+import { ChatLockSection, DraftBanner, DraftSheet, LockScreen, NotesSheet, startDraft, type DraftState, type DraftStatus } from "../../components/chat/Collab";
+import { unlockHeaders } from "../../lib/chatLock";
 import { ThreadChip, ThreadSheet, msgText, type ThreadInfo } from "../../components/chat/Threads";
 import { PollBubble, PollSheet, ScheduleSheet, ScheduledListSheet, ToolsSheet, statusLine, type Poll, type Scheduled } from "../../components/chat/Tools";
 import { activeHere, onLiveSharesChange, resumeLocal, stopLocal, stopShare } from "../../lib/liveShare";
@@ -217,7 +219,12 @@ export default function Chat() {
   const conv = useAsync(() => api<{ conversation: any }>(`/conversations/${id}`), [id]);
   const [msgs, setMsgs] = useState<Msg[]>([]); // الأحدث أولاً (قائمة مقلوبة)
   const [cursor, setCursor] = useState<string | null>(null);
-  const [state, setState] = useState<"loading" | "ready" | "error">("loading");
+  const [state, setState] = useState<"loading" | "ready" | "error" | "locked">("loading");
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const [notesOpen, setNotesOpen] = useState(false);
+  const [draftSt, setDraftSt] = useState<DraftStatus | null>(null);
+  const [draftOpen, setDraftOpen] = useState<DraftState | null>(null);
   const [err, setErr] = useState<unknown>(null);
   // حقل الكتابة غير متحكَّم فيه: لوحة المفاتيح العربية (والتصحيح التلقائي) تحتفظ بالنص أثناء التركيب
   // ولا يُعاد ضبطه مع كل حرف؛ النص في مرجع، والحالة لما تحتاجه الواجهة فقط
@@ -286,12 +293,28 @@ export default function Chat() {
 
   const load = useCallback(async (c: string | null) => {
     try {
-      const r = await api<{ items: Msg[]; nextCursor: string | null }>(`/conversations/${id}/messages`, { query: { cursor: c ?? undefined } });
+      const r = await api<{ items: Msg[]; nextCursor: string | null }>(`/conversations/${id}/messages`, { query: { cursor: c ?? undefined }, headers: unlockHeaders(id) });
       setMsgs((m) => (c ? [...m, ...r.items.filter((x) => !m.some((y) => y.id === x.id))] : mergeMsgs(r.items, m))); setCursor((prev) => (c ? r.nextCursor : prev ?? r.nextCursor)); setState("ready");
       if (!c) markRead();
-    } catch (e) { setErr(e); setState("error"); }
+    } catch (e) {
+      // محادثة مقفلة (أو انتهى رمز فتحها): شاشة الرمز بدل الرسائل
+      if (e instanceof ApiError && e.code === "conversation_locked") { setMsgs([]); setPinnedMsg(null); setState("locked"); return; }
+      setErr(e); setState("error");
+    }
   }, [id, markRead]);
-  const loadPinned = useCallback(() => { api<{ items: Msg[] }>(`/conversations/${id}/messages`, { query: { pinned: "true", limit: 1 } }).then((r) => setPinnedMsg(r.items[0] ?? null), () => {}); }, [id]);
+  useEffect(() => {
+    setDraftSt(null); setDraftOpen(null);
+    api<{ draft: DraftStatus }>(`/conversations/${id}/draft`).then((r) => setDraftSt(r.draft), () => {});
+    const s = getSocket();
+    const h = (p: DraftStatus) => { if (p.conversationId === id) setDraftSt(p); };
+    s?.on("draft:status", h);
+    return () => { s?.off("draft:status", h); };
+  }, [id]);
+  const openDraft = async (join: boolean) => {
+    try { const st = await startDraft(id, join); if (st.error) throw new Error(st.error); setDraftOpen(st); }
+    catch (e) { toast(errorText(e, t)); }
+  };
+  const loadPinned = useCallback(() => { api<{ items: Msg[] }>(`/conversations/${id}/messages`, { query: { pinned: "true", limit: 1 }, headers: unlockHeaders(id) }).then((r) => setPinnedMsg(r.items[0] ?? null), () => {}); }, [id]);
   useEffect(() => { load(null); loadPinned(); }, [load, loadPinned]); // الحالة تبدأ "loading"، وكل محادثة شاشة مستقلة
   useEffect(() => {
     const ms = conv.data?.conversation?.members;
@@ -314,7 +337,7 @@ export default function Chat() {
   useEffect(() => {
     const s = getSocket();
     const onMsg = (m: Msg) => {
-      if (m.conversationId !== id) return;
+      if (m.conversationId !== id || stateRef.current === "locked") return;
       setTypers((x) => { if (!m.sender?.id || !(m.sender.id in x)) return x; const n = { ...x }; delete n[m.sender.id]; return n; });
       // رد في سلسلة: لا يُضاف للمحادثة الرئيسية؛ يتحدث عدّاد الرسالة الأصلية فقط
       if (m.threadRootId) { setMsgs((x) => x.map((y) => (y.id === m.threadRootId ? { ...y, thread: { count: (y.thread?.count ?? 0) + 1, lastAt: m.createdAt, participants: [...new Set([...(y.thread?.participants ?? []), m.sender?.id ?? ""])].slice(0, 3) } } : y))); return; }
@@ -488,7 +511,7 @@ export default function Chat() {
   };
   useEffect(() => {
     if (!search || (search.q.trim().length < 2 && !search.type)) return;
-    const tm = setTimeout(() => { api<{ items: Msg[] }>(`/conversations/${id}/messages`, { query: { q: search.q.trim().length >= 2 ? search.q.trim() : undefined, type: search.type, limit: 30 } }).then((r) => setSearch((s) => (s ? { ...s, items: r.items } : s)), () => {}); }, 300);
+    const tm = setTimeout(() => { api<{ items: Msg[] }>(`/conversations/${id}/messages`, { query: { q: search.q.trim().length >= 2 ? search.q.trim() : undefined, type: search.type, limit: 30 }, headers: unlockHeaders(id) }).then((r) => setSearch((s) => (s ? { ...s, items: r.items } : s)), () => {}); }, 300);
     return () => clearTimeout(tm);
   }, [search?.q, search?.type, id]);
   useEffect(() => {
@@ -571,9 +594,10 @@ export default function Chat() {
         </Pressable>
       )}
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }} keyboardVerticalOffset={0}>
+        {draftSt?.active && state !== "locked" && !draftOpen && <DraftBanner status={draftSt} members={(c?.members ?? []) as Member[]} me={user?.id} onOpen={() => void openDraft(true)} />}
         <View testID="thread-body" style={{ flex: 1 }}>
           <ChatBackground value={c?.me?.background} mediaUrl={c?.me?.backgroundUrl} />
-          {state === "loading" ? <Loading /> : state === "error" ? <ErrorState error={err} onRetry={() => load(null)} /> : (
+          {state === "locked" ? <LockScreen conversationId={id} onUnlocked={() => { setState("loading"); void load(null); loadPinned(); }} /> : state === "loading" ? <Loading /> : state === "error" ? <ErrorState error={err} onRetry={() => load(null)} /> : (
             <FlatList
               ref={listRef}
               data={msgs.filter((m) => !m.expiresAt || new Date(m.expiresAt).getTime() > now)}
@@ -636,6 +660,7 @@ export default function Chat() {
             />
           )}
         </View>
+        {state !== "locked" && <>
         {(replyTo || editing) && (
           <Row testID={editing ? "editing-bar" : "reply-bar"} style={{ paddingHorizontal: S(2), paddingVertical: S(1), borderTopWidth: 1, borderTopColor: C.border, backgroundColor: C.surface }}>
             <Icon name={editing ? "edit" : "reply"} size={16} color={C.violet} />
@@ -679,18 +704,22 @@ export default function Chat() {
             ? <VoiceRecorder disabled={busy} onActive={setRecording} onError={(msg) => toast(msg)} onSend={(r) => void uploadAndSend(r, undefined, r)} />
             : <IconButton testID="send" name={editing ? "check" : "send"} label={editing ? t("chat.save") : t("common.send")} color={C.purple} onPress={() => send()} />}
         </Row>
+        </>}
       </KeyboardAvoidingView>
-      {threadOf && <ThreadSheet rootId={threadOf} members={(c?.members ?? []) as Member[]} me={user?.id} onClose={() => setThreadOf(null)} onJump={(mid) => { jump(mid); }} />}
+      {notesOpen && <NotesSheet conversationId={id} onClose={() => setNotesOpen(false)} />}
+      {draftOpen && <DraftSheet conversationId={id} initial={draftOpen} members={(c?.members ?? []) as Member[]} me={user?.id} onClose={() => setDraftOpen(null)}
+        onSend={async (v) => { const r = await api<{ message: Msg }>(`/conversations/${id}/messages`, { body: { body: v, clientId: uuid() } }); setMsgs((x) => (x.some((y) => y.id === r.message.id) ? x : [{ ...r.message, mine: true }, ...x])); }} />}
+      {threadOf && <ThreadSheet conversationId={id} rootId={threadOf} members={(c?.members ?? []) as Member[]} me={user?.id} onClose={() => setThreadOf(null)} onJump={(mid) => { jump(mid); }} />}
       {menu && <MessageMenu m={menu} canEdit={canEdit(menu)} onClose={() => setMenu(null)} onReact={(e) => void react(menu, e)} onAction={(a) => void act(menu, a)} />}
       {locOpen && <LocationSheet conversationId={id} onClose={() => setLocOpen(false)} onSent={(m: Msg) => setMsgs((x) => (x.some((y) => y.id === m.id) ? x : mergeMsgs([{ ...m, mine: true }], x)))} />}
-      {toolsOpen && <ToolsSheet pending={scheduled.length} onClose={() => setToolsOpen(false)} onPick={(k) => (k === "poll" ? setPollOpen(true) : k === "schedule" ? setSched({}) : setSchedList(true))} />}
+      {toolsOpen && <ToolsSheet pending={scheduled.length} onClose={() => setToolsOpen(false)} draftActive={!!draftSt?.active} onPick={(k) => (k === "poll" ? setPollOpen(true) : k === "schedule" ? setSched({}) : k === "notes" ? setNotesOpen(true) : k === "draft" ? void openDraft(!!draftSt?.active) : setSchedList(true))} />}
       {pollOpen && <PollSheet conversationId={id} onClose={() => setPollOpen(false)} onSent={(m: Msg) => setMsgs((x) => (x.some((y) => y.id === m.id) ? x : mergeMsgs([{ ...m, mine: true }], x)))} />}
       {sched && <ScheduleSheet conversationId={id} edit={sched.edit} initial={sched.edit ? undefined : textRef.current} onClose={() => setSched(null)} onSaved={() => { if (!sched.edit) setComposer("", false); void loadScheduled(); }} />}
       {schedList && <ScheduledListSheet items={scheduled} onClose={() => setSchedList(false)} onChange={() => void loadScheduled()} onEdit={(x) => setSched({ edit: x })} />}
       {mapOpen && <LiveMapSheet conversationId={id} onClose={() => setMapOpen(false)} />}
       {optsOpen && <MessageOptionsSheet value={opts} onChange={setOpts} onClose={() => setOptsOpen(false)} />}
       {forward && <ForwardSheet messageId={forward} onClose={() => setForward(null)} />}
-      {settings && c && <ChatSettings conv={c} onClose={() => setSettings(false)} onSaved={conv.reload} />}
+      {settings && c && <ChatSettings conv={c} onClose={() => setSettings(false)} onSaved={conv.reload} extra={<ChatLockSection conversationId={id} locked={!!c.me?.locked} onChange={() => conv.reload()} />} />}
       {chooseGift && (
         <Sheet title={t("gifts.send")} onClose={() => setChooseGift(false)}>
           {others.map((u: Member) => (

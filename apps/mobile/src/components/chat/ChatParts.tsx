@@ -128,7 +128,7 @@ function Swatch({ value, on, onPress, label, children, bg }: { value: string | n
 }
 
 /** إعدادات المحادثة الخاصة بي: الخلفية (معاينة قبل التطبيق)، نغمة المحادثة، والرسائل المؤقتة */
-export function ChatSettings({ conv, onClose, onSaved }: { conv: Msg; onClose: () => void; onSaved: () => void }) {
+export function ChatSettings({ conv, onClose, onSaved, extra }: { conv: Msg; onClose: () => void; onSaved: () => void; extra?: React.ReactNode }) {
   const { t } = useI18n();
   const toast = useToast();
   const [bg, setBg] = useState<string | null>(conv.me?.background ?? null);
@@ -194,6 +194,7 @@ export function ChatSettings({ conv, onClose, onSaved }: { conv: Msg; onClose: (
         <Row style={{ flexWrap: "wrap" }}>
           {DISAPPEAR.map(([s, k]) => <Chip key={s} label={t(`chat.${k}`)} active={dis === s} onPress={() => setDisappear(s)} />)}
         </Row>
+        {extra}
         <Button testID="chat-settings-save" title={t("chat.apply")} loading={busy} onPress={save} style={{ marginTop: S(1) }} />
       </View>
     </Sheet>

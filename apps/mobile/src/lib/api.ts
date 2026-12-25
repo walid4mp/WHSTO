@@ -94,7 +94,7 @@ export async function ensureAccess(force = false): Promise<RefreshResult> {
 }
 
 type Q = Record<string, string | number | boolean | undefined | null>;
-type Opts = { method?: string; body?: unknown; form?: FormData; query?: Q; signal?: AbortSignal; timeoutMs?: number; onProgress?: (fraction: number) => void };
+type Opts = { method?: string; body?: unknown; form?: FormData; query?: Q; signal?: AbortSignal; timeoutMs?: number; onProgress?: (fraction: number) => void; headers?: Record<string, string> };
 /** آخر مرة رد فيها الخادم (لنعرف هل هو مستيقظ قبل رفع ملف كبير) */
 let lastOkAt = 0;
 
@@ -151,6 +151,7 @@ export async function api<T = any>(path: string, o: Opts = {}, retried = false):
   const headers: Record<string, string> = { accept: "application/json" };
   if (access) headers.authorization = `Bearer ${access}`;
   if (o.body !== undefined) headers["content-type"] = "application/json";
+  if (o.headers) Object.assign(headers, o.headers);
   let res: { status: number; text: string };
   if (o.form) {
     try {

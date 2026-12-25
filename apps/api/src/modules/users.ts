@@ -77,6 +77,13 @@ export async function removeFollow(followerId: string, followeeId: string) {
   if (del[0]?.status === "accepted") await setFollowCounts(followerId, followeeId, -1);
 }
 
+/** الإعدادات كما يراها صاحبها: بلا تجزئة رمز القفل ولا عدّاد محاولاته */
+function publicSettings(s: typeof schema.userSettings.$inferSelect | undefined) {
+  if (!s) return s;
+  const { chatLockHash, chatLockFails: _f, chatLockUntil: _u, ...rest } = s;
+  return { ...rest, chatLockEnabled: !!chatLockHash };
+}
+
 export default async function userRoutes(app: FastifyInstance) {
   app.get("/users/:username", { preHandler: optionalAuth }, async (req) => {
     const { username } = parse(z.object({ username: z.string().min(1).max(40) }), req.params);
@@ -203,7 +210,7 @@ export default async function userRoutes(app: FastifyInstance) {
 
   app.get("/me/settings", { preHandler: requireAuth }, async (req) => {
     const [s] = await db.select().from(schema.userSettings).where(eq(schema.userSettings.userId, me(req).id));
-    return { settings: s };
+    return { settings: publicSettings(s) };
   });
   app.patch("/me/settings", { preHandler: requireAuth }, async (req) => {
     const b = parse(z.object({
@@ -220,13 +227,16 @@ export default async function userRoutes(app: FastifyInstance) {
       presenceText: z.string().trim().max(80).nullable(),
       // مدة الحالة بالدقائق (حتى 7 أيام)، أو null = حتى أغيّرها
       presenceMinutes: z.number().int().min(1).max(10080).nullable(),
+      // مؤقت الرسائل المؤقتة للمحادثات الجديدة: 0 = إيقاف
+      defaultDisappearingSeconds: z.union([z.literal(0), z.number().int().min(30).max(7 * 86400)]).nullable(),
     }).partial(), req.body);
     const { presenceMinutes, ...rest } = b;
+    if (rest.defaultDisappearingSeconds === 0) rest.defaultDisappearingSeconds = null;
     const patch: Partial<typeof schema.userSettings.$inferInsert> = { ...rest, ...(rest.presenceText !== undefined ? { presenceText: rest.presenceText || null } : {}) };
     if (presenceMinutes !== undefined) patch.presenceUntil = presenceMinutes ? new Date(Date.now() + presenceMinutes * 60_000) : null;
     if (rest.presenceStatus === "auto" && !rest.presenceText) { patch.presenceUntil = null; }
     const [s] = await db.update(schema.userSettings).set({ ...patch, updatedAt: new Date() }).where(eq(schema.userSettings.userId, me(req).id)).returning();
-    return { settings: s };
+    return { settings: publicSettings(s) };
   });
 
   // ── المتابعة ──
@@ -513,6 +523,6 @@ export default async function userRoutes(app: FastifyInstance) {
       db.select({ id: schema.sessions.id, deviceName: schema.sessions.deviceName, createdAt: schema.sessions.createdAt, ip: schema.sessions.ip }).from(schema.sessions).where(eq(schema.sessions.userId, uid)),
       db.select().from(schema.messages).where(eq(schema.messages.senderId, uid)),
     ]);
-    return { exportedAt: new Date().toISOString(), user: safeUser, settings, posts, comments, following, followers, walletTransactions: txs, sessions, sentMessages: msgs };
+    return { exportedAt: new Date().toISOString(), user: safeUser, settings: settings.map(publicSettings), posts, comments, following, followers, walletTransactions: txs, sessions, sentMessages: msgs };
   });
 }

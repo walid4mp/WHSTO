@@ -23,15 +23,18 @@ function Card({ icon, title, hint, onPress, testID }: { icon: string; title: str
   );
 }
 
-export function ToolsSheet({ pending, onPick, onClose }: { pending: number; onPick: (k: "poll" | "schedule" | "list") => void; onClose: () => void }) {
+type ToolKey = "poll" | "schedule" | "list" | "notes" | "draft";
+export function ToolsSheet({ pending, onPick, onClose, draftActive }: { pending: number; onPick: (k: ToolKey) => void; onClose: () => void; draftActive?: boolean }) {
   const { t } = useI18n();
-  const go = (k: "poll" | "schedule" | "list") => { onClose(); onPick(k); };
+  const go = (k: ToolKey) => { onClose(); onPick(k); };
   return (
     <Sheet title={t("tools.title")} onClose={onClose}>
       <View testID="tools-sheet" style={{ gap: S(1) }}>
         <Card testID="tool-poll" icon="poll" title={t("tools.poll")} hint={t("tools.pollHint")} onPress={() => go("poll")} />
         <Card testID="tool-schedule" icon="clock" title={t("tools.schedule")} hint={t("tools.scheduleHint")} onPress={() => go("schedule")} />
         {pending > 0 && <Card testID="tool-list" icon="inbox" title={t("tools.scheduled")} hint={t("tools.pendingN", { n: pending })} onPress={() => go("list")} />}
+        <Card testID="tool-notes" icon="edit" title={t("tools.notes")} hint={t("tools.notesEmpty")} onPress={() => go("notes")} />
+        <Card testID="tool-draft" icon="users" title={draftActive ? t("tools.draftJoin") : t("tools.draftStart")} hint={t("tools.draftHint")} onPress={() => go("draft")} />
       </View>
     </Sheet>
   );

@@ -107,7 +107,7 @@ export function ForwardModal({ messageId, onClose }: { messageId: string; onClos
 const DISAPPEAR: Array<[number, string]> = [[0, "dOff"], [3600, "dHour"], [86400, "dDay"], [604800, "dWeek"]];
 
 /** إعدادات المحادثة الخاصة بي: الخلفية (معاينة قبل التطبيق)، نغمة المحادثة، والرسائل المؤقتة */
-export function ChatSettings({ conv, onClose, onSaved }: { conv: Msg; onClose: () => void; onSaved: () => void }) {
+export function ChatSettings({ conv, onClose, onSaved, extra }: { conv: Msg; onClose: () => void; onSaved: () => void; extra?: React.ReactNode }) {
   const { t } = useI18n();
   const toast = useToast();
   const [bg, setBg] = useState<string | null>(conv.me?.background ?? null);
@@ -173,6 +173,7 @@ export function ChatSettings({ conv, onClose, onSaved }: { conv: Msg; onClose: (
             {DISAPPEAR.map(([s, k]) => <button key={s} type="button" className={`chip ${(conv.disappearingSeconds ?? 0) === s ? "active" : ""}`} onClick={() => setDisappear(s)}>{t(`chat.${k}`)}</button>)}
           </div>
         </section>
+        {extra}
         <button className="btn btn-primary" onClick={save} disabled={busy} data-testid="chat-settings-save">{t("chat.apply")}</button>
       </div>
     </Modal>

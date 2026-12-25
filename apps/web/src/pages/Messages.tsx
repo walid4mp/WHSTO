@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useI18n } from "../lib/i18n";
 import { useAuth } from "../lib/auth";
-import { api } from "../lib/api";
+import { api, ApiError } from "../lib/api";
+import { unlockHeaders } from "../lib/chatLock";
 import { errorText } from "../lib/errors";
 import { timeAgo } from "../lib/format";
 import { getSocket } from "../lib/realtime";
@@ -20,6 +21,7 @@ import { VoicePlayer, VoiceRecorder } from "../components/chat/Voice";
 import { ChatSettings, ForwardModal, MessageMenu, Reactions, Ticks, type MenuAction } from "../components/chat/ChatParts";
 import { LiveMapSheet, LocationBubble, LocationSheet } from "../components/chat/Location";
 import { ThreadChip, ThreadSheet, msgText } from "../components/chat/Threads";
+import { ChatLockSection, DraftBanner, DraftSheet, LockScreen, NotesSheet, startDraft, type DraftStatus } from "../components/chat/Collab";
 import { PollBubble, PollSheet, ScheduleSheet, ScheduledListSheet, ToolsSheet, type Poll, type Scheduled } from "../components/chat/Tools";
 import { activeHere, onLiveSharesChange, resumeLocal, stopLocal, stopShare } from "../lib/liveShare";
 import { EphemeralBubble, MessageOptionsSheet, NO_OPTS, OptsChip, TtlBadge, hasOpts, optsPayload, type MsgOpts } from "../components/chat/Ephemeral";
@@ -149,9 +151,12 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
   const conv = useAsync(() => api<{ conversation: any }>(`/conversations/${id}`), [id]);
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
-  const [state, setState] = useState<"loading" | "ready" | "error">("loading");
+  const [state, setState] = useState<"loading" | "ready" | "error" | "locked">("loading");
   const [err, setErr] = useState<unknown>(null);
   const [text, setText] = useState("");
+  const [notesOpen, setNotesOpen] = useState(false);
+  const [draftSt, setDraftSt] = useState<DraftStatus | null>(null);
+  const [draftOpen, setDraftOpen] = useState<any>(null);
   // من يكتب الآن: المستخدم → وقت انتهاء الإشارة (تنتهي وحدها إن لم تتجدد)
   const [typers, setTypers] = useState<Record<string, number>>({});
   const [threadOf, setThreadOf] = useState<string | null>(null);
@@ -199,19 +204,38 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
   const timed = msgs.some((m) => m.expiresAt || liveActive(m));
   useEffect(() => { if (!timed) return; const tm = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(tm); }, [timed]);
 
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const load = async (c: string | null) => {
     try {
-      const r = await api<{ items: Msg[]; nextCursor: string | null }>(`/conversations/${id}/messages`, { query: { cursor: c ?? undefined } });
+      const r = await api<{ items: Msg[]; nextCursor: string | null }>(`/conversations/${id}/messages`, { query: { cursor: c ?? undefined }, headers: unlockHeaders(id) });
       setMsgs((m) => (c ? [...r.items.reverse(), ...m] : r.items.reverse())); setCursor(r.nextCursor); setState("ready");
       if (!c) { api(`/conversations/${id}/read`, { method: "POST" }).then(onRead).catch(() => {}); setTimeout(() => body.current?.scrollTo(0, 1e9), 0); }
-    } catch (e) { setErr(e); setState("error"); }
+    } catch (e) {
+      // محادثة مقفلة (أو انتهى رمز فتحها): شاشة الرمز بدل الرسائل
+      if (e instanceof ApiError && e.code === "conversation_locked") { setMsgs([]); setPinnedMsg(null); setState("locked"); return; }
+      setErr(e); setState("error");
+    }
   };
-  const loadPinned = () => api<{ items: Msg[] }>(`/conversations/${id}/messages`, { query: { pinned: "true", limit: 1 } }).then((r) => setPinnedMsg(r.items[0] ?? null), () => {});
+  const loadPinned = () => api<{ items: Msg[] }>(`/conversations/${id}/messages`, { query: { pinned: "true", limit: 1 }, headers: unlockHeaders(id) }).then((r) => setPinnedMsg(r.items[0] ?? null), () => {});
+  // المسودة المشتركة: حالتها عند الفتح، وتحديثاتها لحظياً
+  useEffect(() => {
+    setDraftSt(null); setDraftOpen(null);
+    api<{ draft: DraftStatus }>(`/conversations/${id}/draft`).then((r) => setDraftSt(r.draft), () => {});
+    const s = getSocket();
+    const h = (p: DraftStatus) => { if (p.conversationId === id) setDraftSt(p); };
+    s?.on("draft:status", h);
+    return () => { s?.off("draft:status", h); };
+  }, [id]);
+  const openDraft = async (join: boolean) => {
+    try { const st = await startDraft(id, join); if (st.error) throw new Error(st.error); setDraftOpen(st); }
+    catch (e) { toast(errorText(e, t)); }
+  };
   useEffect(() => { setState("loading"); setMsgs([]); load(null); loadPinned(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { const ms = conv.data?.conversation?.members; if (ms) setReadAt(Object.fromEntries(ms.map((m: any) => [m.id, m.lastReadAt ?? null]))); }, [conv.data]);
   useEffect(() => {
     const s = getSocket();
-    const onMsg = (m: Msg) => { if (m.conversationId !== id) return;
+    const onMsg = (m: Msg) => { if (m.conversationId !== id || stateRef.current === "locked") return;
       setTypers((x) => { if (!m.sender?.id || !(m.sender.id in x)) return x; const n = { ...x }; delete n[m.sender.id]; return n; });
       // رد في سلسلة: لا يُضاف للمحادثة الرئيسية؛ يتحدث عدّاد الرسالة الأصلية فقط
       if (m.threadRootId) { setMsgs((x) => x.map((y) => (y.id === m.threadRootId ? { ...y, thread: { count: (y.thread?.count ?? 0) + 1, lastAt: m.createdAt, participants: [...new Set([...(y.thread?.participants ?? []), m.sender?.id])].slice(0, 3) } } : y))); return; }
@@ -339,7 +363,7 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
   };
   useEffect(() => {
     if (!search || (search.q.trim().length < 2 && !search.type)) return;
-    const tm = setTimeout(() => { api<{ items: Msg[] }>(`/conversations/${id}/messages`, { query: { q: search.q.trim().length >= 2 ? search.q.trim() : undefined, type: search.type, limit: 30 } }).then((r) => setSearch((s) => (s ? { ...s, items: r.items } : s)), () => {}); }, 300);
+    const tm = setTimeout(() => { api<{ items: Msg[] }>(`/conversations/${id}/messages`, { query: { q: search.q.trim().length >= 2 ? search.q.trim() : undefined, type: search.type, limit: 30 }, headers: unlockHeaders(id) }).then((r) => setSearch((s) => (s ? { ...s, items: r.items } : s)), () => {}); }, 300);
     return () => clearTimeout(tm);
   }, [search?.q, search?.type, id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -403,9 +427,10 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
           <Icon name="pin" size={16} /><span className="grow ellipsis" style={{ textAlign: "start" }}><b className="xs">{t("chat.pinnedMsg")}</b><br /><span className="small" dir="auto">{pinnedMsg.body ?? lastPreview({ body: null, kind: pinnedMsg.kind, voice: pinnedMsg.meta?.voice, durationMs: pinnedMsg.meta?.durationMs }, t)}</span></span>
         </button>
       )}
+      {draftSt?.active && state !== "locked" && !draftOpen && <DraftBanner status={draftSt} members={c?.members ?? []} me={user?.id} onOpen={() => void openDraft(true)} />}
       <div className={`thread-body ${bg.className} ${bg.light ? "bg-light" : ""}`} style={bg.style} ref={body} data-testid="thread-body">
         {cursor && <button className="btn btn-ghost btn-sm" style={{ alignSelf: "center" }} onClick={() => load(cursor)}>{t("common.loadMore")}</button>}
-        {state === "loading" ? <Loading lines={2} /> : state === "error" ? <ErrorState error={err} onRetry={() => load(null)} /> : msgs.length === 0 ? <Empty icon="chat" title={t("messages.emptySub")} /> : msgs.filter((m) => !m.expiresAt || new Date(m.expiresAt).getTime() > now).map((m) => m.kind === "system" ? <SystemNote key={m.id} m={m} members={c?.members ?? []} /> : (
+        {state === "locked" ? <LockScreen conversationId={id} onUnlocked={() => { setState("loading"); void load(null); loadPinned(); }} /> : state === "loading" ? <Loading lines={2} /> : state === "error" ? <ErrorState error={err} onRetry={() => load(null)} /> : msgs.length === 0 ? <Empty icon="chat" title={t("messages.emptySub")} /> : msgs.filter((m) => !m.expiresAt || new Date(m.expiresAt).getTime() > now).map((m) => m.kind === "system" ? <SystemNote key={m.id} m={m} members={c?.members ?? []} /> : (
           <div key={m.id} data-mid={m.id} className={`bubble-wrap ${m.mine ? "mine" : "theirs"} ${flash === m.id ? "flash" : ""}`}>
             <div className={`bubble ${m.mine ? "mine" : "theirs"} ${m.meta?.voice ? "is-voice" : ""}`} data-testid="msg"
               onContextMenu={(e) => { e.preventDefault(); openMenu(m, e.clientX, e.clientY); }}
@@ -441,7 +466,7 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
             <Reactions m={m} me={user?.id} onToggle={(e) => void react(m, e)} />
           </div>))}
       </div>
-      <div className="composer-wrap">
+      {state !== "locked" && <div className="composer-wrap">
         {(replyTo || editing) && <div className="row between small muted composer-ctx" data-testid={editing ? "editing-bar" : "reply-bar"}><span className="ellipsis"><Icon name={editing ? "edit" : "reply"} size={14} /> {editing ? t("chat.editing") : (replyTo?.body ?? t(replyTo?.ephemeral ? "messages.preview.ephemeral" : `messages.preview.${replyTo?.kind}`))}</span><button className="btn btn-sm" onClick={() => { if (editing) setText(""); setReplyTo(null); setEditing(null); }} aria-label={t("common.cancel")}>×</button></div>}
         {upl && (
           <div className="row small" role="status" style={{ padding: "8px 16px", borderTop: "1px solid var(--border)", gap: 10 }}>
@@ -470,18 +495,21 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
             ? <button className="btn btn-primary" style={{ width: 44, padding: 0 }} disabled={!text.trim()} onClick={() => void send().catch(() => {})} aria-label={editing ? t("chat.save") : t("common.send")} data-testid="send"><Icon name={editing ? "check" : "send"} size={18} /></button>
             : <VoiceRecorder disabled={voiceBusy} onError={(msg) => toast(msg)} onSend={(r) => sendFile(r.file, { waveform: r.waveform })} />}
         </div>
-      </div>
-      {threadOf && <ThreadSheet rootId={threadOf} members={c?.members ?? []} me={user?.id} onClose={() => setThreadOf(null)} onJump={(mid) => { jump(mid); }} />}
+      </div>}
+      {notesOpen && <NotesSheet conversationId={id} onClose={() => setNotesOpen(false)} />}
+      {draftOpen && <DraftSheet conversationId={id} initial={draftOpen} members={c?.members ?? []} me={user?.id} onClose={() => setDraftOpen(null)}
+        onSend={async (v) => { const r = await api<{ message: Msg }>(`/conversations/${id}/messages`, { body: { body: v, clientId: crypto.randomUUID() } }); setMsgs((x) => (x.some((y) => y.id === r.message.id) ? x : [...x, { ...r.message, mine: true }])); }} />}
+      {threadOf && <ThreadSheet conversationId={id} rootId={threadOf} members={c?.members ?? []} me={user?.id} onClose={() => setThreadOf(null)} onJump={(mid) => { jump(mid); }} />}
       {menu && <MessageMenu m={menu.m} x={menu.x} y={menu.y} canEdit={canEdit(menu.m)} onReact={(e) => void react(menu.m, e)} onAction={(a) => void act(menu.m, a)} onClose={() => setMenu(null)} />}
       {locOpen && <LocationSheet conversationId={id} onClose={() => setLocOpen(false)} onSent={(m) => setMsgs((x) => (x.some((y) => y.id === m.id) ? x : [...x, { ...m, mine: true }]))} />}
-      {toolsOpen && <ToolsSheet pending={scheduled.length} onClose={() => setToolsOpen(false)} onPick={(k) => (k === "poll" ? setPollOpen(true) : k === "schedule" ? setSched({}) : setSchedList(true))} />}
+      {toolsOpen && <ToolsSheet pending={scheduled.length} onClose={() => setToolsOpen(false)} draftActive={!!draftSt?.active} onPick={(k) => (k === "poll" ? setPollOpen(true) : k === "schedule" ? setSched({}) : k === "notes" ? setNotesOpen(true) : k === "draft" ? void openDraft(!!draftSt?.active) : setSchedList(true))} />}
       {pollOpen && <PollSheet conversationId={id} onClose={() => setPollOpen(false)} onSent={(m) => setMsgs((x) => (x.some((y) => y.id === m.id) ? x : [...x, { ...m, mine: true }]))} />}
       {sched && <ScheduleSheet conversationId={id} edit={sched.edit} initial={sched.edit ? undefined : text} onClose={() => setSched(null)} onSaved={() => { if (!sched.edit) setText(""); void loadScheduled(); }} />}
       {schedList && <ScheduledListSheet items={scheduled} onClose={() => setSchedList(false)} onChange={() => void loadScheduled()} onEdit={(x) => setSched({ edit: x })} />}
       {mapOpen && <LiveMapSheet conversationId={id} onClose={() => setMapOpen(false)} />}
       {optsOpen && <MessageOptionsSheet value={opts} onChange={setOpts} onClose={() => setOptsOpen(false)} />}
       {forward && <ForwardModal messageId={forward} onClose={() => setForward(null)} />}
-      {settings && c && <ChatSettings conv={c} onClose={() => setSettings(false)} onSaved={() => conv.reload()} />}
+      {settings && c && <ChatSettings conv={c} onClose={() => setSettings(false)} onSaved={() => conv.reload()} extra={<ChatLockSection conversationId={id} locked={!!c.me?.locked} onChange={() => { conv.reload(); onRead(); }} />} />}
       {giftOpen && (
         <Modal title={t("gifts.send")} onClose={() => setGiftOpen(false)}>
           <div className="stack-1">
@@ -553,7 +581,7 @@ export default function Messages() {
             <Link key={c.id} to={`/messages/${c.id}`} className={`chat-item appear ${c.id === id ? "active" : ""}`} style={stagger(i)} data-testid="conv-item"
               onContextMenu={(e) => { e.preventDefault(); setMenuFor(c); }}>
               <Avatar src={c.avatarUrl ?? c.members[0]?.avatarUrl} name={convName(c)} online={c.members[0]?.online} size={48} />
-              <div className="grow" style={{ minWidth: 0 }}><div className="row between"><b className="ellipsis">{convName(c)}</b><span className="row" style={{ gap: 4 }}>{c.pinned && <Icon name="pin" size={13} className="faint" />}{isMuted(c) && <Icon name="bell-off" size={13} className="faint" />}{c.lastMessageAt && <span className="faint xs">{timeAgo(c.lastMessageAt, t)}</span>}</span></div>
+              <div className="grow" style={{ minWidth: 0 }}><div className="row between"><b className="ellipsis">{convName(c)}</b><span className="row" style={{ gap: 4 }}>{c.locked && <Icon name="lock" size={13} className="faint" />}{c.pinned && <Icon name="pin" size={13} className="faint" />}{isMuted(c) && <Icon name="bell-off" size={13} className="faint" />}{c.lastMessageAt && <span className="faint xs">{timeAgo(c.lastMessageAt, t)}</span>}</span></div>
                 <div className="row between"><span className={`small ellipsis ${c.unread ? "" : "muted"}`}>{lastPreview(c.lastMessage, t)}</span>{c.unread > 0 && <span className="count" style={{ background: isMuted(c) ? "var(--surface-3, #555)" : "var(--purple)", borderRadius: 10, padding: "0 6px", fontSize: 11 }}>{c.unread}</span>}</div></div>
               <button type="button" className="icon-btn conv-more" aria-label={t("chat.chatOptions")} onClick={(e) => { e.preventDefault(); e.stopPropagation(); setMenuFor(c); }} data-testid="conv-more"><Icon name="more" size={18} /></button>
             </Link>))}

@@ -169,6 +169,13 @@
       "when": 1798209501916,
       "tag": "0023_chat_threads_bookmarks",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798210515116,
+      "tag": "0024_chat_notes_lock",
+      "breakpoints": true
     }
   ]
 }

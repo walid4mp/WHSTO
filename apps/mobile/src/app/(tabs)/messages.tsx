@@ -75,7 +75,7 @@ export default function Messages() {
                   <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
                     <Row style={{ justifyContent: "space-between" }}>
                       <Txt variant="bold" numberOfLines={1} style={{ flex: 1 }}>{convName(c)}</Txt>
-                      {c.pinned && <Icon name="pin" size={13} color={C.faint} />}
+                      {c.locked && <Icon name="lock" size={13} color={C.faint} />}{c.pinned && <Icon name="pin" size={13} color={C.faint} />}
                       {muted && <Icon name="bell-off" size={13} color={C.faint} />}
                       {c.lastMessageAt && <Txt variant="faint">{timeAgo(c.lastMessageAt, t)}</Txt>}
                     </Row>

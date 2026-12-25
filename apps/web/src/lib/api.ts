@@ -84,7 +84,7 @@ export async function ensureAccess(force = false): Promise<RefreshResult> {
   return r;
 }
 
-type Opts = { method?: string; body?: unknown; form?: FormData; query?: Record<string, string | number | boolean | undefined | null>; signal?: AbortSignal; onProgress?: (fraction: number) => void };
+type Opts = { method?: string; body?: unknown; form?: FormData; query?: Record<string, string | number | boolean | undefined | null>; signal?: AbortSignal; onProgress?: (fraction: number) => void; headers?: Record<string, string> };
 
 /** رفع FormData عبر XMLHttpRequest: الوحيد الذي يعطي نسبة تقدم الرفع في المتصفح، مع الإلغاء ومراقبة التوقف */
 function xhrSend(url: string, form: FormData, headers: Record<string, string>, o: { onProgress?: (f: number) => void; signal?: AbortSignal }) {
@@ -124,6 +124,7 @@ export async function api<T = any>(path: string, o: Opts = {}, retried = false):
   const headers: Record<string, string> = {};
   if (tokens.access) headers.authorization = `Bearer ${tokens.access}`;
   if (o.body !== undefined) headers["content-type"] = "application/json";
+  if (o.headers) Object.assign(headers, o.headers);
   let res: { status: number; statusText: string; text: string };
   if (o.form) {
     try {

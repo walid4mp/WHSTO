@@ -165,6 +165,12 @@ export const userSettings = pgTable("user_settings", {
   presenceStatus: varchar("presence_status", { length: 8 }).notNull().default("auto"),
   presenceText: varchar("presence_text", { length: 80 }),
   presenceUntil: ts("presence_until"),
+  /** مؤقت الرسائل المؤقتة الافتراضي للمحادثات الجديدة التي يبدؤها المستخدم (ثوانٍ؛ null = إيقاف) */
+  defaultDisappearingSeconds: integer("default_disappearing_seconds"),
+  /** قفل المحادثات الخاصة: رمز PIN مجزّأ (argon2)، ومحاولات خاطئة متتالية، وحظر مؤقت بعدها */
+  chatLockHash: varchar("chat_lock_hash", { length: 200 }),
+  chatLockFails: integer("chat_lock_fails").notNull().default(0),
+  chatLockUntil: ts("chat_lock_until"),
   updatedAt: updatedAt(),
 });
 export type FeedScope = { local: boolean; regional: boolean; global: boolean; language: boolean };
@@ -612,6 +618,8 @@ export const conversationMembers = pgTable("conversation_members", {
   background: text("background"),
   tone: varchar("tone", { length: 24 }),
   isRequest: boolean("is_request").notNull().default(false),
+  /** محادثة مقفلة لهذا العضو: تُخفى معاينتها ومحتوى إشعاراتها، وتُفتح برمز PIN */
+  locked: boolean("locked").notNull().default(false),
   joinedAt: createdAt(),
   leftAt: ts("left_at"),
 }, (t) => [primaryKey({ columns: [t.conversationId, t.userId] }), index("cm_user_idx").on(t.userId)]);
@@ -1727,3 +1735,28 @@ export const featureFlags = pgTable("feature_flags", {
   description: text("description").notNull().default(""),
   updatedAt: updatedAt(),
 });
+
+/** ملاحظات مشتركة داخل المحادثة: تحرير جماعي بنسخة (تحكم تفاؤلي بالتعارض) وسجل تعديلات كامل */
+export const conversationNotes = pgTable("conversation_notes", {
+  id: id(),
+  conversationId: uuid("conversation_id").notNull().references(() => conversations.id, { onDelete: "cascade" }),
+  title: varchar("title", { length: 120 }).notNull(),
+  body: text("body").notNull().default(""),
+  /** من يعدّل: all (كل الأعضاء) | creator (المنشئ وحده) | admins (المنشئ ومشرفو المجموعة) */
+  editPolicy: varchar("edit_policy", { length: 8 }).notNull().default("all"),
+  version: integer("version").notNull().default(1),
+  createdBy: uuid("created_by").notNull().references(() => users.id, { onDelete: "cascade" }),
+  updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [index("cnotes_conv_idx").on(t.conversationId, t.updatedAt)]);
+
+export const conversationNoteRevisions = pgTable("conversation_note_revisions", {
+  id: id(),
+  noteId: uuid("note_id").notNull().references(() => conversationNotes.id, { onDelete: "cascade" }),
+  version: integer("version").notNull(),
+  title: varchar("title", { length: 120 }).notNull(),
+  body: text("body").notNull(),
+  editedBy: uuid("edited_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("cnrev_note_ver_uq").on(t.noteId, t.version)]);
