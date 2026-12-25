@@ -641,11 +641,21 @@ export const messages = pgTable("messages", {
   viewLimit: smallint("view_limit"),
   viewSeconds: smallint("view_seconds"),
   expireAfterOpenSec: integer("expire_after_open_sec"),
+  /** رد داخل سلسلة: معرّف الرسالة الأصلية للسلسلة (لا يظهر في المحادثة الرئيسية) */
+  threadRootId: uuid("thread_root_id"),
   createdAt: createdAt(),
 }, (t) => [
   index("messages_conv_idx").on(t.conversationId, t.createdAt),
   uniqueIndex("messages_client_uq").on(t.senderId, t.clientId),
+  index("messages_thread_idx").on(t.threadRootId, t.createdAt).where(sql`${t.threadRootId} IS NOT NULL`),
 ]);
+
+/** الرسائل المحفوظة (إشارة مرجعية خاصة بكل مستخدم) */
+export const messageBookmarks = pgTable("message_bookmarks", {
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  messageId: uuid("message_id").notNull().references(() => messages.id, { onDelete: "cascade" }),
+  createdAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.userId, t.messageId] }), index("mb_user_idx").on(t.userId, t.createdAt)]);
 
 /** فتح الرسائل المحمية: عدّاد لكل مستلم يُحدَّث ذرّياً في الخادم (لا يُوثق بعدّاد العميل) */
 export const messageViews = pgTable("message_views", {

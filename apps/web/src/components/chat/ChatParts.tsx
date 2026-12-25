@@ -33,7 +33,7 @@ export function Ticks({ m, readers }: { m: Msg; readers: Array<string | null> })
   return <span className={`ticks ${read ? "read" : ""}`} title={read ? t("chat.read") : t("chat.sent")} aria-label={read ? t("chat.read") : t("chat.sent")} data-testid={read ? "tick-read" : "tick-sent"}><Icon name={read ? "check-double" : "check"} size={14} /></span>;
 }
 
-export type MenuAction = "reply" | "copy" | "edit" | "pin" | "forward" | "deleteMe" | "deleteAll";
+export type MenuAction = "reply" | "thread" | "bookmark" | "copy" | "edit" | "pin" | "forward" | "deleteMe" | "deleteAll";
 /** قائمة الرسالة: تفاعلات سريعة + إجراءات، تُفتح بالنقر بزر الفأرة الأيمن أو الضغط المطوّل أو زر ⋯ */
 export function MessageMenu({ m, x, y, canEdit, onReact, onAction, onClose }: { m: Msg; x: number; y: number; canEdit: boolean; onReact: (e: string) => void; onAction: (a: MenuAction) => void; onClose: () => void }) {
   const { t } = useI18n();
@@ -48,6 +48,8 @@ export function MessageMenu({ m, x, y, canEdit, onReact, onAction, onClose }: { 
   }, [x, y, onClose]);
   const items: Array<[MenuAction, string, string, boolean?]> = [
     ["reply", "reply", t("chat.reply")],
+    ...(!m.ephemeral && !m.threadRootId && m.kind !== "call" ? [["thread", "chat", m.thread?.count ? t("tools.viewThread") : t("tools.replyThread")] as [MenuAction, string, string]] : []),
+    ...(!m.ephemeral && m.kind !== "call" ? [["bookmark", "bookmark", m.bookmarked ? t("tools.unbookmark") : t("tools.bookmark")] as [MenuAction, string, string]] : []),
     ...(m.body ? [["copy", "copy", t("chat.copy")] as [MenuAction, string, string]] : []),
     ...(canEdit ? [["edit", "edit", t("chat.edit")] as [MenuAction, string, string]] : []),
     ["pin", "pin", m.pinned ? t("chat.unpin") : t("chat.pin")],

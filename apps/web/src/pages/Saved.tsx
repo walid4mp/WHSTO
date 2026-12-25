@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { SavedMessages } from "../components/chat/Threads";
 import { api } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { errorText } from "../lib/errors";
@@ -17,6 +18,9 @@ export default function Saved() {
   const toast = useToast();
   const nav = useNavigate();
   const cols = useAsync(() => api<{ items: Collection[] }>("/me/collections"), []);
+  // المحفوظات قسمان: المنشورات والرسائل
+  const [params, setParams] = useSearchParams();
+  const tab = params.get("tab") === "messages" ? "messages" : "posts";
   const [col, setCol] = useState<string | null>(null);
   const [list, setList] = useState<List>({ items: [], cursor: null, state: "loading" });
   const [menuFor, setMenuFor] = useState<Post | null>(null);
@@ -93,8 +97,13 @@ export default function Saved() {
     <main className="page">
       <div className="page-head">
         <h1 className="h2">{t("saved.title")}</h1>
-        {current && <button className="btn btn-ghost btn-sm" onClick={removeCollection}><Icon name="trash" size={16} />{t("saved.deleteCollection")}</button>}
+        {tab === "posts" && current && <button className="btn btn-ghost btn-sm" onClick={removeCollection}><Icon name="trash" size={16} />{t("saved.deleteCollection")}</button>}
       </div>
+      <div className="seg" role="tablist" aria-label={t("saved.title")} style={{ marginBottom: 12 }}>
+        <button role="tab" aria-selected={tab === "posts"} className={`chip${tab === "posts" ? " active" : ""}`} onClick={() => setParams({})} data-testid="saved-tab-posts">{t("tools.savedPosts")}</button>
+        <button role="tab" aria-selected={tab === "messages"} className={`chip${tab === "messages" ? " active" : ""}`} onClick={() => setParams({ tab: "messages" })} data-testid="saved-tab-messages">{t("tools.savedMessages")}</button>
+      </div>
+      {tab === "messages" ? <SavedMessages /> : <>
       <div className="chip-row" role="tablist" aria-label={t("saved.title")}>
         <button role="tab" aria-selected={col === null} className={`chip${col === null ? " active" : ""}`} onClick={() => setCol(null)}>{t("saved.all")}</button>
         {collections.map((c) => <button key={c.id} role="tab" aria-selected={col === c.id} className={`chip${col === c.id ? " active" : ""}`} onClick={() => setCol(c.id)}>{c.name} · {c.count}</button>)}
@@ -106,6 +115,7 @@ export default function Saved() {
       <div ref={sentinel} style={{ height: 1 }} />
       {list.state === "more" && <div className="state"><Spinner /></div>}
       {list.state === "error" && list.items.length > 0 && <ErrorState error={list.error} onRetry={() => load(list.cursor)} />}
+      </>}
       {menuFor && <ActionSheet title={t("postMenu.options")} actions={itemActions} onClose={() => setMenuFor(null)} />}
       {moveFor && <ActionSheet title={t("saved.moveTo")} actions={moveActions} onClose={() => setMoveFor(null)} />}
       {creating && (

@@ -19,6 +19,7 @@ import { chatBgStyle } from "../lib/chatBg";
 import { VoicePlayer, VoiceRecorder } from "../components/chat/Voice";
 import { ChatSettings, ForwardModal, MessageMenu, Reactions, Ticks, type MenuAction } from "../components/chat/ChatParts";
 import { LiveMapSheet, LocationBubble, LocationSheet } from "../components/chat/Location";
+import { ThreadChip, ThreadSheet, msgText } from "../components/chat/Threads";
 import { PollBubble, PollSheet, ScheduleSheet, ScheduledListSheet, ToolsSheet, type Poll, type Scheduled } from "../components/chat/Tools";
 import { activeHere, onLiveSharesChange, resumeLocal, stopLocal, stopShare } from "../lib/liveShare";
 import { EphemeralBubble, MessageOptionsSheet, NO_OPTS, OptsChip, TtlBadge, hasOpts, optsPayload, type MsgOpts } from "../components/chat/Ephemeral";
@@ -121,10 +122,10 @@ function NewChat({ onClose }: { onClose: () => void }) {
 /** حالة الطرف الآخر (مشغول/عدم الإزعاج/نص) كما يسمح بها الخادم */
 function useStatusLine() {
   const { t } = useI18n();
-  return (u?: { status?: { mode: "busy" | "dnd" | null; text: string | null } }) => {
+  return (u?: { status?: { mode: "busy" | "dnd" | "calls" | null; text: string | null } }) => {
     const st = u?.status;
     if (!st) return "";
-    return [st.mode === "dnd" ? `⛔ ${t("tools.dnd")}` : st.mode === "busy" ? `🟠 ${t("tools.busy")}` : "", st.text ?? ""].filter(Boolean).join(" · ");
+    return [st.mode === "dnd" ? `⛔ ${t("tools.dnd")}` : st.mode === "busy" ? `🟠 ${t("tools.busy")}` : st.mode === "calls" ? `📞 ${t("tools.calls")}` : "", st.text ?? ""].filter(Boolean).join(" · ");
   };
 }
 
@@ -151,7 +152,9 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [err, setErr] = useState<unknown>(null);
   const [text, setText] = useState("");
-  const [typing, setTyping] = useState(false);
+  // من يكتب الآن: المستخدم → وقت انتهاء الإشارة (تنتهي وحدها إن لم تتجدد)
+  const [typers, setTypers] = useState<Record<string, number>>({});
+  const [threadOf, setThreadOf] = useState<string | null>(null);
   const calls = useCalls();
   const [replyTo, setReplyTo] = useState<Msg | null>(null);
   const [editing, setEditing] = useState<Msg | null>(null);
@@ -159,7 +162,7 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
   const [forward, setForward] = useState<string | null>(null);
   const [settings, setSettings] = useState(false);
   const [pinnedMsg, setPinnedMsg] = useState<Msg | null>(null);
-  const [search, setSearch] = useState<{ q: string; items: Msg[] | null } | null>(null);
+  const [search, setSearch] = useState<{ q: string; items: Msg[] | null; type?: string } | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const [readAt, setReadAt] = useState<Record<string, string | null>>({});
   const body = useRef<HTMLDivElement>(null);
@@ -208,8 +211,15 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
   useEffect(() => { const ms = conv.data?.conversation?.members; if (ms) setReadAt(Object.fromEntries(ms.map((m: any) => [m.id, m.lastReadAt ?? null]))); }, [conv.data]);
   useEffect(() => {
     const s = getSocket();
-    const onMsg = (m: Msg) => { if (m.conversationId !== id) return; if (m.kind === "gift") { const ev = giftEventOf(m, membersRef.current); if (ev) fx.play(ev); } setMsgs((x) => (x.some((y) => y.id === m.id) ? x : [...x, { ...m, mine: m.sender?.id === user?.id }])); setTimeout(() => body.current?.scrollTo({ top: 1e9, behavior: "smooth" }), 0); if (m.sender?.id !== user?.id) api(`/conversations/${id}/read`, { method: "POST" }).catch(() => {}); };
-    const onTyping = (p: { conversationId: string; typing: boolean }) => { if (p.conversationId === id) { setTyping(p.typing); if (p.typing) setTimeout(() => setTyping(false), 4000); } };
+    const onMsg = (m: Msg) => { if (m.conversationId !== id) return;
+      setTypers((x) => { if (!m.sender?.id || !(m.sender.id in x)) return x; const n = { ...x }; delete n[m.sender.id]; return n; });
+      // رد في سلسلة: لا يُضاف للمحادثة الرئيسية؛ يتحدث عدّاد الرسالة الأصلية فقط
+      if (m.threadRootId) { setMsgs((x) => x.map((y) => (y.id === m.threadRootId ? { ...y, thread: { count: (y.thread?.count ?? 0) + 1, lastAt: m.createdAt, participants: [...new Set([...(y.thread?.participants ?? []), m.sender?.id])].slice(0, 3) } } : y))); return; }
+      if (m.kind === "gift") { const ev = giftEventOf(m, membersRef.current); if (ev) fx.play(ev); } setMsgs((x) => (x.some((y) => y.id === m.id) ? x : [...x, { ...m, mine: m.sender?.id === user?.id }])); setTimeout(() => body.current?.scrollTo({ top: 1e9, behavior: "smooth" }), 0); if (m.sender?.id !== user?.id) api(`/conversations/${id}/read`, { method: "POST" }).catch(() => {}); };
+    const onTyping = (p: { conversationId: string; typing: boolean; userId: string }) => {
+      if (p.conversationId !== id || !p.userId) return;
+      setTypers((x) => { const n = { ...x }; if (p.typing) n[p.userId] = Date.now() + 6000; else delete n[p.userId]; return n; });
+    };
     const onUpd = (m: Msg) => setMsgs((x) => x.map((y) => (y.id === m.id ? { ...y, ...m, mine: y.mine } : y)));
     const onDel = (m: Msg) => setMsgs((x) => x.map((y) => (y.id === m.id ? { ...y, deleted: true, body: null, media: null } : y)));
     const onReact = (p: { id: string; conversationId: string; userId: string; type: string | null }) => { if (p.conversationId !== id) return; setMsgs((x) => x.map((y) => (y.id === p.id ? { ...y, reactions: [...(y.reactions ?? []).filter((r: any) => r.userId !== p.userId), ...(p.type ? [{ userId: p.userId, type: p.type }] : [])] } : y))); };
@@ -287,7 +297,10 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
       toast(errorText(e, t));
     }
   };
-  const onType = (v: string) => { setText(v); if (Date.now() - lastTyping.current > 2500) { lastTyping.current = Date.now(); getSocket()?.emit("typing", { conversationId: id, typing: true }); } };
+  const onType = (v: string) => { setText(v);
+    // مسح النص يوقف المؤشر فوراً
+    if (!v.trim()) { if (lastTyping.current) { lastTyping.current = 0; getSocket()?.emit("typing", { conversationId: id, typing: false }); } return; }
+    if (Date.now() - lastTyping.current > 2500) { lastTyping.current = Date.now(); getSocket()?.emit("typing", { conversationId: id, typing: true }); } };
   const startCall = (video: boolean) => calls.start(id, video ? "video" : "voice");
   const del = async (m: Msg, scope: "me" | "everyone") => {
     try {
@@ -304,6 +317,14 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
   };
   const act = async (m: Msg, a: MenuAction) => {
     if (a === "reply") { setReplyTo(m); setEditing(null); input.current?.focus(); }
+    else if (a === "thread") setThreadOf(m.threadRootId ?? m.id);
+    else if (a === "bookmark") {
+      try {
+        await api(`/messages/${m.id}/bookmark`, { method: m.bookmarked ? "DELETE" : "POST" });
+        setMsgs((x) => x.map((y) => (y.id === m.id ? { ...y, bookmarked: !m.bookmarked } : y)));
+        toast(t(m.bookmarked ? "tools.unbookmarked" : "tools.bookmarked"));
+      } catch (e) { toast(errorText(e, t)); }
+    }
     else if (a === "copy") { try { await navigator.clipboard.writeText(m.body ?? ""); toast(t("chat.copied")); } catch { /* */ } }
     else if (a === "edit") { setEditing(m); setReplyTo(null); setText(m.body ?? ""); setTimeout(() => input.current?.focus(), 0); }
     else if (a === "pin") { try { await api(`/messages/${m.id}/pin`, { body: { pinned: !m.pinned } }); } catch (e) { toast(errorText(e, t)); } }
@@ -317,13 +338,24 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
     return false;
   };
   useEffect(() => {
-    if (!search || search.q.trim().length < 2) return;
-    const tm = setTimeout(() => { api<{ items: Msg[] }>(`/conversations/${id}/messages`, { query: { q: search.q.trim(), limit: 30 } }).then((r) => setSearch((s) => (s ? { ...s, items: r.items } : s)), () => {}); }, 300);
+    if (!search || (search.q.trim().length < 2 && !search.type)) return;
+    const tm = setTimeout(() => { api<{ items: Msg[] }>(`/conversations/${id}/messages`, { query: { q: search.q.trim().length >= 2 ? search.q.trim() : undefined, type: search.type, limit: 30 } }).then((r) => setSearch((s) => (s ? { ...s, items: r.items } : s)), () => {}); }, 300);
     return () => clearTimeout(tm);
-  }, [search?.q, id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [search?.q, search?.type, id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => {
+    const ids = Object.keys(typers);
+    if (!ids.length) return;
+    const next = Math.min(...Object.values(typers));
+    const tm = setTimeout(() => setTypers((x) => Object.fromEntries(Object.entries(x).filter(([, v]) => v > Date.now()))), Math.max(50, next - Date.now()));
+    return () => clearTimeout(tm);
+  }, [typers]);
   const c = conv.data?.conversation;
   const others = c?.members?.filter((m: any) => m.id !== user?.id) ?? [];
+  const typingIds = Object.keys(typers).filter((u) => u !== user?.id);
+  const tname = (u: string) => others.find((m: any) => m.id === u)?.displayName ?? "";
+  const typingLabel = !typingIds.length ? "" : others.length <= 1 ? t("messages.typing")
+    : typingIds.length === 1 ? t("tools.typingOne", { name: tname(typingIds[0]) }) : typingIds.length === 2 ? t("tools.typingTwo", { a: tname(typingIds[0]), b: tname(typingIds[1]) }) : t("tools.typingMany", { n: typingIds.length });
   membersRef.current = c?.members ?? [];
   const readers = others.map((m: any) => readAt[m.id] ?? null);
   const bg = chatBgStyle(c?.me?.background, c?.me?.backgroundUrl);
@@ -335,7 +367,7 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
     <section className="thread">
       <header className="thread-head">
         <Link to="/messages" className="icon-btn" aria-label={t("common.back")}><Icon name="arrow" /></Link>
-        {c && <><Avatar src={c.avatarUrl ?? others[0]?.avatarUrl} name={convName({ ...c, members: others })} online={others[0]?.online} /><div className="grow" style={{ minWidth: 0 }}><div className="bold ellipsis">{convName({ ...c, members: others })}</div><div className="faint xs presence-status" data-testid="chat-status">{typing ? t("messages.typing") : statusLine(others[0]) || (others[0]?.online ? t("messages.online") : "")}</div></div>
+        {c && <><Avatar src={c.avatarUrl ?? others[0]?.avatarUrl} name={convName({ ...c, members: others })} online={others[0]?.online} /><div className="grow" style={{ minWidth: 0 }}><div className="bold ellipsis">{convName({ ...c, members: others })}</div><div className={`faint xs presence-status ${typingLabel ? "is-typing" : ""}`} data-testid="chat-status">{typingLabel ? <>{typingLabel}<span className="typing-dots" aria-hidden><i /><i /><i /></span></> : statusLine(others[0]) || (others[0]?.online ? t("messages.online") : "")}</div></div>
           {anyLive && <button className="icon-btn on" onClick={() => setMapOpen(true)} aria-label={t("loc.map")} title={t("loc.map")} data-testid="live-map-btn"><Icon name="location" /></button>}
           <button className="icon-btn" onClick={() => setSearch((s) => (s ? null : { q: "", items: null }))} aria-label={t("chat.searchIn")} aria-pressed={!!search} data-testid="chat-search"><Icon name="search" /></button>
           <button className="icon-btn" onClick={() => startCall(false)} aria-label={t("messages.call")}><Icon name="phone" /></button>
@@ -344,12 +376,17 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
       </header>
       {search && (
         <div className="chat-search" role="search">
-          <input className="input" autoFocus placeholder={t("chat.searchIn")} value={search.q} onChange={(e) => setSearch({ q: e.target.value, items: e.target.value.trim().length < 2 ? null : search.items })} aria-label={t("chat.searchIn")} data-testid="chat-search-input" />
-          {search.q.trim().length >= 2 && search.items && (
+          <input className="input" autoFocus placeholder={t("chat.searchIn")} value={search.q} onChange={(e) => setSearch({ ...search, q: e.target.value, items: e.target.value.trim().length < 2 && !search.type ? null : search.items })} aria-label={t("chat.searchIn")} data-testid="chat-search-input" />
+          <div className="chip-row" role="group" aria-label={t("tools.fAll")}>
+            {([["", "fAll"], ["media", "fMedia"], ["audio", "fAudio"], ["file", "fFile"], ["link", "fLink"], ["location", "fLocation"], ["poll", "fPoll"]] as const).map(([v, k]) => (
+              <button key={k} type="button" className={`chip ${(search.type ?? "") === v ? "active" : ""}`} aria-pressed={(search.type ?? "") === v}
+                onClick={() => setSearch({ ...search, type: v || undefined, items: !v && search.q.trim().length < 2 ? null : search.items })} data-testid={`search-type-${v || "all"}`}>{t(`tools.${k}`)}</button>))}
+          </div>
+          {(search.q.trim().length >= 2 || search.type) && search.items && (
             <div className="chat-search-results" data-testid="chat-search-results">
               {search.items.length === 0 ? <div className="muted small" style={{ padding: 8 }}>{t("chat.noResults")}</div> : search.items.map((m) => (
-                <button key={m.id} type="button" className="row between small" onClick={() => { if (jump(m.id)) setSearch(null); }}>
-                  <span className="ellipsis" dir="auto">{m.body}</span><span className="faint xs">{timeAgo(m.createdAt, t)}</span>
+                <button key={m.id} type="button" className="row between small" data-testid="search-result" onClick={() => { if (m.threadRootId) { setThreadOf(m.threadRootId); setSearch(null); } else if (jump(m.id)) setSearch(null); }}>
+                  <span className="ellipsis" dir="auto">{m.threadRootId && <Icon name="chat" size={12} />} {msgText(m, t)}</span><span className="faint xs">{timeAgo(m.createdAt, t)}</span>
                 </button>))}
             </div>
           )}
@@ -391,7 +428,9 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
                 {m.kind === "gift" && <GiftBubble m={m} members={c?.members ?? []} onReplay={() => { const ev = giftEventOf(m, c?.members ?? [], true); if (ev) fx.play(ev); }} />}
                 {m.body && m.kind !== "gift" && <span dir="auto">{m.body}</span>}
               </>}
+              {m.thread?.count > 0 && <ThreadChip th={m.thread} onOpen={() => setThreadOf(m.id)} />}
               <div className="meta row">
+                {m.bookmarked && <Icon name="bookmark" size={11} />}
                 {m.pinned && <Icon name="pin" size={11} />}
                 {m.expiresAt && !m.deleted && <TtlBadge expiresAt={m.expiresAt} now={now} />}
                 {timeAgo(m.createdAt, t)}{m.editedAt && ` · ${t("messages.edited")}`}
@@ -432,6 +471,7 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
             : <VoiceRecorder disabled={voiceBusy} onError={(msg) => toast(msg)} onSend={(r) => sendFile(r.file, { waveform: r.waveform })} />}
         </div>
       </div>
+      {threadOf && <ThreadSheet rootId={threadOf} members={c?.members ?? []} me={user?.id} onClose={() => setThreadOf(null)} onJump={(mid) => { jump(mid); }} />}
       {menu && <MessageMenu m={menu.m} x={menu.x} y={menu.y} canEdit={canEdit(menu.m)} onReact={(e) => void react(menu.m, e)} onAction={(a) => void act(menu.m, a)} onClose={() => setMenu(null)} />}
       {locOpen && <LocationSheet conversationId={id} onClose={() => setLocOpen(false)} onSent={(m) => setMsgs((x) => (x.some((y) => y.id === m.id) ? x : [...x, { ...m, mine: true }]))} />}
       {toolsOpen && <ToolsSheet pending={scheduled.length} onClose={() => setToolsOpen(false)} onPick={(k) => (k === "poll" ? setPollOpen(true) : k === "schedule" ? setSched({}) : setSchedList(true))} />}

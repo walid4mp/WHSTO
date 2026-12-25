@@ -226,8 +226,8 @@ export function ScheduledListSheet({ items, onClose, onChange, onEdit }: { items
 }
 
 /** سطر حالة الطرف الآخر في رأس المحادثة */
-export function statusLine(t: (k: string) => string, u?: { status?: { mode: "busy" | "dnd" | null; text: string | null } }) {
+export function statusLine(t: (k: string) => string, u?: { status?: { mode: "busy" | "dnd" | "calls" | null; text: string | null } }) {
   const st = u?.status;
   if (!st) return "";
-  return [st.mode === "dnd" ? `⛔ ${t("tools.dnd")}` : st.mode === "busy" ? `🟠 ${t("tools.busy")}` : "", st.text ?? ""].filter(Boolean).join(" · ");
+  return [st.mode === "dnd" ? `⛔ ${t("tools.dnd")}` : st.mode === "busy" ? `🟠 ${t("tools.busy")}` : st.mode === "calls" ? `📞 ${t("tools.calls")}` : "", st.text ?? ""].filter(Boolean).join(" · ");
 }

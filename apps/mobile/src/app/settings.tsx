@@ -20,7 +20,7 @@ import { PushTest } from "../components/PushTest";
 import { ContactsSyncSection, CountryCard, FeedScopeSection, GenderCard, type FeedScope } from "../components/Identity";
 import { MESSAGE_TONES, RINGTONES, playSound, setTonePrefs, type MessageTone, type Ringtone } from "../lib/tones";
 
-type Settings = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; ringtone?: Ringtone; messageTone?: MessageTone; vibrate?: boolean; feedScope?: FeedScope; suggestNotifications?: boolean; showTyping?: boolean; presenceStatus?: "auto" | "busy" | "dnd"; presenceText?: string | null; presenceUntil?: string | null };
+type Settings = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; ringtone?: Ringtone; messageTone?: MessageTone; vibrate?: boolean; feedScope?: FeedScope; suggestNotifications?: boolean; showTyping?: boolean; presenceStatus?: "auto" | "busy" | "dnd" | "calls"; presenceText?: string | null; presenceUntil?: string | null };
 type Sess = { id: string; deviceName: string | null; userAgent: string | null; lastUsedAt: string; current: boolean };
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -113,7 +113,7 @@ function StatusSection({ v, onSaved }: { v: Settings; onSaved: (x: Partial<Setti
   const { t, locale, rtl } = useI18n();
   const toast = useToast();
   const live = !v.presenceUntil || new Date(v.presenceUntil).getTime() > Date.now();
-  const [mode, setMode] = useState<"auto" | "busy" | "dnd">(live ? v.presenceStatus ?? "auto" : "auto");
+  const [mode, setMode] = useState<"auto" | "busy" | "dnd" | "calls">(live ? v.presenceStatus ?? "auto" : "auto");
   const [text, setText] = useState(live ? v.presenceText ?? "" : "");
   const [mins, setMins] = useState("0");
   const [busy, setBusy] = useState(false);
@@ -127,7 +127,7 @@ function StatusSection({ v, onSaved }: { v: Settings; onSaved: (x: Partial<Setti
   return (
     <View testID="status-card" style={{ gap: S(1.25), padding: S(1.5) }}>
       <Txt variant="faint">{t("tools.statusHint")}</Txt>
-      <View testID="status-mode"><Choice value={mode} options={(["auto", "busy", "dnd"] as const).map((k) => ({ key: k, label: t(`tools.${k}`) }))} onChange={setMode} /></View>
+      <View testID="status-mode"><Choice value={mode} options={(["auto", "calls", "busy", "dnd"] as const).map((k) => ({ key: k, label: t(`tools.${k}`) }))} onChange={setMode} /></View>
       <TextInput testID="status-text" maxLength={80} value={text} onChangeText={setText} placeholder={t("tools.statusText")} placeholderTextColor={C.faint} accessibilityLabel={t("tools.statusText")}
         style={{ minHeight: 44, borderRadius: R.md, backgroundColor: C.surface2, color: C.text, paddingHorizontal: S(1.5), fontFamily: FONT.regular, textAlign: rtl ? "right" : "left" }} />
       <Txt>{t("tools.statusFor")}</Txt>

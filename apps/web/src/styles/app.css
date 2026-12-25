@@ -961,3 +961,22 @@ a.mention { color: var(--violet, #a78bfa); font-weight: 600; }
 .sched-bar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; font-size: 13px; background: rgba(229, 178, 58, 0.12); border-top: 1px solid var(--border); cursor: pointer; width: 100%; color: inherit; border-inline: 0; border-bottom: 0; font-family: inherit; }
 .presence-status { font-size: 12px; }
 @media (prefers-reduced-motion: reduce) { .poll-bar { transition: none; } }
+
+/* السلاسل والرسائل المحفوظة ومؤشر الكتابة */
+.thread-chip { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; padding: 4px 10px; border-radius: 999px; background: color-mix(in srgb, var(--primary, #7c5cff) 14%, transparent); color: inherit; border: 0; cursor: pointer; max-width: 100%; }
+.thread-chip:hover { background: color-mix(in srgb, var(--primary, #7c5cff) 24%, transparent); }
+.thread-body { display: flex; flex-direction: column; gap: 10px; max-height: 60vh; overflow-y: auto; }
+.thread-line { display: flex; gap: 10px; align-items: flex-start; }
+.thread-line.root { padding-bottom: 8px; border-bottom: 1px solid var(--border, rgba(255,255,255,.08)); }
+.thread-count { margin-top: 2px; }
+.saved-msg { display: flex; flex-direction: column; gap: 8px; padding: 12px; }
+.seg { display: flex; gap: 8px; }
+.presence-status.is-typing { color: var(--gold, #f5b83d); }
+.typing-dots { display: inline-flex; gap: 2px; margin-inline-start: 4px; vertical-align: middle; }
+.typing-dots i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; animation: typing-dot 1.2s infinite ease-in-out; }
+.typing-dots i:nth-child(2) { animation-delay: .15s; }
+.typing-dots i:nth-child(3) { animation-delay: .3s; }
+@keyframes typing-dot { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
+@media (prefers-reduced-motion: reduce) { .typing-dots i { animation: none; opacity: .7; } }
+.bubble.mine .thread-chip { background: rgba(255,255,255,.18); color: #fff; }
+.bubble.mine .thread-chip .faint { color: rgba(255,255,255,.75); }

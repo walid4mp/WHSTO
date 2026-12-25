@@ -73,6 +73,8 @@ type SendInput = { kind?: (typeof schema.messageKind.enumValues)[number]; body?:
   ephemeral?: Ephemeral;
   /** تنتهي الرسالة بعد هذه المدة من الإرسال (أقصر من مؤقت المحادثة إن وُجد) */
   ttlSec?: number;
+  /** رد داخل سلسلة على هذه الرسالة */
+  threadRootId?: string;
   /** يُنفَّذ بعد حفظ الرسالة وقبل إرسالها للأعضاء (مثل حفظ حالة المشاركة المباشرة للموقع) */
   afterInsert?: (msg: typeof MS.$inferSelect) => Promise<void> };
 
@@ -131,6 +133,22 @@ export async function pollViews(ids: string[], viewer: string) {
   return out;
 }
 
+/** ملخص السلاسل: عدد الردود وآخر رد وأول المشاركين (للرسائل الأصلية فقط) */
+async function threadSummaries(ids: string[]) {
+  const out = new Map<string, { count: number; lastAt: Date; participants: string[] }>();
+  if (!ids.length) return out;
+  const rows = (await db.execute(sql`SELECT thread_root_id AS id, count(*)::int AS n, max(created_at) AS last, (array_agg(DISTINCT sender_id))[1:3] AS who
+    FROM messages WHERE thread_root_id IN (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)}) AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > now()) GROUP BY thread_root_id`)).rows;
+  for (const r of rows) out.set(r.id as string, { count: Number(r.n), lastAt: new Date(r.last as string), participants: (r.who as string[]) ?? [] });
+  return out;
+}
+
+/** المشاركون في سلسلة: صاحب الرسالة الأصلية ومن رد فيها */
+async function threadParticipants(rootId: string) {
+  const rows = (await db.execute(sql`SELECT sender_id AS id FROM messages WHERE id = ${rootId} UNION SELECT DISTINCT sender_id FROM messages WHERE thread_root_id = ${rootId}`)).rows;
+  return new Set(rows.map((r) => r.id as string));
+}
+
 export async function hydrateMessages(rows: Array<typeof MS.$inferSelect>, viewer: string) {
   if (!rows.length) return [];
   const ids = rows.map((r) => r.id);
@@ -143,7 +161,8 @@ export async function hydrateMessages(rows: Array<typeof MS.$inferSelect>, viewe
   const protIds = rows.filter(isProtected).map((r) => r.id);
   const liveIds = rows.filter((r) => r.kind === "location" && (r.meta as { live?: boolean })?.live).map((r) => r.id);
   const pollIds = rows.filter((r) => r.kind === "poll" && !r.deletedAt).map((r) => r.id);
-  const [medias, stickers, reacts, replies, senders, shared, sharedStories, views, lives, polls] = await Promise.all([
+  const rootIds = rows.filter((r) => !r.threadRootId).map((r) => r.id);
+  const [medias, stickers, reacts, replies, senders, shared, sharedStories, views, lives, polls, threads, marks] = await Promise.all([
     mediaIds.length ? db.select().from(schema.media).where(inArray(schema.media.id, mediaIds)) : [],
     stickerIds.length ? db.select().from(schema.stickers).where(inArray(schema.stickers.id, stickerIds)) : [],
     db.select({ messageId: schema.reactions.targetId, userId: schema.reactions.userId, type: schema.reactions.type }).from(schema.reactions).where(and(eq(schema.reactions.targetType, "message"), inArray(schema.reactions.targetId, ids))),
@@ -154,7 +173,10 @@ export async function hydrateMessages(rows: Array<typeof MS.$inferSelect>, viewe
     protIds.length ? db.select().from(schema.messageViews).where(inArray(schema.messageViews.messageId, protIds)) : [],
     liveIds.length ? db.select().from(schema.liveLocations).where(inArray(schema.liveLocations.messageId, liveIds)) : [],
     pollViews(pollIds, viewer),
+    threadSummaries(rootIds),
+    db.select({ id: schema.messageBookmarks.messageId }).from(schema.messageBookmarks).where(and(eq(schema.messageBookmarks.userId, viewer), inArray(schema.messageBookmarks.messageId, ids))),
   ]);
+  const marked = new Set(marks.map((x) => x.id));
   const sharedUsers = sharedUserIds.length ? await db.select(userCard).from(schema.users).where(and(inArray(schema.users.id, sharedUserIds), eq(schema.users.status, "active"))) : [];
   return rows.map((r) => {
     const deleted = !!r.deletedAt;
@@ -178,7 +200,7 @@ export async function hydrateMessages(rows: Array<typeof MS.$inferSelect>, viewe
         },
         reactions: reacts.filter((x) => x.messageId === r.id).map(({ userId, type }) => ({ userId, type })),
         pinned: !!r.pinnedAt, editedAt: null, deleted, expiresAt: r.expiresAt, createdAt: r.createdAt,
-        mine: r.senderId === viewer,
+        mine: r.senderId === viewer, threadRootId: r.threadRootId,
       };
     }
     return {
@@ -194,7 +216,7 @@ export async function hydrateMessages(rows: Array<typeof MS.$inferSelect>, viewe
       ...(r.kind === "story_share" || r.kind === "story_reply" ? { story: deleted ? null : (() => { const sid = sharedStoryId(r.meta); return (sid && sharedStories.get(sid)) ?? { id: sid, unavailable: true }; })() } : {}),
       reactions: reacts.filter((x) => x.messageId === r.id).map(({ userId, type }) => ({ userId, type })),
       pinned: !!r.pinnedAt, editedAt: r.editedAt, deleted, expiresAt: r.expiresAt, createdAt: r.createdAt,
-      mine: r.senderId === viewer,
+      mine: r.senderId === viewer, threadRootId: r.threadRootId, thread: threads.get(r.id) ?? null, bookmarked: marked.has(r.id),
     };
   });
 }
@@ -256,6 +278,13 @@ export async function sendMessage(conversationId: string, senderId: string, inpu
     const [rep] = await db.select({ c: MS.conversationId }).from(MS).where(eq(MS.id, input.replyToId));
     if (rep?.c !== conversationId) throw badRequest("invalid_reply");
   }
+  if (input.threadRootId) {
+    // السلسلة تبدأ من رسالة عادية في المحادثة نفسها، ولا سلاسل داخل السلاسل
+    const [root] = await db.select().from(MS).where(eq(MS.id, input.threadRootId));
+    if (!root || root.conversationId !== conversationId || root.threadRootId || root.deletedAt || isProtected(root) || ["system", "call"].includes(root.kind)
+      || (root.expiresAt && root.expiresAt <= new Date())) throw badRequest("invalid_thread");
+    if (input.ephemeral || input.forwardedFromId) throw badRequest("invalid_thread");
+  }
   const eph = input.ephemeral;
   const prot = !!eph && (eph.viewLimit != null || eph.expireAfterOpenSec != null);
   if (prot) {
@@ -270,29 +299,35 @@ export async function sendMessage(conversationId: string, senderId: string, inpu
   // أقرب انتهاء بين مؤقت المحادثة ومؤقت الرسالة (الخادم يحسبه؛ لا يُقبل وقت انتهاء من العميل)
   const ttls = [conv.disappearingSeconds, input.ttlSec].filter((x): x is number => !!x && x > 0);
   const [msg] = await db.insert(MS).values({
-    conversationId, senderId, kind, body: input.body?.trim(), mediaId: input.mediaId, stickerId: input.stickerId, replyToId: input.replyToId,
+    conversationId, senderId, kind, body: input.body?.trim(), mediaId: input.mediaId, stickerId: input.stickerId, replyToId: input.replyToId, threadRootId: input.threadRootId,
     forwardedFromId: input.forwardedFromId, clientId: input.clientId, meta: input.meta ?? {},
     expiresAt: ttls.length ? new Date(now.getTime() + Math.min(...ttls) * 1000) : null,
     ...(prot ? { viewLimit: eph.viewLimit ?? null, viewSeconds: eph.viewSeconds ?? null, expireAfterOpenSec: eph.expireAfterOpenSec ?? null } : {}),
   }).returning();
   if (input.afterInsert) await input.afterInsert(msg);
-  await db.update(CV).set({ lastMessageAt: now }).where(eq(CV.id, conversationId));
-  await db.update(CM).set({ archived: false }).where(and(eq(CM.conversationId, conversationId), ne(CM.userId, senderId), eq(CM.archived, true)));
-  await db.update(CM).set({ lastReadAt: now }).where(and(eq(CM.conversationId, conversationId), eq(CM.userId, senderId)));
+  // رد السلسلة لا يحرّك المحادثة في القائمة ولا يُحسب غير مقروء فيها؛ يُنبَّه المشاركون في السلسلة فقط
+  const inThread = input.threadRootId ? await threadParticipants(input.threadRootId) : null;
+  if (!inThread) {
+    await db.update(CV).set({ lastMessageAt: now }).where(eq(CV.id, conversationId));
+    await db.update(CM).set({ archived: false }).where(and(eq(CM.conversationId, conversationId), ne(CM.userId, senderId), eq(CM.archived, true)));
+    await db.update(CM).set({ lastReadAt: now }).where(and(eq(CM.conversationId, conversationId), eq(CM.userId, senderId)));
+  }
+  // الإرسال يوقف مؤشر «يكتب الآن» لدى الآخرين فوراً
+  stopTyping(senderId, conversationId, members);
   // تنبيه المستلم: كتم المحادثة ونغمتها الخاصة لكل عضو (ليشغّل العميل النغمة الصحيحة أو يصمت)
   const prefs = await db.select({ userId: CM.userId, muted: CM.mutedUntil, tone: CM.tone }).from(CM).where(eq(CM.conversationId, conversationId));
   const dnd = await dndUsers(members.filter((m) => m !== senderId));
   for (const uid of members) {
     const [h] = await hydrateMessages([msg], uid);
     const p = prefs.find((x) => x.userId === uid);
-    const muted = !!p?.muted && p.muted > now;
+    const muted = (!!p?.muted && p.muted > now) || (!!inThread && !inThread.has(uid));
     emitToUser(uid, "message:new", uid === senderId ? h : { ...h, alert: { muted, tone: p?.tone ?? null } });
     // إشعار الهاتف لكل من لا يشاهد التطبيق الآن (مغلق أو في الخلفية حتى لو بقي الاتصال اللحظي قائماً)،
     // ولا شيء لمن يقرأ هذه المحادثة نفسها الآن. من التطبيق مفتوح عنده يرى الرسالة فوراً في القائمة.
     if (uid !== senderId && !(await isForeground(uid)) && !(await isViewing(uid, conversationId))) {
       // المحتوى المحمي لا يظهر في الإشعار
       // «عدم الإزعاج»: تصل الرسالة داخل التطبيق دون إشعار هاتف
-      if (!muted && !dnd.has(uid)) await notify({ userId: uid, type: "message", actorId: senderId, entityType: "conversation", entityId: conversationId, data: { preview: prot ? "ephemeral" : kind === "text" ? input.body?.slice(0, 80) : kind } });
+      if (!muted && !dnd.has(uid)) await notify({ userId: uid, type: "message", actorId: senderId, entityType: "conversation", entityId: conversationId, data: { preview: prot ? "ephemeral" : kind === "text" ? input.body?.slice(0, 80) : kind, ...(inThread ? { threadRootId: input.threadRootId } : {}) } });
     }
   }
   return (await hydrateMessages([msg], senderId))[0];
@@ -335,6 +370,15 @@ export async function sendDirectMessage(from: string, to: string, input: SendInp
   return sendMessage(conv.id, from, input);
 }
 
+/** من يكتب الآن (المستخدم:المحادثة → آخر إشارة)؛ لإيقاف المؤشر عند الإرسال أو الانقطاع */
+const typingNow = new Map<string, number>();
+function stopTyping(uid: string, conversationId: string, members: string[]) {
+  if (!typingNow.delete(`${uid}:${conversationId}`)) return;
+  for (const m of members) if (m !== uid) emitToUser(m, "typing", { conversationId, userId: uid, typing: false });
+}
+// تنظيف دوري: إشارة لم تتجدد خلال 10 ثوانٍ تُعدّ منتهية (العميل يوقفها بنفسه بعد 6 ثوانٍ)
+setInterval(() => { const old = Date.now() - 10_000; for (const [k, v] of typingNow) if (v < old) typingNow.delete(k); }, 30_000).unref();
+
 export default async function messageRoutes(app: FastifyInstance) {
   // مؤشر الكتابة عبر Socket.IO
   onSocket((socket, uid) => {
@@ -344,7 +388,18 @@ export default async function messageRoutes(app: FastifyInstance) {
       if (!(await memberOf(p.conversationId, uid))) return;
       const [st] = await db.select({ show: schema.userSettings.showTyping }).from(schema.userSettings).where(eq(schema.userSettings.userId, uid));
       if (st?.show === false) return;
-      for (const m of await activeMemberIds(p.conversationId)) if (m !== uid) emitToUser(m, "typing", { conversationId: p.conversationId, userId: uid, typing: p.typing !== false });
+      const on = p.typing !== false;
+      const key = `${uid}:${p.conversationId}`;
+      if (on) typingNow.set(key, Date.now()); else if (!typingNow.delete(key)) return;
+      for (const m of await activeMemberIds(p.conversationId)) if (m !== uid) emitToUser(m, "typing", { conversationId: p.conversationId, userId: uid, typing: on });
+    });
+    // انقطاع الاتصال يوقف مؤشر الكتابة لدى الآخرين فوراً (لا ينتظرون انتهاء المهلة)
+    socket.on("disconnect", () => {
+      for (const key of [...typingNow.keys()]) {
+        if (!key.startsWith(uid + ":")) continue;
+        const cid = key.slice(uid.length + 1);
+        void activeMemberIds(cid).then((ms) => stopTyping(uid, cid, ms)).catch(() => {});
+      }
     });
   });
 
@@ -399,9 +454,9 @@ export default async function messageRoutes(app: FastifyInstance) {
     const rows = await db.execute(sql`
       SELECT c.id, c.type, c.title, c.avatar_url AS "avatarUrl", c.theme, c.last_message_at AS "lastMessageAt", c.disappearing_seconds AS "disappearingSeconds",
         cm.pinned, cm.archived, cm.muted_until AS "mutedUntil", cm.is_request AS "isRequest",
-        (SELECT count(*)::int FROM messages m WHERE m.conversation_id = c.id AND m.sender_id <> ${uid} AND m.deleted_at IS NULL AND m.created_at > coalesce(cm.last_read_at, 'epoch')) AS unread,
+        (SELECT count(*)::int FROM messages m WHERE m.conversation_id = c.id AND m.sender_id <> ${uid} AND m.deleted_at IS NULL AND m.thread_root_id IS NULL AND m.created_at > coalesce(cm.last_read_at, 'epoch')) AS unread,
         (SELECT json_build_object('id', m.id, 'kind', m.kind, 'body', CASE WHEN m.deleted_at IS NULL AND m.view_limit IS NULL AND m.expire_after_open_sec IS NULL THEN left(m.body, 120) END, 'ephemeral', m.view_limit IS NOT NULL OR m.expire_after_open_sec IS NOT NULL, 'expiresAt', m.expires_at, 'senderId', m.sender_id, 'createdAt', m.created_at, 'deleted', m.deleted_at IS NOT NULL, 'voice', coalesce((m.meta->>'voice')::boolean, false), 'durationMs', (m.meta->>'durationMs')::int, 'live', coalesce((m.meta->>'live')::boolean, false), 'call', CASE WHEN m.kind = 'call' THEN m.meta END)
-          FROM messages m WHERE m.conversation_id = c.id AND (m.expires_at IS NULL OR m.expires_at > now()) AND NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.message_id = m.id AND h.user_id = ${uid}) ORDER BY m.created_at DESC LIMIT 1) AS "lastMessage",
+          FROM messages m WHERE m.conversation_id = c.id AND m.thread_root_id IS NULL AND (m.expires_at IS NULL OR m.expires_at > now()) AND NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.message_id = m.id AND h.user_id = ${uid}) ORDER BY m.created_at DESC LIMIT 1) AS "lastMessage",
         (SELECT json_agg(json_build_object('id', u.id, 'username', u.username, 'displayName', u.display_name, 'avatarUrl', u.avatar_url, 'verifiedType', u.verified_type))
           FROM conversation_members om JOIN users u ON u.id = om.user_id WHERE om.conversation_id = c.id AND om.user_id <> ${uid} AND om.left_at IS NULL) AS members
       FROM conversation_members cm JOIN conversations c ON c.id = cm.conversation_id
@@ -505,7 +560,9 @@ export default async function messageRoutes(app: FastifyInstance) {
 
   app.get("/conversations/:id/messages", { preHandler: requireAuth }, async (req) => {
     const { id } = parse(idParam, req.params);
-    const q = parse(z.object({ cursor: z.string().optional(), limit: z.coerce.number().min(1).max(100).default(40), q: z.string().trim().max(100).optional(), pinned: z.enum(["true"]).optional() }), req.query);
+    const q = parse(z.object({ cursor: z.string().optional(), limit: z.coerce.number().min(1).max(100).default(40), q: z.string().trim().max(100).optional(), pinned: z.enum(["true"]).optional(),
+      /** فلترة حسب النوع: صور وفيديو، صوت، ملفات، روابط، مواقع، استطلاعات */
+      type: z.enum(["media", "audio", "file", "link", "location", "poll"]).optional() }), req.query);
     const uid = me(req).id;
     const mem = await requireMember(id, uid);
     const c = decodeCursor(q.cursor);
@@ -517,6 +574,11 @@ export default async function messageRoutes(app: FastifyInstance) {
       sql`NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.message_id = ${MS.id} AND h.user_id = ${uid})`,
       q.q ? and(isNull(MS.deletedAt), isNull(MS.viewLimit), isNull(MS.expireAfterOpenSec), sql`lower(${MS.body}) LIKE ${"%" + q.q.toLowerCase().replace(/[%_\\]/g, "") + "%"}`) : undefined,
       q.pinned ? sql`${MS.pinnedAt} IS NOT NULL` : undefined,
+      // ردود السلاسل تظهر داخل السلسلة فقط، إلا عند البحث أو الفلترة
+      q.q || q.type ? undefined : isNull(MS.threadRootId),
+      q.type ? and(isNull(MS.deletedAt), isNull(MS.viewLimit), isNull(MS.expireAfterOpenSec),
+        q.type === "media" ? inArray(MS.kind, ["image", "video"]) : q.type === "audio" ? eq(MS.kind, "audio") : q.type === "file" ? eq(MS.kind, "file")
+          : q.type === "link" ? sql`${MS.body} ~* 'https?://'` : q.type === "location" ? eq(MS.kind, "location") : eq(MS.kind, "poll")) : undefined,
       c ? or(lt(MS.createdAt, c.date), and(eq(MS.createdAt, c.date), lt(MS.id, c.id))) : undefined))
       .orderBy(desc(MS.createdAt), desc(MS.id)).limit(q.limit + 1);
     const items = rows.slice(0, q.limit);
@@ -532,6 +594,7 @@ export default async function messageRoutes(app: FastifyInstance) {
       /** مشاركة حساب: معرّف الحساب */
       userId: z.string().uuid().optional(),
       mediaId: z.string().uuid().optional(), stickerId: z.string().uuid().optional(), replyToId: z.string().uuid().optional(),
+      threadRootId: z.string().uuid().optional(),
       clientId: z.string().max(64).optional(), gifUrl: z.string().url().max(500).optional(),
       /** رسالة صوتية: موجة مختصرة (حتى 64 قيمة 0..100) لعرضها دون تحميل الملف */
       waveform: z.array(z.number().int().min(0).max(100)).max(64).optional(),
@@ -546,7 +609,7 @@ export default async function messageRoutes(app: FastifyInstance) {
     }), req.body);
     if (b.kind === "gif") {
       if (!b.gifUrl || !/^https:\/\/(media\d?\.giphy\.com|media\.tenor\.com)\//.test(b.gifUrl)) throw badRequest("invalid_gif");
-      return { message: await sendMessage(id, me(req).id, { kind: "gif", meta: { gifUrl: b.gifUrl }, clientId: b.clientId, replyToId: b.replyToId }) };
+      return { message: await sendMessage(id, me(req).id, { kind: "gif", meta: { gifUrl: b.gifUrl }, clientId: b.clientId, replyToId: b.replyToId, threadRootId: b.threadRootId }) };
     }
     if (b.kind === "profile_share") {
       if (!b.userId || !(await social("social.messaging")).profileShare) throw badRequest("invalid_profile_share");
@@ -724,6 +787,75 @@ export default async function messageRoutes(app: FastifyInstance) {
     const [note] = await db.insert(MS).values({ conversationId: m.conversationId, senderId: uid, kind: "system", body: "screenshot", meta: { messageId: id, userId: uid } }).returning();
     for (const u of await activeMemberIds(m.conversationId)) emitToUser(u, "message:new", (await hydrateMessages([note], u))[0]);
     return { ok: true };
+  });
+
+  /** رسالة يراها المستخدم الآن (عضو نشط، غير محذوفة ولا منتهية ولا مخفية عنه، وليست قبل انضمامه للمجموعة) */
+  async function visibleMessage(messageId: string, uid: string) {
+    const [m] = await db.select().from(MS).where(eq(MS.id, messageId));
+    if (!m) throw notFound("message_not_found");
+    const mem = await requireMember(m.conversationId, uid);
+    const [conv] = await db.select({ t: CV.type }).from(CV).where(eq(CV.id, m.conversationId));
+    const [hidden] = await db.execute(sql`SELECT 1 FROM message_hides WHERE message_id = ${m.id} AND user_id = ${uid}`).then((r) => r.rows);
+    if (hidden || (m.expiresAt && m.expiresAt <= new Date()) || (conv.t === "group" && m.createdAt.getTime() < mem.joinedAt.getTime() - 1000)) throw notFound("message_not_found");
+    return { m, mem, groupSince: conv.t === "group" ? new Date(mem.joinedAt.getTime() - 1000) : new Date(0) };
+  }
+
+  // السلسلة: الرسالة الأصلية وردودها من الأقدم إلى الأحدث
+  app.get("/messages/:id/thread", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const q = parse(z.object({ cursor: z.string().optional(), limit: z.coerce.number().min(1).max(100).default(50) }), req.query);
+    const uid = me(req).id;
+    const { m, groupSince } = await visibleMessage(id, uid);
+    if (m.threadRootId) throw badRequest("invalid_thread");
+    const c = decodeCursor(q.cursor);
+    const rows = await db.select().from(MS).where(and(eq(MS.threadRootId, id), gt(MS.createdAt, groupSince),
+      or(isNull(MS.expiresAt), gt(MS.expiresAt, new Date())),
+      sql`NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.message_id = ${MS.id} AND h.user_id = ${uid})`,
+      c ? or(gt(MS.createdAt, c.date), and(eq(MS.createdAt, c.date), gt(MS.id, c.id))) : undefined))
+      .orderBy(MS.createdAt, MS.id).limit(q.limit + 1);
+    const items = rows.slice(0, q.limit);
+    const last = items[items.length - 1];
+    const [root] = await hydrateMessages([m], uid);
+    return { root, items: await hydrateMessages(items, uid), nextCursor: rows.length > q.limit && last ? encodeCursor(last.createdAt, last.id) : null };
+  });
+
+  // حفظ رسالة (إشارة مرجعية خاصة): لا تُحفظ الرسائل المحمية
+  app.post("/messages/:id/bookmark", { preHandler: requireAuth, config: { rateLimit: { max: 120, timeWindow: "1 minute" } } }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const uid = me(req).id;
+    const { m } = await visibleMessage(id, uid);
+    if (m.deletedAt || isProtected(m) || m.kind === "system") throw badRequest("cannot_bookmark");
+    const [{ n }] = (await db.execute(sql`SELECT count(*)::int AS n FROM message_bookmarks WHERE user_id = ${uid}`)).rows as Array<{ n: number }>;
+    if (n >= 1000) throw badRequest("too_many_bookmarks");
+    await db.insert(schema.messageBookmarks).values({ userId: uid, messageId: id }).onConflictDoNothing();
+    return { ok: true, bookmarked: true };
+  });
+  app.delete("/messages/:id/bookmark", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    await db.delete(schema.messageBookmarks).where(and(eq(schema.messageBookmarks.userId, me(req).id), eq(schema.messageBookmarks.messageId, id)));
+    return { ok: true, bookmarked: false };
+  });
+  // الرسائل المحفوظة: ما زال المستخدم يراها فقط (غادر المحادثة أو حُذفت الرسالة = لا تظهر)
+  app.get("/me/saved-messages", { preHandler: requireAuth }, async (req) => {
+    const q = parse(z.object({ cursor: z.string().optional(), limit: z.coerce.number().min(1).max(100).default(30) }), req.query);
+    const uid = me(req).id;
+    const c = decodeCursor(q.cursor);
+    const MB = schema.messageBookmarks;
+    const rows = await db.select({ m: MS, at: MB.createdAt, title: CV.title, type: CV.type }).from(MB)
+      .innerJoin(MS, eq(MS.id, MB.messageId)).innerJoin(CV, eq(CV.id, MS.conversationId))
+      .innerJoin(CM, and(eq(CM.conversationId, MS.conversationId), eq(CM.userId, uid), isNull(CM.leftAt)))
+      .where(and(eq(MB.userId, uid), isNull(MS.deletedAt), isNull(MS.viewLimit), isNull(MS.expireAfterOpenSec), or(isNull(MS.expiresAt), gt(MS.expiresAt, new Date())),
+        sql`NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.message_id = ${MS.id} AND h.user_id = ${uid})`,
+        sql`(${CV.type} <> 'group' OR ${MS.createdAt} >= ${CM.joinedAt} - interval '1 second')`,
+        c ? or(lt(MB.createdAt, c.date), and(eq(MB.createdAt, c.date), lt(MB.messageId, c.id))) : undefined))
+      .orderBy(desc(MB.createdAt), desc(MB.messageId)).limit(q.limit + 1);
+    const page = rows.slice(0, q.limit);
+    const hyd = await hydrateMessages(page.map((r) => r.m), uid);
+    const last = page[page.length - 1];
+    return {
+      items: page.map((r, i) => ({ ...hyd[i], savedAt: r.at, conversation: { id: r.m.conversationId, type: r.type, title: r.title } })),
+      nextCursor: rows.length > q.limit && last ? encodeCursor(last.at, last.m.id) : null,
+    };
   });
 
   app.get("/messages/search", { preHandler: requireAuth }, async (req) => {

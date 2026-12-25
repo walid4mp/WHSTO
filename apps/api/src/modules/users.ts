@@ -216,7 +216,7 @@ export default async function userRoutes(app: FastifyInstance) {
         .refine((v) => v.local || v.regional || v.global, "feed_scope_empty"),
       suggestNotifications: z.boolean(),
       showTyping: z.boolean(),
-      presenceStatus: z.enum(["auto", "busy", "dnd"]),
+      presenceStatus: z.enum(["auto", "busy", "dnd", "calls"]),
       presenceText: z.string().trim().max(80).nullable(),
       // مدة الحالة بالدقائق (حتى 7 أيام)، أو null = حتى أغيّرها
       presenceMinutes: z.number().int().min(1).max(10080).nullable(),

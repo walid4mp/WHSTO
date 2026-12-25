@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { FlatList, ScrollView, View, useWindowDimensions } from "react-native";
 import { Image } from "expo-image";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
+import { SavedMessages } from "../components/chat/Threads";
 import { api, abs } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { errorText } from "../lib/errors";
@@ -23,6 +24,9 @@ export default function Saved() {
   const { width } = useWindowDimensions();
   const cell = (Math.min(width, 640) - 4) / 3;
   const cols = useAsync(() => api<{ items: Collection[] }>("/me/collections"), []);
+  // المحفوظات قسمان: المنشورات والرسائل
+  const params = useLocalSearchParams<{ tab?: string }>();
+  const [tab, setTab] = useState<"posts" | "messages">(params.tab === "messages" ? "messages" : "posts");
   const [col, setCol] = useState<string | null>(null);
   const [list, setList] = useState<List>({ items: [], cursor: null, state: "loading" });
   const [menuFor, setMenuFor] = useState<Post | null>(null);
@@ -90,7 +94,12 @@ export default function Saved() {
 
   return (
     <Screen>
-      <Header title={t("saved.title")} onBack={() => router.back()} right={current ? <IconButton name="trash" label={t("saved.deleteCollection")} onPress={removeCollection} /> : undefined} />
+      <Header title={t("saved.title")} onBack={() => router.back()} right={tab === "posts" && current ? <IconButton name="trash" label={t("saved.deleteCollection")} onPress={removeCollection} /> : undefined} />
+      <Row gap={1} style={{ paddingHorizontal: S(2), paddingBottom: S(1) }}>
+        <View testID="saved-tab-posts"><Chip label={t("tools.savedPosts")} active={tab === "posts"} onPress={() => setTab("posts")} /></View>
+        <View testID="saved-tab-messages"><Chip label={t("tools.savedMessages")} active={tab === "messages"} onPress={() => setTab("messages")} /></View>
+      </Row>
+      {tab === "messages" ? <SavedMessages /> : <>
       <View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: S(1), paddingHorizontal: S(2), paddingBottom: S(1.5) }}>
           <Chip label={t("saved.all")} active={col === null} onPress={() => setCol(null)} />
@@ -128,6 +137,7 @@ export default function Saved() {
           );
         }}
       />
+      </>}
       <ActionSheet visible={!!menuFor} onClose={() => setMenuFor(null)} title={t("postMenu.options")} actions={itemActions} />
       <ActionSheet visible={!!moveFor} onClose={() => setMoveFor(null)} title={t("saved.moveTo")} actions={moveActions} />
       {creating && (

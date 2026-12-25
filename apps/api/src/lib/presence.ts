@@ -10,7 +10,7 @@ import { social } from "./social-settings.js";
  *  - الإدارة تستطيع تعطيل الميزة كلها (social.presence).
  */
 export async function presenceFor(viewer: string, ids: string[]) {
-  const out = new Map<string, { online: boolean | null; lastSeenAt: Date | null; status?: { mode: "busy" | "dnd" | null; text: string | null } }>();
+  const out = new Map<string, { online: boolean | null; lastSeenAt: Date | null; status?: { mode: "busy" | "dnd" | "calls" | null; text: string | null } }>();
   if (!ids.length) return out;
   const cfg = await social("social.presence");
   const all = [...new Set([...ids, viewer])];
@@ -27,7 +27,7 @@ export async function presenceFor(viewer: string, ids: string[]) {
     const on = showOnline ? isOnline(id) : null;
     // حالة يختارها صاحبها صراحة (مشغول/عدم الإزعاج/نص)؛ تنتهي تلقائياً عند presenceUntil
     const live = st && (!st.until || st.until.getTime() > Date.now());
-    const mode = live && (st.mode === "busy" || st.mode === "dnd") ? st.mode : null;
+    const mode = live && (st.mode === "busy" || st.mode === "dnd" || st.mode === "calls") ? st.mode : null;
     const text = live ? st.text ?? null : null;
     out.set(id, { online: on, lastSeenAt: showLast && !on ? users.find((u) => u.id === id)?.lastSeenAt ?? null : null, ...(cfg.enabled && (mode || text) ? { status: { mode, text } } : {}) });
   }

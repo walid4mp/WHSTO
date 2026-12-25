@@ -1,6 +1,6 @@
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FlatList, KeyboardAvoidingView, Platform, Pressable, TextInput, View } from "react-native";
+import { FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView, TextInput, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
@@ -24,6 +24,7 @@ import { ChatBackground, isLightBg } from "../../lib/chatBg";
 import { ChatSettings, ForwardSheet, MessageMenu, Reactions, Ticks, type MenuAction } from "../../components/chat/ChatParts";
 import { VoicePlayer, VoiceRecorder, type VoiceResult } from "../../components/chat/Voice";
 import { LiveMapSheet, LocationBubble, LocationSheet, type Loc } from "../../components/chat/Location";
+import { ThreadChip, ThreadSheet, msgText, type ThreadInfo } from "../../components/chat/Threads";
 import { PollBubble, PollSheet, ScheduleSheet, ScheduledListSheet, ToolsSheet, statusLine, type Poll, type Scheduled } from "../../components/chat/Tools";
 import { activeHere, onLiveSharesChange, resumeLocal, stopLocal, stopShare } from "../../lib/liveShare";
 import { EphemeralBubble, MessageOptionsSheet, NO_OPTS, OptsChip, TtlBadge, hasOpts, optsPayload, type Eph, type MsgOpts } from "../../components/chat/Ephemeral";
@@ -37,7 +38,7 @@ import { Sheet } from "../../components/ui";
 import { viewerStore } from "../../components/stories/viewerStore";
 import type { StoryAuthor, StoryData } from "../../components/stories/model";
 
-type Msg = { id: string; clientId?: string | null; pending?: boolean; failed?: string | null; profile?: { id: string; username?: string; displayName?: string; avatarUrl?: string | null; verifiedType?: string | null; unavailable?: boolean } | null; conversationId: string; kind?: string; post?: SharedPost | null; story?: SharedStory | null; body: string | null; createdAt: string; editedAt?: string | null; deleted?: boolean; mine?: boolean; media?: { kind: string; urls: Record<string, string>; durationMs?: number | null } | null; sticker?: { url: string } | null; replyTo?: { id?: string; body: string | null; kind?: string } | null; meta?: Record<string, any> | null; reactions?: { userId: string; type: string }[]; pinned?: boolean; forwarded?: boolean; sender?: { id: string; displayName: string; avatarUrl?: string | null }; ephemeral?: Eph; expiresAt?: string | null; location?: Loc | null; poll?: Poll | null };
+type Msg = { id: string; clientId?: string | null; pending?: boolean; failed?: string | null; profile?: { id: string; username?: string; displayName?: string; avatarUrl?: string | null; verifiedType?: string | null; unavailable?: boolean } | null; conversationId: string; kind?: string; post?: SharedPost | null; story?: SharedStory | null; body: string | null; createdAt: string; editedAt?: string | null; deleted?: boolean; mine?: boolean; media?: { kind: string; urls: Record<string, string>; durationMs?: number | null } | null; sticker?: { url: string } | null; replyTo?: { id?: string; body: string | null; kind?: string } | null; meta?: Record<string, any> | null; reactions?: { userId: string; type: string }[]; pinned?: boolean; forwarded?: boolean; sender?: { id: string; displayName: string; avatarUrl?: string | null }; ephemeral?: Eph; expiresAt?: string | null; location?: Loc | null; poll?: Poll | null; threadRootId?: string | null; thread?: ThreadInfo | null; bookmarked?: boolean };
 
 type Member = { id: string; displayName: string; avatarUrl?: string | null };
 /** رسالة هدية → حدث للمسرح المركزي (المعرّف = رقم معاملة الهدية، فلا تُعرض مرتين) */
@@ -226,14 +227,16 @@ export default function Chat() {
   const [dir, setDir] = useState<"rtl" | "ltr">(rtl ? "rtl" : "ltr");
   const [delivAt, setDelivAt] = useState<Record<string, string | null>>({});
   const [presence, setPresence] = useState<Record<string, { online: boolean | null; lastSeenAt: string | null }>>({});
-  const [typing, setTyping] = useState(false);
+  // من يكتب الآن: المستخدم → وقت انتهاء الإشارة
+  const [typers, setTypers] = useState<Record<string, number>>({});
+  const [threadOf, setThreadOf] = useState<string | null>(null);
   const [replyTo, setReplyTo] = useState<Msg | null>(null);
   const [editing, setEditing] = useState<Msg | null>(null);
   const [menu, setMenu] = useState<Msg | null>(null);
   const [forward, setForward] = useState<string | null>(null);
   const [settings, setSettings] = useState(false);
   const [pinnedMsg, setPinnedMsg] = useState<Msg | null>(null);
-  const [search, setSearch] = useState<{ q: string; items: Msg[] | null } | null>(null);
+  const [search, setSearch] = useState<{ q: string; items: Msg[] | null; type?: string } | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const [readAt, setReadAt] = useState<Record<string, string | null>>({});
   const [recording, setRecording] = useState(false);
@@ -312,22 +315,22 @@ export default function Chat() {
     const s = getSocket();
     const onMsg = (m: Msg) => {
       if (m.conversationId !== id) return;
+      setTypers((x) => { if (!m.sender?.id || !(m.sender.id in x)) return x; const n = { ...x }; delete n[m.sender.id]; return n; });
+      // رد في سلسلة: لا يُضاف للمحادثة الرئيسية؛ يتحدث عدّاد الرسالة الأصلية فقط
+      if (m.threadRootId) { setMsgs((x) => x.map((y) => (y.id === m.threadRootId ? { ...y, thread: { count: (y.thread?.count ?? 0) + 1, lastAt: m.createdAt, participants: [...new Set([...(y.thread?.participants ?? []), m.sender?.id ?? ""])].slice(0, 3) } } : y))); return; }
       // هدية من الطرف الآخر: تُعرض على المسرح فور وصولها (هدية المرسل نفسه عُرضت عند الإرسال)
       if (m.kind === "gift" && m.sender?.id !== user?.id) { const ev = giftEventOf(m, membersRef.current); if (ev) fx.play(ev); }
       // رسالة وصلت عبر الاتصال قبل رد الطلب: تحل محل النسخة المحلية بنفس معرّف العميل
       setMsgs((x) => (x.some((y) => y.id === m.id) ? x : mergeMsgs([{ ...m, mine: m.sender?.id === user?.id }], x.filter((y) => !(m.clientId && y.clientId === m.clientId && y.id.startsWith("local:"))))));
-      if (m.sender?.id !== user?.id) { markRead(); setTyping(false); }
+      if (m.sender?.id !== user?.id) markRead();
     };
-    let typingTimer: ReturnType<typeof setTimeout> | null = null;
     const onTyping = (p: { conversationId: string; typing: boolean; userId?: string }) => {
-      if (p.conversationId !== id || p.userId === user?.id) return;
-      setTyping(p.typing);
-      if (typingTimer) clearTimeout(typingTimer);
-      // احتياط إن انقطع اتصال الطرف الآخر قبل إرسال "توقف"
-      if (p.typing) typingTimer = setTimeout(() => setTyping(false), 6000);
+      if (p.conversationId !== id || !p.userId || p.userId === user?.id) return;
+      // تنتهي الإشارة وحدها بعد 6 ثوانٍ إن لم تتجدد (احتياط إن انقطع اتصال الكاتب)
+      setTypers((x) => { const n = { ...x }; if (p.typing) n[p.userId!] = Date.now() + 6000; else delete n[p.userId!]; return n; });
     };
     const onDelivered = (p: { conversationId: string; userId: string; at: string }) => { if (p.conversationId === id) setDelivAt((r) => ({ ...r, [p.userId]: p.at })); };
-    const onPresence = (p: { userId: string; online: boolean | null; lastSeenAt: string | null }) => { setPresence((r) => (p.userId in r ? { ...r, [p.userId]: { online: p.online, lastSeenAt: p.lastSeenAt } } : r)); if (!p.online) setTyping(false); };
+    const onPresence = (p: { userId: string; online: boolean | null; lastSeenAt: string | null }) => { setPresence((r) => (p.userId in r ? { ...r, [p.userId]: { online: p.online, lastSeenAt: p.lastSeenAt } } : r)); if (!p.online) setTypers((x) => { if (!(p.userId in x)) return x; const n = { ...x }; delete n[p.userId]; return n; }); };
     // عودة الاتصال بعد انقطاع: جلب ما فات دون تكرار، وتحديث حالة الأعضاء
     let first = true;
     const onConnect = () => { if (first) { first = false; if (s?.connected) return; } void load(null); conv.reload(); };
@@ -364,7 +367,6 @@ export default function Chat() {
     s?.on("message:delivered", onDelivered); s?.on("presence", onPresence); s?.on("connect", onConnect);
     return () => {
       s?.off("message:opened", onOpened); s?.off("location:update", onLocUp); s?.off("location:stopped", onLocStop); s?.off("poll:update", onPoll); s?.off("scheduled:update", onSched);
-      if (typingTimer) clearTimeout(typingTimer);
       s?.off("message:delivered", onDelivered); s?.off("presence", onPresence); s?.off("connect", onConnect); s?.off("message:new", onMsg); s?.off("typing", onTyping); s?.off("message:updated", onUpd); s?.off("message:deleted", onDel); s?.off("message:reaction", onReact); s?.off("message:pinned", onPin); s?.off("message:read", onRead); };
   }, [id, user?.id, markRead, fx, loadPinned, load]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -460,6 +462,14 @@ export default function Chat() {
   };
   const act = async (m: Msg, a: MenuAction) => {
     if (a === "reply") { setReplyTo(m); setEditing(null); setTimeout(() => input.current?.focus(), 50); }
+    else if (a === "thread") setThreadOf(m.threadRootId ?? m.id);
+    else if (a === "bookmark") {
+      try {
+        await api(`/messages/${m.id}/bookmark`, { method: m.bookmarked ? "DELETE" : "POST" });
+        setMsgs((x) => x.map((y) => (y.id === m.id ? { ...y, bookmarked: !m.bookmarked } : y)));
+        toast(t(m.bookmarked ? "tools.unbookmarked" : "tools.bookmarked"));
+      } catch (e) { toast(errorText(e, t)); }
+    }
     else if (a === "copy") { await Clipboard.setStringAsync(m.body ?? "").catch(() => {}); toast(t("chat.copied")); }
     else if (a === "edit") { setEditing(m); setReplyTo(null); setComposer(m.body ?? "", true); }
     else if (a === "pin") { try { await api(`/messages/${m.id}/pin`, { body: { pinned: !m.pinned } }); } catch (e) { toast(errorText(e, t)); } }
@@ -477,10 +487,16 @@ export default function Chat() {
     return true;
   };
   useEffect(() => {
-    if (!search || search.q.trim().length < 2) return;
-    const tm = setTimeout(() => { api<{ items: Msg[] }>(`/conversations/${id}/messages`, { query: { q: search.q.trim(), limit: 30 } }).then((r) => setSearch((s) => (s ? { ...s, items: r.items } : s)), () => {}); }, 300);
+    if (!search || (search.q.trim().length < 2 && !search.type)) return;
+    const tm = setTimeout(() => { api<{ items: Msg[] }>(`/conversations/${id}/messages`, { query: { q: search.q.trim().length >= 2 ? search.q.trim() : undefined, type: search.type, limit: 30 } }).then((r) => setSearch((s) => (s ? { ...s, items: r.items } : s)), () => {}); }, 300);
     return () => clearTimeout(tm);
-  }, [search?.q, id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [search?.q, search?.type, id]);
+  useEffect(() => {
+    const vals = Object.values(typers);
+    if (!vals.length) return;
+    const tm = setTimeout(() => setTypers((x) => Object.fromEntries(Object.entries(x).filter(([, v]) => v > Date.now()))), Math.max(50, Math.min(...vals) - Date.now()));
+    return () => clearTimeout(tm);
+  }, [typers]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const c = conv.data?.conversation;
   const others = c?.members?.filter((m: any) => m.id !== user?.id) ?? [];
@@ -489,7 +505,12 @@ export default function Chat() {
   const readers = others.map((m: any) => readAt[m.id] ?? null);
   const delivered = others.map((m: any) => delivAt[m.id] ?? null);
   const peer = others.length === 1 ? presence[others[0].id] : undefined;
-  const status = typing ? t("messages.typing") : (others.length === 1 && statusLine(t, others[0])) || (peer?.online ? t("messages.online") : peer?.lastSeenAt ? t("chat.lastSeen", { time: timeAgo(peer.lastSeenAt, t) }) : "");
+  const typingIds = Object.keys(typers).filter((u) => u !== user?.id);
+  const tname = (u: string) => others.find((m: any) => m.id === u)?.displayName ?? "";
+  const typingLabel = !typingIds.length ? "" : others.length <= 1 ? t("messages.typing")
+    : typingIds.length === 1 ? t("tools.typingOne", { name: tname(typingIds[0]) }) : typingIds.length === 2 ? t("tools.typingTwo", { a: tname(typingIds[0]), b: tname(typingIds[1]) }) : t("tools.typingMany", { n: typingIds.length });
+  const typing = !!typingLabel;
+  const status = typing ? typingLabel : (others.length === 1 && statusLine(t, others[0])) || (peer?.online ? t("messages.online") : peer?.lastSeenAt ? t("chat.lastSeen", { time: timeAgo(peer.lastSeenAt, t) }) : "");
   const bgLight = isLightBg(c?.me?.background);
   const openGift = () => { if (others.length === 1) setGiftTo(others[0]); else setChooseGift(true); };
   const canEdit = (m: Msg) => !!m.mine && (m.kind ?? "text") === "text" && !m.deleted && Date.now() - new Date(m.createdAt).getTime() < 15 * 60_000;
@@ -512,14 +533,22 @@ export default function Chat() {
       </Row>
       {search && (
         <View style={{ padding: S(1), gap: S(0.5), borderBottomWidth: 1, borderBottomColor: C.border, backgroundColor: C.surface }}>
-          <TextInput testID="chat-search-input" autoFocus value={search.q} onChangeText={(q) => setSearch({ q, items: q.trim().length < 2 ? null : search.items })} placeholder={t("chat.searchIn")} placeholderTextColor={C.faint} accessibilityLabel={t("chat.searchIn")}
+          <TextInput testID="chat-search-input" autoFocus value={search.q} onChangeText={(q) => setSearch({ ...search, q, items: q.trim().length < 2 && !search.type ? null : search.items })} placeholder={t("chat.searchIn")} placeholderTextColor={C.faint} accessibilityLabel={t("chat.searchIn")}
             style={{ height: 40, borderRadius: R.lg, backgroundColor: C.surface2, color: C.text, paddingHorizontal: S(1.5), textAlign: rtl ? "right" : "left" }} />
-          {search.q.trim().length >= 2 && search.items && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: S(0.75) }} keyboardShouldPersistTaps="handled">
+            {([["", "fAll"], ["media", "fMedia"], ["audio", "fAudio"], ["file", "fFile"], ["link", "fLink"], ["location", "fLocation"], ["poll", "fPoll"]] as const).map(([v, k]) => (
+              <Pressable key={k} testID={`search-type-${v || "all"}`} accessibilityRole="button" accessibilityState={{ selected: (search.type ?? "") === v }} aria-pressed={(search.type ?? "") === v}
+                onPress={() => setSearch({ ...search, type: v || undefined, items: !v && search.q.trim().length < 2 ? null : search.items })}
+                style={{ paddingHorizontal: S(1.25), paddingVertical: S(0.5), borderRadius: R.pill, backgroundColor: (search.type ?? "") === v ? C.purple : C.surface2 }}>
+                <Txt variant="small" style={{ color: (search.type ?? "") === v ? "#fff" : C.text }}>{t(`tools.${k}`)}</Txt>
+              </Pressable>))}
+          </ScrollView>
+          {(search.q.trim().length >= 2 || !!search.type) && search.items && (
             <View testID="chat-search-results" style={{ maxHeight: 220 }}>
               {search.items.length === 0 ? <Txt variant="muted" style={{ padding: S(1) }}>{t("chat.noResults")}</Txt> : (
                 <FlatList data={search.items} keyExtractor={(m) => m.id} keyboardShouldPersistTaps="handled" renderItem={({ item: m }) => (
-                  <Pressable onPress={() => { if (jump(m.id)) setSearch(null); }} style={{ flexDirection: "row", gap: S(1), paddingVertical: S(1), paddingHorizontal: S(0.5) }}>
-                    <Txt numberOfLines={1} style={{ flex: 1 }}>{m.body}</Txt><Txt variant="faint">{timeAgo(m.createdAt, t)}</Txt>
+                  <Pressable testID="search-result" onPress={() => { if (m.threadRootId) { setThreadOf(m.threadRootId); setSearch(null); } else if (jump(m.id)) setSearch(null); }} style={{ flexDirection: "row", gap: S(1), paddingVertical: S(1), paddingHorizontal: S(0.5) }}>
+                    <Txt numberOfLines={1} style={{ flex: 1 }}>{m.threadRootId ? "💬 " : ""}{msgText(m, t)}</Txt><Txt variant="faint">{timeAgo(m.createdAt, t)}</Txt>
                   </Pressable>)} />
               )}
             </View>
@@ -583,7 +612,9 @@ export default function Chat() {
                         {(m.kind === "story_share" || m.kind === "story_reply") && <SharedStoryCard st={m.story} reply={m.kind === "story_reply"} />}
                         {!!m.body && m.kind !== "gift" && m.kind !== "call" && <Txt style={[mine ? { color: "#fff" } : null, { writingDirection: textDir(m.body, rtl), textAlign: textDir(m.body, rtl) === "rtl" ? "right" : "left" }]}>{m.body}</Txt>}
                       </>}
+                      {!!m.thread?.count && <ThreadChip th={m.thread} mine={mine} onOpen={() => setThreadOf(m.id)} />}
                       <Row gap={0.75} style={{ alignSelf: "flex-end" }}>
+                        {m.bookmarked && <Icon name="bookmark" size={11} color={mine ? "#E8E0FF" : C.faint} />}
                         {m.pinned && <Icon name="pin" size={11} color={mine ? "#E8E0FF" : C.faint} />}
                         {!!m.expiresAt && !m.deleted && <TtlBadge expiresAt={m.expiresAt} now={now} color={mine ? "#E8E0FF" : C.faint} />}
                         <Txt variant="faint" style={{ color: mine ? "#E8E0FF" : C.faint }}>{timeAgo(m.createdAt, t)}{m.editedAt ? ` · ${t("messages.edited")}` : ""}</Txt>
@@ -649,6 +680,7 @@ export default function Chat() {
             : <IconButton testID="send" name={editing ? "check" : "send"} label={editing ? t("chat.save") : t("common.send")} color={C.purple} onPress={() => send()} />}
         </Row>
       </KeyboardAvoidingView>
+      {threadOf && <ThreadSheet rootId={threadOf} members={(c?.members ?? []) as Member[]} me={user?.id} onClose={() => setThreadOf(null)} onJump={(mid) => { jump(mid); }} />}
       {menu && <MessageMenu m={menu} canEdit={canEdit(menu)} onClose={() => setMenu(null)} onReact={(e) => void react(menu, e)} onAction={(a) => void act(menu, a)} />}
       {locOpen && <LocationSheet conversationId={id} onClose={() => setLocOpen(false)} onSent={(m: Msg) => setMsgs((x) => (x.some((y) => y.id === m.id) ? x : mergeMsgs([{ ...m, mine: true }], x)))} />}
       {toolsOpen && <ToolsSheet pending={scheduled.length} onClose={() => setToolsOpen(false)} onPick={(k) => (k === "poll" ? setPollOpen(true) : k === "schedule" ? setSched({}) : setSchedList(true))} />}

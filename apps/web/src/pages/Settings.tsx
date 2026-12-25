@@ -15,14 +15,14 @@ import { waitReady } from "../components/Composer";
 import { Icon } from "../components/Icon";
 import { UsernameCard } from "../components/UsernameCard";
 
-type S = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; feedScope: FeedScope; suggestNotifications: boolean; ringtone: Ringtone; messageTone: MessageTone; vibrate: boolean; showTyping?: boolean; presenceStatus?: "auto" | "busy" | "dnd"; presenceText?: string | null; presenceUntil?: string | null };
+type S = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; feedScope: FeedScope; suggestNotifications: boolean; ringtone: Ringtone; messageTone: MessageTone; vibrate: boolean; showTyping?: boolean; presenceStatus?: "auto" | "busy" | "dnd" | "calls"; presenceText?: string | null; presenceUntil?: string | null };
 
 /** حالتي: تلقائي/مشغول/عدم الإزعاج مع نص ومدة اختياريين */
 function StatusCard({ v, onSaved }: { v: S; onSaved: (x: Partial<S>) => void }) {
   const { t, locale } = useI18n();
   const toast = useToast();
   const live = !v.presenceUntil || new Date(v.presenceUntil).getTime() > Date.now();
-  const [mode, setMode] = useState<"auto" | "busy" | "dnd">(live ? v.presenceStatus ?? "auto" : "auto");
+  const [mode, setMode] = useState<"auto" | "busy" | "dnd" | "calls">(live ? v.presenceStatus ?? "auto" : "auto");
   const [text, setText] = useState(live ? v.presenceText ?? "" : "");
   const [mins, setMins] = useState<number>(0);
   const [busy, setBusy] = useState(false);
@@ -38,7 +38,7 @@ function StatusCard({ v, onSaved }: { v: S; onSaved: (x: Partial<S>) => void }) 
       <b>{t("tools.status")}</b>
       <p className="small muted">{t("tools.statusHint")}</p>
       <div className="chip-row" role="radiogroup" aria-label={t("tools.status")} data-testid="status-mode" style={{ flexWrap: "wrap", overflow: "visible", marginBottom: 0 }}>
-        {(["auto", "busy", "dnd"] as const).map((k) => <button key={k} type="button" role="radio" aria-checked={mode === k} className={`chip ${mode === k ? "active" : ""}`} onClick={() => setMode(k)}>{t(`tools.${k}`)}</button>)}
+        {(["auto", "calls", "busy", "dnd"] as const).map((k) => <button key={k} type="button" role="radio" aria-checked={mode === k} className={`chip ${mode === k ? "active" : ""}`} onClick={() => setMode(k)}>{t(`tools.${k}`)}</button>)}
       </div>
       <input className="input" data-testid="status-text" maxLength={80} value={text} onChange={(e) => setText(e.target.value)} placeholder={t("tools.statusText")} aria-label={t("tools.statusText")} />
       <div className="chip-row" role="radiogroup" aria-label={t("tools.statusFor")} data-testid="status-for" style={{ flexWrap: "wrap", overflow: "visible", marginBottom: 0 }}>
