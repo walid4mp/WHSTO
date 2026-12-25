@@ -9,6 +9,7 @@ import { Avatar, Loading } from "./ui";
 import { CallProvider } from "./Calls";
 import { FxProvider } from "./motion";
 import { loadTonePrefs, playMessageTone, type MessageTone } from "../lib/tones";
+import { AvatarOpenHost } from "./stories/AvatarOpenHost";
 
 export function Brand() {
   return <Link to="/" className="brand"><img src="/brand/whsto-icon-64.png" alt="" width={36} height={36} /><span>WHSTO</span></Link>;
@@ -81,6 +82,7 @@ export default function Layout() {
           <div className="row"><Link to="/notifications" className="icon-btn" aria-label={t("nav.notifications")}><Icon name="bell" />{unread.notif > 0 && <span className="dot" style={{ position: "absolute", marginTop: -14, marginInlineStart: 14 }} />}</Link><Link to="/settings" className="icon-btn" aria-label={t("nav.settings")}><Icon name="settings" /></Link></div>
         </header>
         <Suspense fallback={<main className="page"><Loading lines={2} /></main>}><Outlet /></Suspense>
+        <AvatarOpenHost />
         <nav className="bottomnav" aria-label="mobile">
           {[["/home", "home", t("nav.home")], ["/explore", "search", t("nav.explore")], ["/reels", "reels", t("nav.reels")], ["/messages", "chat", t("nav.messages")], [`/u/${user?.username ?? ""}`, "user", t("nav.profile")]].map(([to, icon, label]) => (
             <NavLink key={icon} to={to} className={({ isActive }) => (isActive ? "active" : "")} aria-label={label}><Icon name={icon} />{icon === "chat" && unread.msg > 0 && <span className="dot" style={{ position: "absolute", top: 14, marginInlineStart: 18 }} />}</NavLink>

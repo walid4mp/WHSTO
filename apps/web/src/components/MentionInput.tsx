@@ -44,7 +44,7 @@ export function MentionInput({ value, onChange, onSubmit, placeholder, autoFocus
           {items.length === 0 ? <div className="muted small" style={{ padding: 8 }}>{t("cm.noMatches")}</div> : items.map((u, i) => (
             <button key={u.id} type="button" role="option" aria-selected={i === active} className={`mention-opt${i === active ? " on" : ""}`} data-testid="mention-option"
               onMouseDown={(e) => { e.preventDefault(); pick(u); }}>
-              <Avatar src={u.avatarUrl} name={u.displayName} size={28} />
+              <Avatar src={u.avatarUrl} name={u.displayName} size={28} userId={u.id} open={false} />
               <span className="stack-0" style={{ minWidth: 0 }}><b className="ellipsis">{u.displayName}</b><span className="muted small">@{u.username}</span></span>
             </button>
           ))}

@@ -7,7 +7,8 @@ import { requireAuth, requireVerified, optionalAuth, me } from "../lib/auth.js";
 import { parse, idParam, likeEscape } from "../lib/validate.js";
 import { badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
 import { userCard } from "../lib/social.js";
-import { emitToRoom, onSocket, isOnline } from "../lib/realtime.js";
+import { emitToRoom, onSocket } from "../lib/realtime.js";
+import { presenceFor } from "../lib/presence.js";
 import { rtcToken, rtcRemoveParticipant } from "../lib/rtc.js";
 import { notify } from "../lib/notify.js";
 import { moderateText } from "../lib/moderation.js";
@@ -202,7 +203,8 @@ export default async function communityRoutes(app: FastifyInstance) {
     if (status !== "member" && !ms.can("kick_members")) throw forbidden();
     const rows = await db.select({ ...userCard, roleId: CMB.roleId, nickname: CMB.nickname, joinedAt: CMB.joinedAt }).from(CMB).innerJoin(schema.users, eq(schema.users.id, CMB.userId))
       .where(and(eq(CMB.communityId, id), eq(CMB.status, status))).orderBy(CMB.joinedAt).limit(1000);
-    return { items: rows.map((r) => ({ ...r, online: isOnline(r.id), isOwner: r.id === ms.c.ownerId })) };
+    const pres = await presenceFor(me(req).id, rows.map((r) => r.id));
+    return { items: rows.map((r) => ({ ...r, online: pres.get(r.id)?.online ?? null, isOwner: r.id === ms.c.ownerId })) };
   });
   app.post("/communities/:id/members/:userId/:action", { preHandler: requireVerified }, async (req) => {
     const { id, userId, action } = parse(z.object({ id: z.string().uuid(), userId: z.string().uuid(), action: z.enum(["approve", "kick", "ban", "unban", "set_role"]) }), req.params);

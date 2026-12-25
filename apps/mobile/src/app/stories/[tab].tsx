@@ -93,7 +93,7 @@ function CloseFriends() {
         <View style={{ gap: S(1) }} testID="cf-list">
           {items.map((u) => (
             <Row key={u.id} gap={1.5} style={{ padding: S(1.25), borderRadius: R.md, backgroundColor: C.surface, borderWidth: 1, borderColor: C.border }}>
-              <Avatar uri={u.avatarUrl} name={u.displayName} size={40} />
+              <Avatar uri={u.avatarUrl} name={u.displayName} size={40} userId={u.id} open={false} />
               <View style={{ flex: 1, minWidth: 0 }}><Row gap={0.5}><Txt variant="bold" numberOfLines={1}>{u.displayName}</Txt><Verified type={u.verifiedType} size={14} /></Row><Txt variant="faint">@{u.username}</Txt></View>
               <IconButton name="x" label={`${t("common.delete")} ${u.displayName}`} onPress={() => remove(u)} />
             </Row>

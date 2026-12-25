@@ -45,7 +45,7 @@ export function PeoplePicker({ title, initial, single, onDone, onClose }: { titl
   const row = (u: UserLite) => (
     <Pressable key={u.id} onPress={() => toggle(u)} accessibilityRole={single ? "button" : "checkbox"} accessibilityState={single ? undefined : { checked: has(u.id) }} testID="people-row"
       style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: S(1.5), paddingVertical: S(1), borderRadius: 12, backgroundColor: pressed ? C.surface2 : "transparent" })}>
-      <Avatar uri={u.avatarUrl} name={u.displayName} size={40} />
+      <Avatar uri={u.avatarUrl} name={u.displayName} size={40} userId={u.id} open={false} />
       <View style={{ flex: 1, minWidth: 0 }}>
         <Row gap={0.5}><Txt variant="bold" numberOfLines={1}>{u.displayName}</Txt><Verified type={u.verifiedType} size={14} /></Row>
         <Txt variant="faint" numberOfLines={1}>@{u.username}</Txt>

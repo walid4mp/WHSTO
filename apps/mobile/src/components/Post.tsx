@@ -112,7 +112,7 @@ function Quoted({ q }: { q: Post }) {
   return (
     <Pressy onPress={() => router.push(`/post/${q.id}`)} accessibilityRole="link" scaleTo={0.98} style={{ borderWidth: 1, borderColor: C.border, borderRadius: R.md, padding: S(1.5), gap: S(1), flexDirection: "row" }}>
       <View style={{ flex: 1, gap: 4 }}>
-        <Row gap={0.75}><Avatar uri={qa.avatarUrl} name={qa.displayName} size={24} /><Txt variant="bold" numberOfLines={1} style={{ flexShrink: 1 }}>{qa.displayName}</Txt><Verified type={qa.verifiedType} size={14} /></Row>
+        <Row gap={0.75}><Avatar uri={qa.avatarUrl} name={qa.displayName} size={24} userId={qa.id} open={false} /><Txt variant="bold" numberOfLines={1} style={{ flexShrink: 1 }}>{qa.displayName}</Txt><Verified type={qa.verifiedType} size={14} /></Row>
         {!!q.body && <Txt numberOfLines={3}>{q.body}</Txt>}
       </View>
       {thumb && <Image source={{ uri: abs(thumb) }} style={{ width: 64, height: 64, borderRadius: R.sm }} contentFit="cover" />}
@@ -309,7 +309,7 @@ function PostBody({ post: initial, onRemoved, onAuthorHidden, showPinned, onRepo
   return (
     <View style={styles.post}>
       <Row>
-        <Pressable onPress={() => a.username && router.push(`/u/${a.username}`)} accessibilityRole="link" accessibilityLabel={a.displayName}><Avatar uri={a.avatarUrl} name={a.displayName ?? post.advertiser} size={44} /></Pressable>
+        <Pressable onPress={() => a.username && router.push(`/u/${a.username}`)} accessibilityRole="link" accessibilityLabel={a.displayName}><Avatar uri={a.avatarUrl} name={a.displayName ?? post.advertiser} size={44} userId={a.id} /></Pressable>
         <Pressable style={{ flex: 1 }} onPress={() => router.push(`/post/${realId}`)}>
           <Row gap={0.5}>
             <Txt variant="bold" numberOfLines={1} style={{ flexShrink: 1 }}>{a.displayName ?? post.advertiser}</Txt>

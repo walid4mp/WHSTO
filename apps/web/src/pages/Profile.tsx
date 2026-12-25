@@ -105,7 +105,7 @@ export default function Profile() {
         <Cover url={p.coverUrl} bg={p.profileBg} />
         <div className="profile-head" style={{ padding: 16, marginTop: -56 }}>
           <div className="row between" style={{ alignItems: "flex-end" }}>
-            <span className="appear-zoom" style={{ border: "4px solid var(--surface)", borderRadius: "50%", ...stagger(1) }}>{p.avatarAnimUrl ? <AnimatedAvatar anim={p.avatarAnimUrl} still={p.avatarUrl} name={p.displayName} size={96} /> : <Avatar src={p.avatarUrl} name={p.displayName} size={96} online={!!p.online} />}</span>
+            <span className="appear-zoom" style={{ border: "4px solid var(--surface)", borderRadius: "50%", ...stagger(1) }}>{p.avatarAnimUrl ? <AnimatedAvatar anim={p.avatarAnimUrl} still={p.avatarUrl} name={p.displayName} size={96} /> : <Avatar src={p.avatarUrl} name={p.displayName} size={96} online={!!p.online} userId={p.id} />}</span>
             <div className="row wrap">
               {p.isSelf ? (<>
                 <button className="btn btn-ghost" onClick={() => setEdit(true)}>{t("profile.editProfile")}</button>

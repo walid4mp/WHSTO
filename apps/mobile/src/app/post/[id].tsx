@@ -164,7 +164,7 @@ export default function PostPage() {
     return (
       <View key={c.id} testID={opts.pinned ? "pinned-comment" : isReply ? "reply" : "comment"} style={{ gap: S(1) }}>
         <Row style={{ alignItems: "flex-start", marginStart: isReply ? S(5) : 0 }} gap={1.5}>
-          <Pressable onPress={() => router.push(`/u/${c.author.username}`)} accessibilityRole="link" accessibilityLabel={c.author.displayName}><Avatar uri={c.author.avatarUrl} name={c.author.displayName} size={isReply ? 28 : 36} /></Pressable>
+          <Pressable onPress={() => router.push(`/u/${c.author.username}`)} accessibilityRole="link" accessibilityLabel={c.author.displayName}><Avatar uri={c.author.avatarUrl} name={c.author.displayName} size={isReply ? 28 : 36} userId={c.author.id} /></Pressable>
           <View style={{ flex: 1, gap: 4 }}>
             <Pressable onLongPress={() => setMenu({ c, mode: "main" })} delayLongPress={350} accessibilityHint={t("feed.commentOptions")}
               style={{ backgroundColor: editing?.id === c.id ? C.purpleSoft : C.surface, borderRadius: R.md, padding: S(1.5), borderWidth: 1, borderColor: editing?.id === c.id ? C.purple : opts.pinned ? C.gold : C.border, gap: 2 }}>

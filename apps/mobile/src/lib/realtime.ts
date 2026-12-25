@@ -10,7 +10,7 @@ let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let failures = 0;
 
 const native = Platform.OS !== "web";
-const foreground = () => !native || AppState.currentState === "active";
+const foreground = () => (native ? AppState.currentState === "active" : typeof document === "undefined" || document.visibilityState !== "hidden");
 
 /** اتصال Socket.IO واحد للتطبيق؛ كل محاولة اتصال تأخذ رمز وصول صالحاً */
 export function getSocket(): Socket | null {
@@ -37,7 +37,7 @@ export function getSocket(): Socket | null {
     const wait = Math.min(60_000, 2000 * 2 ** failures++);
     retryTimer = setTimeout(async () => {
       retryTimer = null;
-      if (socket !== s || s.connected || !foreground()) return;
+      if (socket !== s || s.connected || (native && AppState.currentState !== "active")) return;
       const r = await ensureAccess(err.message === "unauthorized");
       if (r !== "invalid" && socket === s && !s.connected) s.connect();
     }, wait);
@@ -81,5 +81,18 @@ if (native) {
       // في الخلفية يُغلق الاتصال فيعدّ الخادمُ المستخدمَ غير متصل وتصله إشعارات الرسائل عبر FCM
       socket.disconnect();
     }
+  });
+}
+
+/**
+ * نسخة الويب من التطبيق: التبويب المخفي لا يُبلَّغ «غير نشط» إلا بعد دقيقة (مثل الموقع) حتى لا تختفي النقطة الخضراء
+ * بمجرد التنقل بين التبويبات؛ العودة تُبلَّغ فوراً.
+ */
+if (!native && typeof document !== "undefined") {
+  let hideTimer: ReturnType<typeof setTimeout> | null = null;
+  document.addEventListener("visibilitychange", () => {
+    if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+    if (document.visibilityState !== "hidden") socket?.emit("app:state", { active: true });
+    else hideTimer = setTimeout(() => { hideTimer = null; if (document.visibilityState === "hidden") socket?.emit("app:state", { active: false }); }, 60_000);
   });
 }

@@ -230,7 +230,7 @@ export function StoryViewer({ groups: initial, start, startStory, onClose, viaTr
         <div className={`story-chrome${hold ? " faded" : ""}`}>
           <div className="story-progress" aria-hidden="true">{g.stories.map((x, i) => <span key={x.id}><i style={{ width: i < si ? "100%" : i === si ? `${pct * 100}%` : 0 }} /></span>)}</div>
           <div className="story-head">
-            <Avatar src={g.author.avatarUrl} name={g.author.displayName} size={34} />
+            <Avatar src={g.author.avatarUrl} name={g.author.displayName} size={34} userId={g.author.id} showStory={false} open={false} />
             <span className="grow" style={{ minWidth: 0 }}>
               <span className="row bold" style={{ gap: 4 }}><span className="ellipsis">{g.title ?? g.author.displayName}</span>{!g.title && <Verified type={g.author.verifiedType} />}</span>
               {s.createdAt && <span className="xs" style={{ opacity: 0.8 }}>{timeAgo(s.createdAt, t)}{expired ? ` · ${t("stories.expiredTag")}` : ""}</span>}
@@ -334,7 +334,7 @@ function Insights({ storyId, stickers, onClose }: { storyId: string; stickers: S
           )}
           {d.viewers.length ? d.viewers.map((v) => (
             <div key={v.id} className="row" style={{ gap: 10 }}>
-              <Avatar src={v.avatarUrl} name={v.displayName} size={36} />
+              <Avatar src={v.avatarUrl} name={v.displayName} size={36} userId={v.id} open={false} />
               <span className="grow" style={{ minWidth: 0 }}><span className="bold ellipsis" style={{ display: "block" }}>{v.displayName}</span><span className="faint xs"><bdi>@{v.username}</bdi> · {timeAgo(v.viewedAt, t)}</span></span>
               {v.reaction && <span style={{ fontSize: 22 }}>{v.reaction}</span>}
             </div>

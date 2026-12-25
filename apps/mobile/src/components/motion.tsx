@@ -110,6 +110,18 @@ export function Halo({ color = C.violet, spread = 8, radius = 999, iterations = 
   );
 }
 
+/* ───────────── نبض حلقة البث المباشر ───────────── */
+const livePulseKf = css.keyframes({ from: { opacity: 0.75, transform: [{ scale: 1 }] }, to: { opacity: 0, transform: [{ scale: 1.22 }] } });
+/** حلقة حمراء تتمدد وتتلاشى حول صورة من يبث الآن. عدد النبضات محدود حفاظاً على البطارية، وثابتة مع الحركة المخففة */
+export function LivePulse({ color, width = 2, iterations = 10 }: { color: string; width?: number; iterations?: number | "infinite" }) {
+  const { reduced } = useMotion();
+  return (
+    <Animated.View pointerEvents="none"
+      style={[{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, borderRadius: 999, borderWidth: width, borderColor: color, opacity: reduced ? 0.35 : 0 },
+        reduced ? { transform: [{ scale: 1.08 }] } : { animationName: livePulseKf, animationDuration: 1600, animationIterationCount: iterations, animationTimingFunction: "ease-out" }]} />
+  );
+}
+
 /* ───────────── خلفية متحركة ناعمة (Aurora) ───────────── */
 const drift = [
   css.keyframes({ from: { transform: [{ translateX: -30 }, { translateY: -10 }, { scale: 1 }] }, to: { transform: [{ translateX: 40 }, { translateY: 30 }, { scale: 1.15 }] } }),

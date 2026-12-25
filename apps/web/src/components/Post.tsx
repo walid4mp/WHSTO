@@ -134,7 +134,7 @@ function Quoted({ q }: { q: Post }) {
   return (
     <Link to={`/post/${q.id}`} className="quoted">
       <span className="grow stack-1" style={{ minWidth: 0 }}>
-        <span className="row" style={{ gap: 6 }}><Avatar src={qa.avatarUrl} name={qa.displayName} size={24} /><b className="ellipsis">{qa.displayName}</b><Verified type={qa.verifiedType} /></span>
+        <span className="row" style={{ gap: 6 }}><Avatar src={qa.avatarUrl} name={qa.displayName} size={24} userId={qa.id} open={false} /><b className="ellipsis">{qa.displayName}</b><Verified type={qa.verifiedType} /></span>
         {q.body && <span className="clamp-3 small" dir="auto">{q.body}</span>}
       </span>
       {thumb && <img src={thumb} alt="" className="quoted-thumb" loading="lazy" />}
@@ -256,7 +256,7 @@ function PostBody({ post: initial, onRemoved, onAuthorHidden, showPinned, onRepo
   return (
     <article className={`post${post.featured && !sp ? " featured" : ""}${animate ? " appear" : ""}`} style={animate ? stagger(appear ?? 0) : undefined} ref={ref} data-post-id={realId}>
       <header className="row-2">
-        <Link to={`/u/${a.username}`} aria-label={a.displayName}><Avatar src={a.avatarUrl} name={a.displayName ?? post.advertiser} size={44} /></Link>
+        <Link to={`/u/${a.username}`} aria-label={a.displayName}><Avatar src={a.avatarUrl} name={a.displayName ?? post.advertiser} size={44} userId={a.id} /></Link>
         <div className="grow" style={{ minWidth: 0 }}>
           <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
             <Link to={`/u/${a.username}`} className="bold ellipsis">{a.displayName ?? post.advertiser}</Link>

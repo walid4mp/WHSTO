@@ -116,7 +116,7 @@ function NewChat({ onClose }: { onClose: () => void }) {
   return (
     <Modal title={t("messages.newChat")} onClose={onClose}>
       <input className="input" placeholder={t("messages.findUser")} value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
-      <div className="stack-1" style={{ marginTop: 12 }}>{res.data?.items.map((u) => <button key={u.id} className="chat-item" style={{ background: "none", border: 0, width: "100%", textAlign: "start" }} onClick={() => start(u.id)}><Avatar src={u.avatarUrl} name={u.displayName} /><span className="grow"><b>{u.displayName}</b><div className="muted small">@{u.username}</div></span></button>)}</div>
+      <div className="stack-1" style={{ marginTop: 12 }}>{res.data?.items.map((u) => <button key={u.id} className="chat-item" style={{ background: "none", border: 0, width: "100%", textAlign: "start" }} onClick={() => start(u.id)}><Avatar src={u.avatarUrl} name={u.displayName} userId={u.id} open={false} /><span className="grow"><b>{u.displayName}</b><div className="muted small">@{u.username}</div></span></button>)}</div>
     </Modal>
   );
 }
@@ -391,7 +391,7 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
     <section className="thread">
       <header className="thread-head">
         <Link to="/messages" className="icon-btn" aria-label={t("common.back")}><Icon name="arrow" /></Link>
-        {c && <><Avatar src={c.avatarUrl ?? others[0]?.avatarUrl} name={convName({ ...c, members: others })} online={others[0]?.online} /><div className="grow" style={{ minWidth: 0 }}><div className="bold ellipsis">{convName({ ...c, members: others })}</div><div className={`faint xs presence-status ${typingLabel ? "is-typing" : ""}`} data-testid="chat-status">{typingLabel ? <>{typingLabel}<span className="typing-dots" aria-hidden><i /><i /><i /></span></> : statusLine(others[0]) || (others[0]?.online ? t("messages.online") : "")}</div></div>
+        {c && <><Avatar src={c.avatarUrl ?? others[0]?.avatarUrl} name={convName({ ...c, members: others })} online={others[0]?.online} userId={c.type === "direct" ? others[0]?.id : null} /><div className="grow" style={{ minWidth: 0 }}><div className="bold ellipsis">{convName({ ...c, members: others })}</div><div className={`faint xs presence-status ${typingLabel ? "is-typing" : ""}`} data-testid="chat-status">{typingLabel ? <>{typingLabel}<span className="typing-dots" aria-hidden><i /><i /><i /></span></> : statusLine(others[0]) || (others[0]?.online ? t("messages.online") : "")}</div></div>
           {anyLive && <button className="icon-btn on" onClick={() => setMapOpen(true)} aria-label={t("loc.map")} title={t("loc.map")} data-testid="live-map-btn"><Icon name="location" /></button>}
           <button className="icon-btn" onClick={() => setSearch((s) => (s ? null : { q: "", items: null }))} aria-label={t("chat.searchIn")} aria-pressed={!!search} data-testid="chat-search"><Icon name="search" /></button>
           <button className="icon-btn" onClick={() => startCall(false)} aria-label={t("messages.call")}><Icon name="phone" /></button>
@@ -580,7 +580,7 @@ export default function Messages() {
           items.map((c, i) => (
             <Link key={c.id} to={`/messages/${c.id}`} className={`chat-item appear ${c.id === id ? "active" : ""}`} style={stagger(i)} data-testid="conv-item"
               onContextMenu={(e) => { e.preventDefault(); setMenuFor(c); }}>
-              <Avatar src={c.avatarUrl ?? c.members[0]?.avatarUrl} name={convName(c)} online={c.members[0]?.online} size={48} />
+              <Avatar src={c.avatarUrl ?? c.members[0]?.avatarUrl} name={convName(c)} online={c.members[0]?.online} size={48} userId={c.type === "direct" ? c.members[0]?.id : null} />
               <div className="grow" style={{ minWidth: 0 }}><div className="row between"><b className="ellipsis">{convName(c)}</b><span className="row" style={{ gap: 4 }}>{c.locked && <Icon name="lock" size={13} className="faint" />}{c.pinned && <Icon name="pin" size={13} className="faint" />}{isMuted(c) && <Icon name="bell-off" size={13} className="faint" />}{c.lastMessageAt && <span className="faint xs">{timeAgo(c.lastMessageAt, t)}</span>}</span></div>
                 <div className="row between"><span className={`small ellipsis ${c.unread ? "" : "muted"}`}>{lastPreview(c.lastMessage, t)}</span>{c.unread > 0 && <span className="count" style={{ background: isMuted(c) ? "var(--surface-3, #555)" : "var(--purple)", borderRadius: 10, padding: "0 6px", fontSize: 11 }}>{c.unread}</span>}</div></div>
               <button type="button" className="icon-btn conv-more" aria-label={t("chat.chatOptions")} onClick={(e) => { e.preventDefault(); e.stopPropagation(); setMenuFor(c); }} data-testid="conv-more"><Icon name="more" size={18} /></button>

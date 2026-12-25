@@ -15,6 +15,15 @@ import { purgeLater } from "../lib/media-cleanup.js";
 import { attachMusic, canViewStorySql, storyOut } from "../lib/stories.js";
 import { sendMessage } from "./messages.js";
 import type { AppError } from "../lib/errors.js";
+import { notifyAvatar } from "../lib/avatarWatch.js";
+import { emitToUser, isOnline } from "../lib/realtime.js";
+
+/** تلميح للمتابعين والأصدقاء المتصلين بأن شريط القصص تغيّر (بلا تفاصيل): يعيدون جلبه بقواعد الرؤية في الخادم */
+async function hintFollowers(authorId: string) {
+  const rows = (await db.execute(sql`SELECT follower_id AS id FROM follows WHERE followee_id = ${authorId} AND status = 'accepted'
+    UNION SELECT CASE WHEN user_a = ${authorId} THEN user_b ELSE user_a END FROM friendships WHERE (user_a = ${authorId} OR user_b = ${authorId}) AND status = 'accepted' LIMIT 20000`)).rows;
+  for (const r of rows) if (isOnline(r.id as string)) emitToUser(r.id as string, "stories:changed", {});
+}
 
 export { canViewStorySql };
 
@@ -92,6 +101,8 @@ export default async function storyRoutes(app: FastifyInstance) {
       throw e;
     }
     for (const st of b.stickers) if (st.type === "mention") await notify({ userId: st.userId, type: "mention", actorId: uid, entityType: "story", entityId: s.id });
+    notifyAvatar(s.authorId);
+    void hintFollowers(s.authorId).catch(() => {});
     return { story: s };
   });
 
@@ -116,6 +127,19 @@ export default async function storyRoutes(app: FastifyInstance) {
     return { items: [...groups.values()].sort((a, b) => Number(b.isSelf) - Number(a.isSelf) || Number(b.hasUnseen) - Number(a.hasUnseen) || b.latest.getTime() - a.latest.getTime()) };
   });
 
+  /** قصص مستخدم واحد النشطة (لفتح العارض من أي صورة شخصية): بقواعد الجمهور والحظر نفسها. الكتم لا يُطبق هنا لأن المستخدم طلبها صراحة */
+  app.get("/users/:id/stories", { preHandler: requireAuth }, async (req) => {
+    const uid = me(req).id;
+    const { id } = parse(idParam, req.params);
+    const rows = await db.select({ s: S, author: userCard, seen: sql<boolean>`EXISTS (SELECT 1 FROM story_views v WHERE v.story_id = ${S.id} AND v.viewer_id = ${uid})`, m: schema.media })
+      .from(S).innerJoin(schema.users, eq(schema.users.id, S.authorId)).leftJoin(schema.media, eq(schema.media.id, S.mediaId))
+      .where(and(eq(S.authorId, id), isNull(S.deletedAt), gt(S.expiresAt, new Date()), eq(schema.users.status, "active"), canViewStorySql(uid)))
+      .orderBy(S.createdAt).limit(100);
+    if (!rows.length) return { group: null };
+    const stories = await attachMusic(rows.map((r) => ({ ...storyOut(r.s, r.m, uid), seen: r.seen })));
+    return { group: { author: rows[0].author, stories, hasUnseen: rows.some((r) => !r.seen), latest: rows[rows.length - 1].s.createdAt, isSelf: id === uid } };
+  });
+
   /** قصة واحدة (لفتح قصة مُشارَكة من محادثة): بنفس قواعد الرؤية، والمنتهية لصاحبها فقط */
   app.get("/stories/:id", { preHandler: requireAuth }, async (req) => {
     const { id } = parse(idParam, req.params);
@@ -132,7 +156,7 @@ export default async function storyRoutes(app: FastifyInstance) {
     const s = await loadStory(id, me(req).id);
     if (s.authorId === me(req).id) return { ok: true };
     const ins = await db.insert(schema.storyViews).values({ storyId: id, viewerId: me(req).id }).onConflictDoNothing().returning();
-    if (ins.length) await db.update(S).set({ viewCount: sql`${S.viewCount} + 1` }).where(eq(S.id, id));
+    if (ins.length) { await db.update(S).set({ viewCount: sql`${S.viewCount} + 1` }).where(eq(S.id, id)); notifyAvatar(s.authorId, [me(req).id]); }
     return { ok: true };
   });
   app.post("/stories/:id/react", { preHandler: requireVerified }, async (req) => {
@@ -188,6 +212,7 @@ export default async function storyRoutes(app: FastifyInstance) {
     if (!r.length) throw notFound();
     // الملف يُحذف من التخزين في الخلفية (القصص المنتهية لا تُحذف: الأرشيف والقصص المميزة)
     purgeLater([r[0].mediaId], "story_deleted");
+    notifyAvatar(r[0].authorId);
     return { ok: true };
   });
   app.get("/me/stories/archive", { preHandler: requireAuth }, async (req) => {

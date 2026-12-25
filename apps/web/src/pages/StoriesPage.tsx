@@ -90,7 +90,7 @@ function CloseFriends() {
           <div className="stack" style={{ marginTop: 12 }} data-testid="cf-list">
             {items.map((u) => (
               <div key={u.id} className="row card" style={{ gap: 10, padding: 10 }}>
-                <Avatar src={u.avatarUrl} name={u.displayName} size={40} />
+                <Avatar src={u.avatarUrl} name={u.displayName} size={40} userId={u.id} open={false} />
                 <span className="grow" style={{ minWidth: 0 }}><span className="row bold" style={{ gap: 4 }}><span className="ellipsis">{u.displayName}</span><Verified type={u.verifiedType} /></span><span className="faint xs"><bdi>@{u.username}</bdi></span></span>
                 <button className="btn btn-sm btn-ghost" onClick={() => remove(u)} aria-label={`${t("common.delete")} ${u.displayName}`} data-testid="cf-remove"><Icon name="x" size={16} /></button>
               </div>

@@ -41,7 +41,7 @@ export function PeoplePicker({ title, initial, single, onDone, onClose }: { titl
   );
   const row = (u: UserLite) => (
     <button key={u.id} type="button" role={single ? "option" : "checkbox"} aria-checked={single ? undefined : has(u.id)} className={`share-row${has(u.id) ? " on" : ""}`} onClick={() => toggle(u)}>
-      <Avatar src={u.avatarUrl} name={u.displayName} size={40} />
+      <Avatar src={u.avatarUrl} name={u.displayName} size={40} userId={u.id} open={false} />
       <span className="grow" style={{ minWidth: 0 }}>
         <span className="row bold" style={{ gap: 4 }}><span className="ellipsis">{u.displayName}</span><Verified type={u.verifiedType} /></span>
         <span className="faint xs ellipsis" style={{ display: "block" }}><bdi>@{u.username}</bdi></span>

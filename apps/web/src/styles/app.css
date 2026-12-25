@@ -987,3 +987,17 @@ a.mention { color: var(--violet, #a78bfa); font-weight: 600; }
 .draft-caret b { position: absolute; bottom: 100%; inset-inline-start: 0; font-size: 10px; line-height: 1; padding: 2px 4px; border-radius: 4px; background: var(--gold); color: #1b1300; white-space: nowrap; }
 .lock-screen { margin: auto; max-width: 320px; width: 100%; align-items: center; text-align: center; padding: 32px 16px; }
 .lock-screen .input { text-align: center; letter-spacing: .4em; font-size: 20px; }
+
+/* الصورة الشخصية الموحّدة: حلقة القصة المقسّمة، حلقة المباشر، النقطة الخضراء */
+.av { position: relative; display: inline-grid; place-items: center; flex: none; border-radius: 50%; }
+.av > .avatar:only-child { width: 100%; height: 100%; }
+.av-svg { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+.av-seg { transition: stroke .35s ease; }
+.av-action { cursor: pointer; }
+.av-action:focus-visible { outline: 2px solid var(--purple); outline-offset: 2px; }
+.av-live-pulse { position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--live, #FF2D55); animation: av-pulse 1.6s ease-out infinite; pointer-events: none; }
+@keyframes av-pulse { 0% { transform: scale(1); opacity: .7; } 100% { transform: scale(1.22); opacity: 0; } }
+.av-live-badge { position: absolute; bottom: -3px; left: 50%; transform: translateX(-50%); background: var(--live, #FF2D55); color: #fff; font-weight: 800; letter-spacing: .04em; line-height: 1; padding: 2px 5px; border-radius: 4px; border: 2px solid var(--bg); white-space: nowrap; pointer-events: none; text-transform: uppercase; }
+.av .online-dot { z-index: 1; }
+@media (prefers-reduced-motion: reduce) { .av-live-pulse { animation: none; opacity: .35; transform: scale(1.08); } }
+html[data-motion="reduced"] .av-live-pulse { animation: none; opacity: .35; transform: scale(1.08); }

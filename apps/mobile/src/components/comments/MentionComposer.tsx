@@ -55,7 +55,7 @@ export const MentionComposer = forwardRef<ComposerHandle, { onChange?: (v: strin
                   <Pressable key={u.id} testID="mention-option" onPress={() => pick(u)} accessibilityRole="button" accessibilityLabel={`${t("cm.mentionSearch")}: ${u.displayName}`}
                     style={({ pressed }) => ({ paddingHorizontal: S(1.5), paddingVertical: S(1), backgroundColor: pressed ? C.surface2 : undefined })}>
                     <Row gap={1}>
-                      <Avatar uri={u.avatarUrl} name={u.displayName} size={32} />
+                      <Avatar uri={u.avatarUrl} name={u.displayName} size={32} userId={u.id} open={false} />
                       <View style={{ flex: 1, minWidth: 0 }}>
                         <Row gap={0.5}><Txt variant="bold" numberOfLines={1} style={{ flexShrink: 1 }}>{u.displayName}</Txt><Verified type={u.verifiedType} size={13} /></Row>
                         <Txt variant="faint" numberOfLines={1}>@{u.username}</Txt>

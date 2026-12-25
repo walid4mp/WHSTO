@@ -77,7 +77,7 @@ export function ThreadSheet({ rootId, conversationId, members, me, onClose, onJu
   };
   const Line = ({ m, isRoot }: { m: M; isRoot?: boolean }) => (
     <Row testID={isRoot ? "thread-root" : "thread-reply"} gap={1} style={{ alignItems: "flex-start", paddingBottom: isRoot ? S(1) : 0, borderBottomWidth: isRoot ? 1 : 0, borderBottomColor: C.border }}>
-      <Avatar uri={members.find((u) => u.id === m.sender?.id)?.avatarUrl ?? m.sender?.avatarUrl} name={name(m.sender?.id)} size={32} />
+      <Avatar uri={members.find((u) => u.id === m.sender?.id)?.avatarUrl ?? m.sender?.avatarUrl} name={name(m.sender?.id)} size={32} userId={m.sender?.id} open={false} />
       <View style={{ flex: 1, minWidth: 0 }}>
         <Row style={{ justifyContent: "space-between" }}><Txt variant="small" style={{ fontFamily: FONT.semibold }}>{name(m.sender?.id)}</Txt><Txt variant="faint">{timeAgo(m.createdAt, t)}</Txt></Row>
         <Txt style={m.deleted ? { fontStyle: "italic", color: C.faint } : undefined}>{msgText(m, t)}</Txt>

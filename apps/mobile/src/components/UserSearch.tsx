@@ -20,7 +20,7 @@ export function UserSearch({ onPick, placeholder }: { onPick: (u: UserLite) => v
           ListEmptyComponent={q.trim().length >= 2 ? <Empty icon="search" title={t("explore.noResults")} /> : undefined}
           renderItem={({ item: u }) => (
             <Pressable onPress={() => onPick(u)} accessibilityRole="button" style={({ pressed }) => ({ padding: S(2), backgroundColor: pressed ? C.surface : "transparent" })}>
-              <Row gap={1.5}><Avatar uri={u.avatarUrl} name={u.displayName} size={44} /><View style={{ flex: 1 }}><Txt variant="bold">{u.displayName}</Txt><Txt variant="muted">@{u.username}</Txt></View></Row>
+              <Row gap={1.5}><Avatar uri={u.avatarUrl} name={u.displayName} size={44} userId={u.id} open={false} /><View style={{ flex: 1 }}><Txt variant="bold">{u.displayName}</Txt><Txt variant="muted">@{u.username}</Txt></View></Row>
             </Pressable>
           )} />
       )}

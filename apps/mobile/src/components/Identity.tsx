@@ -347,7 +347,7 @@ export function PeopleYouMayKnow({ limit = 12 }: { limit?: number }) {
                 <Pressable testID="pymk-hide" onPress={() => act(u.id, "hide")} hitSlop={10} accessibilityRole="button" accessibilityLabel={t("idn.sugg.hide")} style={{ position: "absolute", top: -S(1), end: 0 }}>
                   <Icon name="x" size={16} color={C.muted} />
                 </Pressable>
-                <Pressable onPress={() => router.push(`/u/${u.username}`)} accessibilityRole="button" accessibilityLabel={u.displayName}><Avatar uri={u.avatarUrl} name={u.displayName} size={64} /></Pressable>
+                <Pressable onPress={() => router.push(`/u/${u.username}`)} accessibilityRole="button" accessibilityLabel={u.displayName}><Avatar uri={u.avatarUrl} name={u.displayName} size={64} userId={u.id} /></Pressable>
                 <Row gap={0.5} style={{ maxWidth: "100%" }}><Txt variant="bold" numberOfLines={1} style={{ flexShrink: 1 }}>{u.displayName}</Txt><Verified type={u.verifiedType} /></Row>
                 <Txt variant="faint" numberOfLines={1} style={{ writingDirection: "ltr" }}>@{u.username}</Txt>
                 {u.country && <Txt variant="small" numberOfLines={1} testID="pymk-country">{flag(u.country)} {u.countryName}</Txt>}

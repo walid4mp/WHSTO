@@ -10,10 +10,12 @@ import { AppError, badRequest, conflict, forbidden, notFound } from "../lib/erro
 import { areFriends, isBlockedEither, isFollowing, pair, userCard } from "../lib/social.js";
 import { notify } from "../lib/notify.js";
 import { decodeCursor, encodeCursor, pageQuery } from "../lib/pagination.js";
-import { isOnline } from "../lib/realtime.js";
+import { isPresent } from "../lib/realtime.js";
+import { presenceFor } from "../lib/presence.js";
 import { publicMediaUrl } from "../lib/storage.js";
 import { BG_KINDS, BG_PRESETS, activePerks, effectiveDecor, summarize, tierAllowed } from "../lib/profile-perks.js";
 import type { ProfileBg } from "../db/schema.js";
+import { notifyAvatar } from "../lib/avatarWatch.js";
 
 const U = schema.users, F = schema.follows, FR = schema.friendships;
 
@@ -53,6 +55,8 @@ async function profileView(u: typeof U.$inferSelect, viewerId: string | null) {
   // الزينة المتحركة تُعرض فقط ما دامت صلاحية المدير فعّالة (حتى قبل أن تزيلها المهمة الدورية)
   const perkSum = summarize(await activePerks(u.id));
   const decor = effectiveDecor(u, perkSum);
+  // الحالة كما يحق للمشاهد رؤيتها (الخصوصية، الحظر، إعداد الإدارة)؛ صاحب الحساب يرى حالته
+  const pres = viewerId && !own ? (await presenceFor(viewerId, [u.id])).get(u.id) : null;
   return {
     id: u.id, username: u.username, displayName: u.displayName, bio: u.bio, avatarUrl: u.avatarUrl, coverUrl: u.coverUrl,
     avatarAnimUrl: decor.avatarAnimUrl, profileBg: decor.profileBg, location: u.location,
@@ -60,8 +64,8 @@ async function profileView(u: typeof U.$inferSelect, viewerId: string | null) {
     ...(own ? { showProfileViews: u.showProfileViews, perks: perkSum } : {}),
     website: u.website, verifiedType: u.verifiedType, isVip: u.isVip, isPrivate: u.isPrivate, level: u.level, xp: u.xp,
     followerCount: u.followerCount + (u.followerBoost ?? 0), followingCount: u.followingCount, postCount: u.postCount, createdAt: u.createdAt,
-    online: settings?.showOnline !== false ? isOnline(u.id) : null,
-    lastSeenAt: settings?.showLastSeen !== false ? u.lastSeenAt : null,
+    online: pres ? pres.online : settings?.showOnline !== false ? isPresent(u.id) : null,
+    lastSeenAt: pres ? pres.lastSeenAt : settings?.showLastSeen !== false ? u.lastSeenAt : null,
     relationship: partner ? { partner, since: love!.since } : null,
     canSeeContent, ...rel, isSelf: own,
   };
@@ -236,6 +240,8 @@ export default async function userRoutes(app: FastifyInstance) {
     if (presenceMinutes !== undefined) patch.presenceUntil = presenceMinutes ? new Date(Date.now() + presenceMinutes * 60_000) : null;
     if (rest.presenceStatus === "auto" && !rest.presenceText) { patch.presenceUntil = null; }
     const [s] = await db.update(schema.userSettings).set({ ...patch, updatedAt: new Date() }).where(eq(schema.userSettings.userId, me(req).id)).returning();
+    // إخفاء «متصل الآن» أو إظهاره يصل فوراً لمن يعرض صورتك
+    if ("showOnline" in patch) notifyAvatar(me(req).id);
     return { settings: publicSettings(s) };
   });
 
@@ -310,11 +316,13 @@ export default async function userRoutes(app: FastifyInstance) {
     const [a, b] = pair(uid, id);
     await db.delete(FR).where(and(eq(FR.userA, a), eq(FR.userB, b)));
     await db.delete(schema.closeFriends).where(or(and(eq(schema.closeFriends.userId, uid), eq(schema.closeFriends.friendId, id)), and(eq(schema.closeFriends.userId, id), eq(schema.closeFriends.friendId, uid))));
+    notifyAvatar(id, [uid]); notifyAvatar(uid, [id]);
     return { ok: true };
   });
   app.delete("/users/:id/block", { preHandler: requireAuth }, async (req) => {
     const { id } = parse(idParam, req.params);
     await db.delete(schema.blocks).where(and(eq(schema.blocks.blockerId, me(req).id), eq(schema.blocks.blockedId, id)));
+    notifyAvatar(id, [me(req).id]); notifyAvatar(me(req).id, [id]);
     return { ok: true };
   });
   app.get("/me/blocks", { preHandler: requireAuth }, async (req) => {
@@ -374,7 +382,8 @@ export default async function userRoutes(app: FastifyInstance) {
       .innerJoin(U, sql`${U.id} = CASE WHEN ${FR.userA} = ${uid} THEN ${FR.userB} ELSE ${FR.userA} END`)
       .where(and(or(eq(FR.userA, uid), eq(FR.userB, uid)), eq(FR.status, "accepted"), ne(U.status, "deleted")))
       .orderBy(U.displayName).limit(2000);
-    return { items: rows.map(({ birthDate, ...r }) => ({ ...r, online: isOnline(r.id) })) };
+    const pres = await presenceFor(uid, rows.map((r) => r.id));
+    return { items: rows.map(({ birthDate, lastSeenAt, ...r }) => ({ ...r, online: pres.get(r.id)?.online ?? null, lastSeenAt: pres.get(r.id)?.lastSeenAt ?? null })) };
   });
   app.get("/friends/requests", { preHandler: requireAuth }, async (req) => {
     const uid = me(req).id;

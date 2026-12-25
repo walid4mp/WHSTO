@@ -205,7 +205,7 @@ const Reel = memo(function Reel({ post, index, active, near, muted, visible, onT
           <div className="reel-info">
             <div className="reel-author">
               <Link to={`/u/${a.username}`} className="reel-author-link">
-                <Avatar src={a.avatarUrl} name={a.displayName} size={38} />
+                <Avatar src={a.avatarUrl} name={a.displayName} size={38} userId={a.id} />
                 <span className="reel-name ellipsis">{a.displayName}</span>
                 <Verified type={a.verifiedType} />
               </Link>

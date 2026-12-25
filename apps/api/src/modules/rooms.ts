@@ -18,6 +18,7 @@ import { adminAudit } from "../lib/audit.js";
 import { createTurnSession } from "./games.js";
 import { rtcCallEvent } from "./calls.js";
 import { rtcLiveEvent } from "./live.js";
+import { syncRoomSpeakers } from "../lib/avatarWatch.js";
 
 /**
  * الغرف الصوتية الجماعية.
@@ -132,6 +133,7 @@ async function detailFor(r: Room, uid: string | null, adminRole: string | null) 
 async function pushUpdate(roomId: string) {
   const [r] = await db.select().from(VR).where(eq(VR.id, roomId));
   if (r) emitToRoom(`voice:${roomId}`, "voice:update", await snapshot(r));
+  void syncRoomSpeakers(roomId).catch(() => {});
 }
 
 /** يطابق صلاحية النشر في LiveKit مع حالة المقعد والكتم */
@@ -181,6 +183,7 @@ export async function closeRoom(roomId: string, reason: string) {
   if (!upd.length) return false;
   await db.update(VM).set({ leftAt: new Date(), seat: null, handRaisedAt: null }).where(and(eq(VM.roomId, roomId), isNotNull(VM.joinedAt), isNull(VM.leftAt)));
   emitToRoom(`voice:${roomId}`, "voice:closed", { roomId, reason });
+  void syncRoomSpeakers(roomId).catch(() => {});
   await rtcDeleteRoom(upd[0].roomName);
   return true;
 }

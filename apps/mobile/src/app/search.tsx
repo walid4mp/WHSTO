@@ -15,7 +15,7 @@ function UserRow({ u, sub }: { u: UserLite; sub?: string }) {
     <Pressable onPress={() => router.push(`/u/${u.username}`)} accessibilityRole="button" accessibilityLabel={u.displayName}
       style={({ pressed }) => ({ paddingHorizontal: S(2), paddingVertical: S(1.25), backgroundColor: pressed ? C.surface : "transparent" })}>
       <Row gap={1.5}>
-        <Avatar uri={u.avatarUrl} name={u.displayName} size={44} />
+        <Avatar uri={u.avatarUrl} name={u.displayName} size={44} userId={u.id} />
         <View style={{ flex: 1 }}>
           <Row gap={0.5}><Txt variant="bold" numberOfLines={1} style={{ flexShrink: 1 }}>{u.displayName}</Txt><Verified type={u.verifiedType} /></Row>
           <Txt variant="muted" numberOfLines={1}>{sub ?? `@${u.username}`}</Txt>

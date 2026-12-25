@@ -111,7 +111,7 @@ export function ProfileView({ username, header }: { username: string; header?: R
         <Row style={{ alignItems: "flex-end", justifyContent: "space-between" }}>
           <Appear kind="zoom">
             <View style={{ borderRadius: 60, padding: 3, backgroundColor: C.bg, ...glow(p.isVip ? C.gold : C.purple, 18, 0.5) }}>
-              {p.avatarAnimUrl ? <AnimatedAvatar anim={p.avatarAnimUrl} still={p.avatarUrl} size={96} running={focused} /> : <Avatar uri={p.avatarUrl} name={p.displayName} size={96} ring={p.isVip ? "vip" : undefined} online={p.online === true} />}
+              {p.avatarAnimUrl ? <AnimatedAvatar anim={p.avatarAnimUrl} still={p.avatarUrl} size={96} running={focused} /> : <Avatar uri={p.avatarUrl} name={p.displayName} size={96} ring={p.isVip ? "vip" : undefined} online={p.online === true} userId={p.id} />}
             </View>
           </Appear>
           {self && <Button small kind="secondary" icon="edit" title={t("profile.editProfile")} onPress={() => router.push("/edit-profile")} />}

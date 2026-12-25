@@ -12,7 +12,7 @@ import { Icon } from "../components/Icon";
 import { C, S } from "../lib/theme";
 import { notificationHref } from "../lib/links";
 
-type N = { id: string; type: string; actor: { username: string; displayName: string; avatarUrl: string | null } | null; entityType: string | null; entityId: string | null; readAt: string | null; createdAt: string };
+type N = { id: string; type: string; actor: { id: string; username: string; displayName: string; avatarUrl: string | null } | null; entityType: string | null; entityId: string | null; readAt: string | null; createdAt: string };
 const target = (n: N): Href | null => notificationHref(n);
 
 export default function Notifications() {
@@ -44,7 +44,7 @@ export default function Notifications() {
               <Appear index={index}>
               <Pressy disabled={!to} onPress={() => to && router.push(to)} accessibilityRole={to ? "link" : "text"} scaleTo={0.98}
                 style={{ flexDirection: "row", alignItems: "center", gap: S(1.5), padding: S(1.5), borderRadius: 12, backgroundColor: n.readAt ? C.surface : C.purple + "1A" }}>
-                {n.actor ? <Avatar uri={n.actor.avatarUrl} name={n.actor.displayName} size={44} /> : <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: C.surface2, alignItems: "center", justifyContent: "center" }}><Icon name="bell" color={C.muted} /></View>}
+                {n.actor ? <Avatar uri={n.actor.avatarUrl} name={n.actor.displayName} size={44} userId={n.actor.id} /> : <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: C.surface2, alignItems: "center", justifyContent: "center" }}><Icon name="bell" color={C.muted} /></View>}
                 <View style={{ flex: 1 }}>
                   <Txt>{n.actor ? <Txt variant="bold">{n.actor.displayName} </Txt> : null}<Txt variant="muted">{label(n)}</Txt></Txt>
                   <Txt variant="faint">{timeAgo(n.createdAt, t)}</Txt>

@@ -198,7 +198,7 @@ const Reel = memo(function Reel({ post, h, active, near, muted, topInset, onTogg
         <View style={{ flex: 1, gap: S(1), minWidth: 0 }} pointerEvents="box-none">
           <View style={{ flexDirection: "row", alignItems: "center", gap: S(1) }}>
             <Pressable onPress={() => a.username && router.push(`/u/${a.username}`)} accessibilityRole="link" accessibilityLabel={a.displayName} style={{ flexDirection: "row", alignItems: "center", gap: S(1), flexShrink: 1 }}>
-              <Avatar uri={a.avatarUrl} name={a.displayName} size={38} />
+              <Avatar uri={a.avatarUrl} name={a.displayName} size={38} userId={a.id} />
               <Text style={[styles.name, shadow]} numberOfLines={1}>{a.displayName}</Text>
               <Verified type={a.verifiedType} size={15} />
             </Pressable>

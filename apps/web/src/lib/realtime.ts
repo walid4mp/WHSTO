@@ -5,6 +5,24 @@ let socket: Socket | null = null;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let failures = 0;
 
+/**
+ * الحضور الظاهر (النقطة الخضراء): التبويب المرئي يعني «متصل». إخفاء التبويب لا يُبلَّغ إلا بعد دقيقة
+ * حتى لا يختفي المستخدم بمجرد التنقل بين التبويبات؛ العودة تُبلَّغ فوراً.
+ */
+const HIDDEN_AFTER_MS = 60_000;
+const visible = () => typeof document === "undefined" || document.visibilityState !== "hidden";
+let hideTimer: ReturnType<typeof setTimeout> | null = null;
+let watching = false;
+function watchVisibility() {
+  if (watching || typeof document === "undefined") return;
+  watching = true;
+  document.addEventListener("visibilitychange", () => {
+    if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+    if (visible()) socket?.emit("app:state", { active: true });
+    else hideTimer = setTimeout(() => { hideTimer = null; if (!visible()) socket?.emit("app:state", { active: false }); }, HIDDEN_AFTER_MS);
+  });
+}
+
 /** اتصال Socket.IO واحد للتطبيق؛ كل محاولة اتصال تأخذ رمز وصول صالحاً */
 export function getSocket(): Socket | null {
   if (!tokens.access) return null;
@@ -13,9 +31,10 @@ export function getSocket(): Socket | null {
     path: "/realtime",
     transports: ["websocket", "polling"],
     // بعد غياب طويل يكون الرمز منتهياً: نجدده قبل المصافحة بدل أن يرفضها الخادم
-    auth: (cb) => { ensureAccess().catch(() => "transient").finally(() => cb({ token: tokens.access ?? "" })); },
+    auth: (cb) => { ensureAccess().catch(() => "transient").finally(() => cb({ token: tokens.access ?? "", active: visible() })); },
   });
   s.on("connect", () => { failures = 0; });
+  watchVisibility();
   s.on("connect_error", (err) => {
     // إن رفض الخادم المصافحة يتوقف الاتصال التلقائي (active = false): نجدد الرمز ونعيد المحاولة بتباعد متزايد
     if (s.active || socket !== s || retryTimer) return;

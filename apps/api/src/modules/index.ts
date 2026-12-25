@@ -27,4 +27,5 @@ import locations from "./locations.js";
 import chatTools from "./chatTools.js";
 import chatPrivate from "./chatPrivate.js";
 import chatAi from "./chatAi.js";
-export const modules = [auth, media, users, posts, notifications, stories, messages, love, calls, economy, live, verification, ai, communities, games, ads, creator, admin, site, rooms, gameRooms, matchmaking, discovery, adminIdentity, social, locations, chatTools, chatPrivate, chatAi];
+import avatars from "./avatars.js";
+export const modules = [auth, media, users, posts, notifications, stories, messages, love, calls, economy, live, verification, ai, communities, games, ads, creator, admin, site, rooms, gameRooms, matchmaking, discovery, adminIdentity, social, locations, chatTools, chatPrivate, chatAi, avatars];

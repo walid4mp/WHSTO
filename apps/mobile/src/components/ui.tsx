@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useId, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Animated, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, useWindowDimensions, type PressableProps, type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewProps, type ViewStyle } from "react-native";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
@@ -8,7 +8,10 @@ import { useI18n } from "../lib/i18n";
 import { errorText } from "../lib/errors";
 import { abs } from "../lib/api";
 import { Icon } from "./Icon";
-import { Appear, Pressy, Shimmer, Spin, Spinner } from "./motion";
+import { Appear, LivePulse, Pressy, Shimmer, Spin, Spinner } from "./motion";
+import Svg, { Circle, Defs, LinearGradient as SvgLinear, Stop } from "react-native-svg";
+import { router } from "expo-router";
+import { useAvatarStatus, type AvatarStatus as AvatarStatusT } from "../lib/avatarStatus";
 import { useMotion } from "../lib/motion";
 
 /* ───────────── النصوص ───────────── */
@@ -97,13 +100,94 @@ export function Field({ label, error, hint, style, icon, right, multiline, ...p 
 }
 
 /* ───────────── الصور الشخصية والشارات ───────────── */
-export function Avatar({ uri, name, size = 40, ring, online }: { uri?: string | null; name?: string | null; size?: number; ring?: "story" | "seen" | "live" | "vip"; online?: boolean }) {
+/**
+ * الصورة الشخصية الموحّدة (WHSTOAvatar)، مطابقة للموقع. مع userId تعرض الحالة الحقيقية من المخزن المشترك (lib/avatarStatus):
+ *  - حلقة القصة: مقطع لكل قصة نشطة، الملوّن لم يُشاهَد والرمادي شوهد؛ لا حلقة دون قصة.
+ *  - حلقة «مباشر» حمراء نابضة مع شارة عندما يبث أو يتحدث في غرفة صوتية.
+ *  - النقطة الخضراء للمتصل الآن (بحسب خصوصيته وما لم يكن بينكما حظر).
+ * المباشر هو الحلقة الخارجية والقصة داخلية معه، والنقطة تبقى دائماً (تنتقل للأعلى مع شارة المباشر).
+ * الضغط يفتح البث أولاً ثم القصة؛ دونهما يمر الضغط إلى العنصر الأب كما كان.
+ * من دون userId يبقى السلوك القديم كما هو تماماً (ring وonline يدويان).
+ */
+export function Avatar(props: { uri?: string | null; name?: string | null; size?: number; ring?: "story" | "seen" | "live" | "vip"; online?: boolean;
+  userId?: string | null; showOnline?: boolean; showStory?: boolean; showLive?: boolean; open?: boolean;
+  status?: Partial<Pick<AvatarStatusT, "story" | "live" | "online">> }) {
+  return props.userId ? <StatusAvatar {...props} userId={props.userId} /> : <PlainAvatar {...props} />;
+}
+
+function AvatarImage({ uri, name, size }: { uri?: string | null; name?: string | null; size: number }) {
   const initials = (name ?? "?").trim().slice(0, 1).toUpperCase();
   // صورة لم تعد متاحة (حُذف ملفها أو تعذّر تحميلها): تظهر الأحرف الأولى بدل دائرة فارغة
   const [failed, setFailed] = useState<string | null>(null);
-  const inner = uri && failed !== uri
+  return uri && failed !== uri
     ? <Image source={{ uri: abs(uri) }} onError={() => setFailed(uri)} style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: C.surface2 }} contentFit="cover" transition={150} accessibilityIgnoresInvertColors />
     : <Gradient colors={G.brand} style={{ width: size, height: size, borderRadius: size / 2, alignItems: "center", justifyContent: "center" }}><Text style={{ color: "#fff", fontFamily: FONT.bold, fontSize: size * 0.4 }}>{initials}</Text></Gradient>;
+}
+
+const LIVE_RED = "#FF2D55";
+const SEEN_GREY = "#8A8F98";
+function StatusAvatar({ uri, name, size = 40, online, ring, userId, showOnline = true, showStory = true, showLive = true, open = true, status: given }: Parameters<typeof Avatar>[0] & { userId: string }) {
+  const { t } = useI18n();
+  const gid = useId().replace(/[^a-zA-Z0-9]/g, "");
+  const fromStore = useAvatarStatus(userId);
+  const st = fromStore ?? (given ? { userId, online: given.online ?? null, story: given.story ?? null, live: given.live ?? null } : undefined);
+  const isOnline = showOnline && (st ? st.online === true : !!online);
+  const live = showLive ? st?.live ?? null : null;
+  const story = showStory ? st?.story ?? (ring === "story" ? { total: 1, unseen: 1 } : ring === "seen" ? { total: 1, unseen: 0 } : null) : null;
+  const small = size < 30;
+  const sw = Math.max(1.5, Math.min(3.5, size * 0.055)), gap = Math.max(1, size * 0.03);
+  const liveRing = !!live, storyRing = !!story && !(liveRing && small);
+  const rings = (liveRing ? 1 : 0) + (storyRing ? 1 : 0);
+  const inset = rings * (sw + gap);
+  const c = size / 2, rLive = c - sw / 2, rStory = liveRing ? rLive - sw - gap : c - sw / 2;
+  const badge = liveRing && size >= 36;
+  const segs = story ? Math.min(story.total, 12) : 0;
+  const seenSegs = story ? Math.round((segs * (story.total - story.unseen)) / Math.max(1, story.total)) : 0;
+  const circ = 2 * Math.PI * rStory, gapLen = segs > 1 ? Math.min(circ / Math.max(1, segs) / 3, sw * 1.6) : 0, segLen = segs ? circ / segs - gapLen : 0;
+  const actionable = open && (!!live || !!story);
+  const dot = Math.max(9, size * 0.24);
+  const go = () => {
+    if (live) router.push((live.kind === "video" ? `/live/${live.id}` : `/rooms/${live.id}`) as never);
+    else router.push(`/story/${userId}` as never);
+  };
+  const data = { user: userId, online: isOnline ? "1" : "0", story: story ? (story.unseen ? "unseen" : "seen") : "none", storyTotal: String(story?.total ?? 0), storyUnseen: String(story?.unseen ?? 0), live: live?.kind ?? "none" };
+  const body = (
+    <>
+      {rings > 0 && (
+        <Svg width={size} height={size} style={StyleSheet.absoluteFill} pointerEvents="none">
+          <Defs><SvgLinear id={`g${gid}`} x1="0" y1="1" x2="1" y2="0"><Stop offset="0" stopColor="#FFB547" /><Stop offset="0.5" stopColor="#FF3D8B" /><Stop offset="1" stopColor="#8B5CF6" /></SvgLinear></Defs>
+          {liveRing && <Circle cx={c} cy={c} r={rLive} fill="none" stroke={LIVE_RED} strokeWidth={sw} />}
+          {storyRing && Array.from({ length: segs }, (_, i) => (
+            <Circle key={i} cx={c} cy={c} r={rStory} fill="none" strokeWidth={sw} strokeLinecap={segs > 1 ? "round" : "butt"}
+              stroke={i < seenSegs ? SEEN_GREY : `url(#g${gid})`} strokeDasharray={`${segLen} ${circ - segLen}`} strokeDashoffset={-(i * (circ / segs)) + circ / 4 - gapLen / 2} />
+          ))}
+        </Svg>
+      )}
+      {liveRing && <LivePulse color={LIVE_RED} width={sw} />}
+      <View style={{ position: "absolute", top: inset, left: inset }}><AvatarImage uri={uri} name={name} size={size - inset * 2} /></View>
+      {badge && (
+        <View pointerEvents="none" style={{ position: "absolute", bottom: -3, left: 0, right: 0, alignItems: "center" }} testID="avatar-live-badge">
+          <View style={{ backgroundColor: LIVE_RED, borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1, borderWidth: 2, borderColor: C.bg }}>
+            <Text style={{ color: "#fff", fontFamily: FONT.bold, fontSize: Math.max(8, Math.min(11, size * 0.17)), letterSpacing: 0.4 }}>{t("avatarStatus.live")}</Text>
+          </View>
+        </View>
+      )}
+      {isOnline && <View pointerEvents="none" testID="avatar-online" style={{ position: "absolute", ...(badge ? { top: size * 0.04 } : { bottom: size * 0.04 }), end: size * 0.04, width: dot, height: dot, borderRadius: 99, backgroundColor: C.success, borderWidth: 2, borderColor: C.bg }} />}
+    </>
+  );
+  // بلا قصة ولا بث: تبقى زخرفة VIP اليدوية كما كانت (مع النقطة الخضراء الحقيقية)
+  if (!rings && ring === "vip") return <View testID="avatar" {...({ dataSet: data } as object)}><PlainAvatar uri={uri} name={name} size={size} ring="vip" online={isOnline} /></View>;
+  const box = { width: size, height: size };
+  const label = live ? (live.kind === "video" ? t("avatarStatus.openLive") : t("avatarStatus.openRoom")) : story ? t("avatarStatus.openStory") : undefined;
+  // dataSet: سمات data-* على نسخة الويب (للاختبارات)، ولا أثر لها على أندرويد
+  const ds = { dataSet: data } as object;
+  return actionable
+    ? <Pressable onPress={go} hitSlop={4} accessibilityRole="button" accessibilityLabel={`${name ?? ""} · ${label}`} testID="avatar" {...ds} style={box}>{body}</Pressable>
+    : <View testID="avatar" {...ds} style={box}>{body}</View>;
+}
+
+function PlainAvatar({ uri, name, size = 40, ring, online }: Parameters<typeof Avatar>[0]) {
+  const inner = <AvatarImage uri={uri} name={name} size={size} />;
   const dot = online ? <View style={{ position: "absolute", bottom: 0, end: 0, width: Math.max(10, size * 0.26), height: Math.max(10, size * 0.26), borderRadius: 99, backgroundColor: C.success, borderWidth: 2, borderColor: C.bg }} /> : null;
   if (!ring) return <View>{inner}{dot}</View>;
   const pad = size > 48 ? 3 : 2;

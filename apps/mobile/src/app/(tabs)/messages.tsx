@@ -71,7 +71,7 @@ export default function Messages() {
               <Appear index={index}>
               <Pressy testID="conv-item" onPress={() => router.push(`/chat/${c.id}`)} onLongPress={() => setMenuFor(c)} accessibilityRole="button" accessibilityHint={t("chat.chatOptions")} scaleTo={0.985} pressedBg={[hexA(C.surface, 0), C.surface]} style={{ paddingHorizontal: S(2), paddingVertical: S(1.5) }}>
                 <Row gap={1.5}>
-                  <Avatar uri={c.avatarUrl ?? c.members[0]?.avatarUrl} name={convName(c)} size={52} online={c.members[0]?.online} />
+                  <Avatar uri={c.avatarUrl ?? c.members[0]?.avatarUrl} name={convName(c)} size={52} online={c.members[0]?.online} userId={c.type === "direct" ? c.members[0]?.id : null} />
                   <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
                     <Row style={{ justifyContent: "space-between" }}>
                       <Txt variant="bold" numberOfLines={1} style={{ flex: 1 }}>{convName(c)}</Txt>

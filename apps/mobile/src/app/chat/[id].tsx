@@ -544,7 +544,7 @@ export default function Chat() {
       <Row style={{ paddingHorizontal: S(1), height: 60, borderBottomWidth: 1, borderBottomColor: C.border }} gap={0.5}>
         <IconButton name="arrow" label={t("common.back")} onPress={() => router.back()} />
         {c && <Pressable style={{ flex: 1, minWidth: 0 }} onPress={() => others.length === 1 && router.push(`/u/${others[0].username}`)}>
-          <Row><Avatar uri={c.avatarUrl ?? others[0]?.avatarUrl} name={title} size={40} online={others.length === 1 ? !!peer?.online : others[0]?.online} /><View style={{ flex: 1, minWidth: 0 }}><Txt variant="bold" numberOfLines={1}>{title}</Txt><Txt testID="chat-status" variant="faint" numberOfLines={1} style={typing ? { color: C.gold } : undefined}>{status}</Txt></View></Row>
+          <Row><Avatar uri={c.avatarUrl ?? others[0]?.avatarUrl} name={title} size={40} online={others.length === 1 ? !!peer?.online : others[0]?.online} userId={c.type === "direct" ? others[0]?.id : null} /><View style={{ flex: 1, minWidth: 0 }}><Txt variant="bold" numberOfLines={1}>{title}</Txt><Txt testID="chat-status" variant="faint" numberOfLines={1} style={typing ? { color: C.gold } : undefined}>{status}</Txt></View></Row>
         </Pressable>}
         {c && others.length > 0 && <>
           {anyLive && <IconButton testID="live-map-btn" name="location" size={20} color={C.blue} label={t("loc.map")} onPress={() => setMapOpen(true)} />}

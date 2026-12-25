@@ -327,7 +327,7 @@ export function PeopleYouMayKnow({ limit = 12, withScope = true }: { limit?: num
           {d.items.filter((x) => state[x.id] !== "hidden").map((u) => (
             <div key={u.id} className="card stack-1" style={{ alignItems: "center", textAlign: "center", padding: "14px 8px 10px", position: "relative", minWidth: 0 }} data-testid="pymk-card">
               <button type="button" className="icon-btn" aria-label={t("idn.sugg.hide")} title={t("idn.sugg.hide")} onClick={() => act(u.id, "hide")} data-testid="pymk-hide" style={{ position: "absolute", insetInlineEnd: 6, top: 6 }}><Icon name="x" size={16} /></button>
-              <Link to={`/u/${u.username}`}><Avatar src={u.avatarUrl} name={u.displayName} size={64} /></Link>
+              <Link to={`/u/${u.username}`}><Avatar src={u.avatarUrl} name={u.displayName} size={64} userId={u.id} /></Link>
               <Link to={`/u/${u.username}`} className="small ellipsis" style={{ fontWeight: 700, maxWidth: "100%" }}>{u.displayName} <Verified type={u.verifiedType} /></Link>
               <span className="xs muted ellipsis" dir="ltr" style={{ maxWidth: "100%" }}>@{u.username}</span>
               {u.country && <span className="xs" data-testid="pymk-country">{flag(u.country)} {u.countryName}</span>}

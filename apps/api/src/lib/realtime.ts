@@ -8,6 +8,14 @@ type Handler = (socket: import("socket.io").Socket, userId: string) => void;
 const connectionHandlers: Handler[] = [];
 export const onSocket = (h: Handler) => connectionHandlers.push(h);
 const online = new Map<string, number>();
+/**
+ * الحضور الظاهر للآخرين (النقطة الخضراء): جهاز واحد على الأقل متصل **وفي المقدمة**.
+ * التحول إلى «غير متصل» يُعلن بعد مهلة قصيرة (PRESENCE_GRACE_MS) فلا يومض عند تبديل التطبيقات أو انقطاع لحظي،
+ * والعودة خلال المهلة لا تُعلن شيئاً. انقطاع الشبكة يُكتشف بنبضات Socket.IO (ping/pong).
+ */
+const activeSockets = new Map<string, number>();
+const shown = new Set<string>();
+const absentTimers = new Map<string, ReturnType<typeof setTimeout>>();
 type PresenceHook = (userId: string, online: boolean) => void;
 const presenceHooks: PresenceHook[] = [];
 /** يُستدعى عند تحول المستخدم من غير متصل إلى متصل أو العكس (أول جهاز / آخر جهاز) */
@@ -22,8 +30,33 @@ async function touchLastSeen(uid: string) {
   } catch { /* غير حرج */ }
 }
 
+function becomePresent(uid: string) {
+  const t = absentTimers.get(uid);
+  if (t) { clearTimeout(t); absentTimers.delete(uid); }
+  if (!shown.has(uid)) { shown.add(uid); void touchLastSeen(uid); firePresence(uid, true); }
+}
+function scheduleAbsent(uid: string) {
+  if (absentTimers.has(uid) || !shown.has(uid)) return;
+  const tm = setTimeout(() => {
+    absentTimers.delete(uid);
+    if (activeSockets.has(uid) || !shown.has(uid)) return;
+    shown.delete(uid); void touchLastSeen(uid); firePresence(uid, false);
+  }, config.PRESENCE_GRACE_MS);
+  tm.unref?.();
+  absentTimers.set(uid, tm);
+}
+/** يُحسب كل اتصال مرة واحدة فقط في عداد المقدمة */
+function setActive(socket: import("socket.io").Socket, uid: string, active: boolean) {
+  if ((socket.data.counted === true) === active) return;
+  socket.data.counted = active;
+  const n = (activeSockets.get(uid) ?? 0) + (active ? 1 : -1);
+  if (n > 0) { activeSockets.set(uid, n); if (active) becomePresent(uid); }
+  else { activeSockets.delete(uid); scheduleAbsent(uid); }
+}
+
 export function initRealtime(server: HttpServer) {
-  io = new Server(server, { cors: { origin: config.WEB_ORIGINS.split(","), credentials: true }, path: "/realtime" });
+  // نبضات أقصر من الافتراضي: الاتصال الميت يُكتشف خلال ~35 ثانية بدل ~45
+  io = new Server(server, { cors: { origin: config.WEB_ORIGINS.split(","), credentials: true }, path: "/realtime", pingInterval: 20_000, pingTimeout: 15_000 });
   io.use(async (socket, next) => {
     try {
       const token = (socket.handshake.auth?.token as string) ?? "";
@@ -36,27 +69,30 @@ export function initRealtime(server: HttpServer) {
   io.on("connection", (socket) => {
     const uid = socket.data.userId as string;
     socket.join(`user:${uid}`);
-    const first = !online.has(uid);
     online.set(uid, (online.get(uid) ?? 0) + 1);
     // حالة التطبيق في هذا الجهاز: في المقدمة أو الخلفية، والمحادثة المفتوحة الآن (لتقرير إرسال إشعار الهاتف)
     socket.data.active = socket.handshake.auth?.active !== false;
     socket.data.focus = null as string | null;
-    socket.on("app:state", (p: { active?: boolean }) => { socket.data.active = p?.active !== false; if (!socket.data.active) socket.data.focus = null; });
+    socket.on("app:state", (p: { active?: boolean }) => { socket.data.active = p?.active !== false; if (!socket.data.active) socket.data.focus = null; setActive(socket, uid, socket.data.active); });
     socket.on("conv:focus", (p: { conversationId?: string | null }) => {
       const c = p?.conversationId;
       socket.data.focus = typeof c === "string" && /^[0-9a-f-]{36}$/i.test(c) ? c : null;
     });
-    if (first) { void touchLastSeen(uid); firePresence(uid, true); }
+    setActive(socket, uid, socket.data.active);
     socket.on("disconnect", () => {
       const n = (online.get(uid) ?? 1) - 1;
-      if (n <= 0) { online.delete(uid); void touchLastSeen(uid); firePresence(uid, false); } else online.set(uid, n);
+      if (n <= 0) online.delete(uid); else online.set(uid, n);
+      setActive(socket, uid, false);
     });
     for (const h of connectionHandlers) h(socket, uid);
   });
   return io;
 }
 export const getIo = () => io;
+/** متصل بأي جهاز (حتى في الخلفية): لقرارات الإشعارات والتسليم، لا للعرض */
 export const isOnline = (uid: string) => online.has(uid);
+/** الحضور الظاهر للآخرين (في المقدمة، مع مهلة الخروج) */
+export const isPresent = (uid: string) => shown.has(uid);
 export const onlineCount = () => online.size;
 async function userSockets(uid: string) { return io ? io.in(`user:${uid}`).fetchSockets() : []; }
 /** هل التطبيق مفتوح في المقدمة على أحد أجهزة المستخدم؟ */

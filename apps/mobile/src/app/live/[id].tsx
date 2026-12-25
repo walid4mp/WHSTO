@@ -3,7 +3,7 @@ import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text
 import { Image } from "expo-image";
 import { router, useLocalSearchParams, usePreventRemove } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useKeepAwake } from "expo-keep-awake";
+import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { fmtNum } from "@whsto/i18n";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
@@ -33,7 +33,11 @@ const GLASS = "rgba(0,0,0,0.45)";
  * ويعلّق ويعجب ويرسل الهدايا، والضيف المدعو ينشر صوته وصورته. نفس سلوك الويب وأحداث Socket.IO نفسها.
  */
 export default function LiveScreen() {
-  useKeepAwake();
+  // الشاشة تبقى مضاءة أثناء البث. الإلغاء قد يسبق التفعيل عند الخروج السريع (على الويب يرمي خطأ): نتجاهله كما في المكالمات
+  useEffect(() => {
+    activateKeepAwakeAsync("whsto-live").catch(() => {});
+    return () => { deactivateKeepAwake("whsto-live").catch(() => {}); };
+  }, []);
   // البث يبقى متصلاً حين ينتقل التطبيق إلى الخلفية
   useEffect(() => holdSocket(), []);
   const { id } = useLocalSearchParams<{ id: string }>();

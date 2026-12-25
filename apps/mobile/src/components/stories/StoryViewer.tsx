@@ -256,7 +256,7 @@ export function StoryViewer({ groups: initial, start, startStory, onClose, onCha
           ))}
         </Row>
         <Row style={{ marginTop: S(1.5) }}>
-          <Pressable onPress={() => { close(); router.push(`/u/${g.author.username}`); }} accessibilityRole="link"><Avatar uri={g.author.avatarUrl} name={g.author.displayName} size={36} /></Pressable>
+          <Pressable onPress={() => { close(); router.push(`/u/${g.author.username}`); }} accessibilityRole="link"><Avatar uri={g.author.avatarUrl} name={g.author.displayName} size={36} userId={g.author.id} showStory={false} open={false} /></Pressable>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Row gap={0.5}><Txt variant="bold" style={{ color: "#fff", flexShrink: 1 }} numberOfLines={1}>{g.title ?? g.author.displayName}</Txt>{!g.title && <Verified type={g.author.verifiedType} size={14} />}</Row>
             {s.createdAt && <Txt variant="faint" style={{ color: "rgba(255,255,255,0.8)" }}>{timeAgo(s.createdAt, t)}{expired ? ` · ${t("stories.expiredTag")}` : ""}</Txt>}
@@ -372,7 +372,7 @@ function Insights({ storyId, stickers, onClose }: { storyId: string; stickers: S
           )}
           {d.viewers.length ? d.viewers.map((v) => (
             <Row key={v.id} gap={1.5}>
-              <Avatar uri={v.avatarUrl} name={v.displayName} size={40} />
+              <Avatar uri={v.avatarUrl} name={v.displayName} size={40} userId={v.id} open={false} />
               <View style={{ flex: 1, minWidth: 0 }}><Txt variant="bold" numberOfLines={1}>{v.displayName}</Txt><Txt variant="faint">@{v.username} · {timeAgo(v.viewedAt, t)}</Txt></View>
               {v.reaction ? <Txt style={{ fontSize: 22, lineHeight: 30 }}>{v.reaction}</Txt> : null}
             </Row>

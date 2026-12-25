@@ -12,6 +12,7 @@ import { isBlockedEither, isFollowing, userCard } from "../lib/social.js";
 import { notify } from "../lib/notify.js";
 import { moderateText } from "../lib/moderation.js";
 import { hasPermission } from "../lib/rbac.js";
+import { notifyAvatar } from "../lib/avatarWatch.js";
 
 const L = schema.liveStreams, LM = schema.liveMembers, LC = schema.liveComments;
 
@@ -42,6 +43,7 @@ export async function endLive(id: string, reason = "host_ended") {
   if (!r.length) return;
   await db.update(LM).set({ leftAt: new Date() }).where(and(eq(LM.liveId, id), isNull(LM.leftAt)));
   emitToRoom(`live:${id}`, "live:ended", { liveId: id, reason });
+  notifyAvatar(r[0].hostId);
   await rtcDeleteRoom(r[0].roomName);
 }
 
@@ -79,6 +81,7 @@ export default async function liveRoutes(app: FastifyInstance) {
     const rtc = await rtcToken({ identity: me(req).id, name: me(req).username, room: l.roomName, metadata: JSON.stringify({ role: "host" }) });
     if (l.status === "scheduled") {
       await db.update(L).set({ status: "live", startedAt: new Date() }).where(eq(L.id, id));
+      notifyAvatar(l.hostId);
       if (!l.isPrivate) {
         const followers = await db.select({ id: schema.follows.followerId }).from(schema.follows).where(and(eq(schema.follows.followeeId, l.hostId), eq(schema.follows.status, "accepted"))).limit(5000);
         for (const f of followers) await notify({ userId: f.id, type: "live_started", actorId: l.hostId, entityType: "live", entityId: id, data: { title: l.title } });

@@ -188,7 +188,7 @@ function ChannelChat({ channel }: { channel: Channel }) {
         {cursor && <button className="btn btn-ghost btn-sm" onClick={() => load(cursor)} disabled={state.loading}>{t("common.loadMore")}</button>}
         {state.error ? <ErrorState error={state.error} onRetry={() => load()} /> : state.loading && items.length === 0 ? <Loading lines={2} /> : items.length === 0 ? <Empty icon="hash" title={t("communities.noMessages")} /> : items.map((m) => (
           <div key={m.id} className="row-2 channel-msg">
-            <Avatar src={m.author.avatarUrl} name={m.author.displayName} size={36} />
+            <Avatar src={m.author.avatarUrl} name={m.author.displayName} size={36} userId={m.author.id} />
             <div className="grow"><div className="row"><b className="small">{m.author.displayName}</b><span className="xs faint">{timeAgo(m.createdAt, t)}</span></div>{m.body && <div className="small"><RichText text={m.body} /></div>}</div>
           </div>
         ))}

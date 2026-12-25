@@ -77,7 +77,7 @@ function ChannelChat({ channel }: { channel: Channel }) {
           ListEmptyComponent={<Empty icon={channelIcon(channel.type)} title={t("communities.noMessages")} />}
           renderItem={({ item: m }) => (
             <Row gap={1.25} style={{ alignItems: "flex-start" }}>
-              <Avatar uri={m.author.avatarUrl} name={m.author.displayName} size={36} />
+              <Avatar uri={m.author.avatarUrl} name={m.author.displayName} size={36} userId={m.author.id} />
               <View style={{ flex: 1, gap: 2 }}>
                 <Row gap={0.75}><Txt variant="bold" numberOfLines={1} style={{ flexShrink: 1, fontSize: F.sm }}>{m.author.displayName}</Txt><Txt variant="faint">{timeAgo(m.createdAt, t)}</Txt></Row>
                 {!!m.body && <RichText text={m.body} />}

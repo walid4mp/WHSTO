@@ -5,13 +5,85 @@ import { useI18n } from "../lib/i18n";
 import { errorText } from "../lib/errors";
 import { isTransientError, onReconnected } from "../lib/api";
 import { Icon } from "./Icon";
+import { useAvatarStatus, type AvatarStatus } from "../lib/avatarStatus";
+import { requestAvatarOpen } from "../lib/avatarOpen";
 
-export function Avatar({ src, name, size = 40, online }: { src?: string | null; name?: string; size?: number; online?: boolean }) {
+/**
+ * الصورة الشخصية الموحّدة (WHSTOAvatar). مع userId تعرض الحالة الحقيقية من المخزن المشترك (lib/avatarStatus):
+ *  - حلقة القصة: مقطع لكل قصة نشطة، الملوّن لم يُشاهَد والرمادي شوهد؛ لا حلقة دون قصة.
+ *  - حلقة «مباشر» حمراء نابضة مع شارة عندما يبث (فيديو) أو يتحدث في غرفة صوتية.
+ *  - النقطة الخضراء للمتصل الآن (بحسب خصوصيته وما لم يكن بينكما حظر).
+ * الأولوية البصرية: المباشر هو الحلقة الخارجية، والقصة حلقة داخلية معه (لا يُخفي أحدهما الآخر)، والنقطة تبقى دائماً
+ * (تنتقل إلى الأعلى عندما تظهر شارة المباشر في الأسفل). الضغط يفتح البث أولاً ثم القصة؛ دونهما يبقى السلوك الأصلي.
+ * من دون userId تبقى الصورة كما كانت تماماً (online وring يدويان).
+ */
+export function Avatar({ src, name, size = 40, online, userId, ring, showOnline = true, showStory = true, showLive = true, open = true, status: given }: {
+  src?: string | null; name?: string; size?: number; online?: boolean;
+  userId?: string | null; ring?: "story" | "seen" | null; showOnline?: boolean; showStory?: boolean; showLive?: boolean;
+  /** false: لا يفتح القصة أو البث عند الضغط (داخل العارض نفسه مثلاً) */
+  open?: boolean;
+  /** حالة معروفة مسبقاً تُستخدم حتى يصل المخزن (مثل شريط القصص) */
+  status?: Partial<Pick<AvatarStatus, "story" | "live" | "online">>;
+}) {
+  const { t } = useI18n();
   const [bad, setBad] = useState(false);
-  return (
-    <span className={`avatar${src && !bad ? "" : " avatar-initial"}`} style={{ width: size, height: size, fontSize: size * 0.4 }}>
+  const gid = useId().replace(/:/g, "");
+  const live$ = useAvatarStatus(userId ?? null);
+  const st = live$ ?? (given ? { userId: userId ?? "", online: given.online ?? null, story: given.story ?? null, live: given.live ?? null } : undefined);
+  const isOnline = showOnline && (st ? st.online === true : !!online);
+  const live = showLive ? st?.live ?? null : null;
+  const story = showStory ? st?.story ?? (ring === "story" ? { total: 1, unseen: 1 } : ring === "seen" ? { total: 1, unseen: 0 } : null) : null;
+  const small = size < 30;
+  // سماكة الحلقات والفجوات بحسب الحجم، والصورة تصغر للداخل فلا يتغير حجم العنصر في التخطيط
+  const sw = Math.max(1.5, Math.min(3.5, size * 0.055)), gap = Math.max(1, size * 0.03);
+  const liveRing = !!live;
+  const storyRing = !!story && !(liveRing && small);
+  const rings = (liveRing ? 1 : 0) + (storyRing ? 1 : 0);
+  const inset = rings ? rings * (sw + gap) : 0;
+  const c = size / 2;
+  const rLive = c - sw / 2;
+  const rStory = liveRing ? rLive - sw - gap : c - sw / 2;
+  const badge = liveRing && size >= 36;
+  const segs = story ? Math.min(story.total, 12) : 0;
+  const seenSegs = story ? Math.round((segs * (story.total - story.unseen)) / Math.max(1, story.total)) : 0;
+  const actionable = open && !!userId && (!!live || !!story);
+  const label = live ? (live.kind === "video" ? t("avatarStatus.openLive") : t("avatarStatus.openRoom")) : story ? t("avatarStatus.openStory") : undefined;
+  const act = (e: { preventDefault(): void; stopPropagation(): void }) => {
+    if (!actionable) return;
+    const ok = live ? requestAvatarOpen({ kind: "live", path: live.kind === "video" ? `/live/${live.id}` : `/rooms/${live.id}` }) : requestAvatarOpen({ kind: "story", userId: userId! });
+    if (ok) { e.preventDefault(); e.stopPropagation(); }
+  };
+  const img = (
+    <span className={`avatar${src && !bad ? "" : " avatar-initial"}`} style={rings ? { position: "absolute", inset, width: "auto", height: "auto", fontSize: (size - inset * 2) * 0.4 } : { width: size, height: size, fontSize: size * 0.4 }}>
       {src && !bad ? <img src={src} alt="" width={size} height={size} style={{ width: "100%", height: "100%", objectFit: "cover" }} onError={() => setBad(true)} /> : (name ?? "?").slice(0, 1).toUpperCase()}
-      {online && <i className="online-dot" />}
+      {!rings && isOnline && <i className="online-dot" />}
+    </span>
+  );
+  if (!rings) return userId ? <span className="av" style={{ width: size, height: size }} data-testid="avatar" data-user={userId} data-online={isOnline ? "1" : "0"} data-story="none" data-live="none">{img}</span> : img;
+  const arc = (i: number) => {
+    // مقاطع متساوية تبدأ من الأعلى باتجاه عقارب الساعة، مع فجوة صغيرة بينها عند تعدد القصص
+    const circ = 2 * Math.PI * rStory, gapLen = segs > 1 ? Math.min(circ / segs / 3, sw * 1.6) : 0, len = circ / segs - gapLen;
+    return { strokeDasharray: `${len} ${circ - len}`, strokeDashoffset: -(i * (circ / segs)) + circ / 4 - gapLen / 2 };
+  };
+  const dot = Math.max(8, size * 0.24);
+  return (
+    <span className={`av av-rings${actionable ? " av-action" : ""}`} style={{ width: size, height: size }} data-testid="avatar" data-user={userId ?? ""}
+      data-online={isOnline ? "1" : "0"} data-story={story ? (story.unseen ? "unseen" : "seen") : "none"} data-story-total={story?.total ?? 0} data-story-unseen={story?.unseen ?? 0} data-live={live?.kind ?? "none"}
+      {...(actionable ? { role: "button", tabIndex: 0, "aria-label": `${name ?? ""} · ${label}`, title: label, onClick: act, onKeyDown: (e: React.KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") act(e); } } : {})}>
+      <svg className="av-svg" width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
+        <defs>
+          <linearGradient id={`g${gid}`} x1="0" y1="1" x2="1" y2="0"><stop offset="0" stopColor="#FFB547" /><stop offset=".5" stopColor="#FF3D8B" /><stop offset="1" stopColor="#8B5CF6" /></linearGradient>
+        </defs>
+        {liveRing && <circle className="av-live-ring" cx={c} cy={c} r={rLive} fill="none" stroke="var(--live, #FF2D55)" strokeWidth={sw} />}
+        {storyRing && Array.from({ length: segs }, (_, i) => (
+          <circle key={i} cx={c} cy={c} r={rStory} fill="none" strokeWidth={sw} strokeLinecap={segs > 1 ? "round" : "butt"}
+            stroke={i < seenSegs ? "var(--story-seen, #8A8F98)" : `url(#g${gid})`} style={arc(i)} className={i < seenSegs ? "av-seg seen" : "av-seg"} />
+        ))}
+      </svg>
+      {liveRing && <span className="av-live-pulse" style={{ borderWidth: sw }} aria-hidden="true" />}
+      {img}
+      {badge && <span className="av-live-badge" style={{ fontSize: Math.max(8, Math.min(11, size * 0.17)) }} data-testid="avatar-live-badge">{t("avatarStatus.live")}</span>}
+      {isOnline && <i className="online-dot" data-testid="avatar-online" style={{ width: dot, height: dot, ...(badge ? { bottom: "auto", top: size * 0.04 } : { bottom: size * 0.04 }), insetInlineEnd: size * 0.04 }} />}
     </span>
   );
 }
@@ -19,10 +91,10 @@ export function Verified({ type }: { type?: string | null }) {
   return type ? <span style={{ color: "var(--blue)", display: "inline-flex" }} title={type}><Icon name="verified" size={16} /></span> : null;
 }
 /** سطر مستخدم. link=false داخل الأزرار: الرابط داخل زر غير صالح، والضغط عليه ينقل إلى الملف بدل تنفيذ الزر */
-export function UserLine({ u, sub, size = 40, link = true }: { u: { username: string; displayName: string; avatarUrl?: string | null; verifiedType?: string | null; online?: boolean }; sub?: ReactNode; size?: number; link?: boolean }) {
+export function UserLine({ u, sub, size = 40, link = true }: { u: { id?: string; username: string; displayName: string; avatarUrl?: string | null; verifiedType?: string | null; online?: boolean }; sub?: ReactNode; size?: number; link?: boolean }) {
   const body = (
     <>
-      <Avatar src={u.avatarUrl} name={u.displayName} size={size} online={u.online} />
+      <Avatar src={u.avatarUrl} name={u.displayName} size={size} online={u.online} userId={u.id} open={link} />
       <span className="grow">
         <span className="row bold ellipsis">{u.displayName}<Verified type={u.verifiedType} /></span>
         <span className="muted small ellipsis" style={{ display: "block" }}>{sub ?? `@${u.username}`}</span>
