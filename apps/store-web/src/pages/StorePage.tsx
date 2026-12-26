@@ -5,6 +5,7 @@ import { store } from "../lib/api";
 import { useT } from "../lib/i18n";
 import { countryName, pick, useLoad, usePages } from "../lib/util";
 import { ProductGrid } from "../ProductGrid";
+import { Report } from "../Report";
 import { frontStyle } from "../Shopfront";
 import { Icon, Load, More, useTitle } from "../ui";
 
@@ -31,6 +32,7 @@ export default function StorePage() {
           <form role="search" className="find" onSubmit={(e) => { e.preventDefault(); setQ(typed.trim()); }}><input type="search" maxLength={100} aria-label={t("store.search")} placeholder={t("store.search")} value={typed} onChange={(e) => { setTyped(e.target.value); if (!e.target.value) setQ(""); }} /><button aria-label={t("nav.search_go")}><Icon name="search" /></button></form></div>
         <Load of={items}>{(d) => d.items.length ? <ProductGrid items={d.items} /> : <div className="empty"><p>{t(q ? "market.no_results" : "store.empty")}</p></div>}</Load>
         <More of={items} />
+        <p className="more"><Report label={t("report.store")} storeId={s.id} /></p>
       </div>
     </div>;
   }}</Load>;

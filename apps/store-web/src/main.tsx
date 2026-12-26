@@ -8,7 +8,8 @@ import "@fontsource/ibm-plex-sans-arabic/700.css";
 import "./styles.css";
 import App from "./App";
 import { AuthProvider } from "./lib/auth";
+import { CartProvider } from "./lib/cart";
 import { I18nProvider } from "./lib/i18n";
 import { ToastProvider } from "./ui";
 
-createRoot(document.getElementById("root")!).render(<StrictMode><BrowserRouter><I18nProvider><AuthProvider><ToastProvider><App /></ToastProvider></AuthProvider></I18nProvider></BrowserRouter></StrictMode>);
+createRoot(document.getElementById("root")!).render(<StrictMode><BrowserRouter><I18nProvider><AuthProvider><ToastProvider><CartProvider><App /></CartProvider></ToastProvider></AuthProvider></I18nProvider></BrowserRouter></StrictMode>);

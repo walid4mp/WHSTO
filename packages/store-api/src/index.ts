@@ -54,14 +54,14 @@ export const STORE_ROLES = ["owner", "manager", "catalog", "orders", "analyst"] 
 export type StoreRole = (typeof STORE_ROLES)[number];
 export const STORE_PERMISSIONS = [
   "store.read", "store.update", "store.publish", "store.close", "members.read", "members.manage",
-  "products.read", "products.write", "inventory.write", "activity.read",
+  "products.read", "products.write", "inventory.write", "activity.read", "orders.read", "orders.write",
 ] as const;
 export type StorePermission = (typeof STORE_PERMISSIONS)[number];
 export const ROLE_PERMISSIONS: Record<StoreRole, readonly StorePermission[]> = {
   owner: STORE_PERMISSIONS,
   manager: STORE_PERMISSIONS.filter((p) => p !== "store.close"),
   catalog: ["store.read", "products.read", "products.write", "inventory.write"],
-  orders: ["store.read", "products.read", "inventory.write"],
+  orders: ["store.read", "products.read", "inventory.write", "orders.read", "orders.write"],
   analyst: ["store.read", "products.read"],
 };
 export const can = (role: StoreRole, p: StorePermission) => ROLE_PERMISSIONS[role].includes(p);
@@ -94,7 +94,8 @@ export const zPublicVariant = z.object({ id: zId, options: z.record(z.string(), 
 export const zPublicProduct = z.object({
   id: zId, title: i18nText(200), description: i18nText(10_000), categoryId: zId.nullable(), type: z.enum(["physical"]),
   images: z.array(z.object({ mediaId: zId, url: z.string() })), variants: z.array(zPublicVariant), createdAt: zDate,
-  store: z.object({ id: zId, slug: z.string(), name: z.string() }),
+  /** acceptsOrders: للمتجر طريقة توصيل واحدة على الأقل */
+  store: z.object({ id: zId, slug: z.string(), name: z.string(), acceptsOrders: z.boolean() }),
 });
 export type PublicProduct = z.infer<typeof zPublicProduct>;
 export const zMerchantVariant = z.object({
@@ -109,7 +110,7 @@ export const zMerchantProduct = z.object({
 export type MerchantProduct = z.infer<typeof zMerchantProduct>;
 const zCategory = z.object({ id: zId, parentId: zId.nullable(), slug: z.string(), name: i18nText(80), sort: z.number().int(), active: z.boolean() });
 const zMovement = z.object({
-  id: zId, variantId: zId, delta: z.number().int(), reason: z.enum(["initial", "restock", "correction", "damage", "return"]),
+  id: zId, variantId: zId, delta: z.number().int(), reason: z.enum(["initial", "restock", "correction", "damage", "return", "order", "cancel"]),
   note: z.string().nullable(), actorId: zId.nullable(), createdAt: zDate,
 });
 const zAddress = z.object({
@@ -134,6 +135,63 @@ const zAdminStoreDetail = zAdminStore.extend({
 const zAdminProduct = zMerchantProduct.extend({ store: z.object({ id: zId, slug: z.string(), name: z.string(), ownerId: zId }) });
 export type AdminProduct = z.infer<typeof zAdminProduct>;
 export type Category = z.infer<typeof zCategory>;
+
+// ───────────────────────── السلة والطلبات ─────────────────────────
+export const ORDER_STATUSES = ["placed", "confirmed", "shipped", "delivered", "cancelled", "returned"] as const;
+export type OrderStatus = (typeof ORDER_STATUSES)[number];
+/** ما يستطيع البائع نقل الطلب إليه من كل حالة. القاعدة تفرض القائمة نفسها */
+export const ORDER_NEXT: Record<OrderStatus, readonly OrderStatus[]> = {
+  placed: ["confirmed", "cancelled"], confirmed: ["shipped", "delivered", "cancelled"], shipped: ["delivered", "returned"], delivered: ["returned"], cancelled: [], returned: [],
+};
+export const isOpenOrder = (s: OrderStatus) => s === "placed" || s === "confirmed" || s === "shipped";
+/** الزبون يلغي ما لم يُشحن */
+export const customerCanCancel = (s: OrderStatus) => s === "placed" || s === "confirmed";
+export const MAX_QTY = 99, MAX_CART_LINES = 50;
+const zTotal = z.object({ amount: z.number().int().min(0), currency: zCurrency });
+const zDays = z.number().int().min(0).max(365).nullable();
+const zRate = z.object({ id: zId, name: z.string(), countries: z.array(zCountry), price: zMoney, freeOver: zMoney.nullable(), minDays: zDays, maxDays: zDays, active: z.boolean() });
+export type ShippingRate = z.infer<typeof zRate>;
+export const zRateInput = z.object({
+  name: text(80), countries: z.array(zCountry).max(250), price: zMinor, freeOver: zMinor.min(1).nullable().default(null), minDays: zDays.default(null), maxDays: zDays.default(null), active: z.boolean().default(true),
+}).strict().refine((r) => (r.minDays === null) === (r.maxDays === null) && (r.minDays ?? 0) <= (r.maxDays ?? 0), "days_range");
+const zCart = z.object({
+  count: z.number().int(),
+  stores: z.array(z.object({
+    store: z.object({ id: zId, slug: z.string(), name: z.string() }),
+    items: z.array(z.object({
+      variantId: zId, productId: zId, title: i18nText(200), options: z.record(z.string(), z.string()), image: z.string().nullable(), price: zMoney, qty: z.number().int(),
+      /** gone: لم يعد معروضاً. short: المتوفر أقل من المطلوب (available) */
+      state: z.enum(["ok", "gone", "short"]), available: z.number().int().nullable(),
+    })),
+    subtotal: zTotal,
+    /** طرق التوصيل إلى الدولة المطلوبة مع سعرها النهائي. null: لم تُحدَّد دولة */
+    rates: z.array(z.object({ id: zId, name: z.string(), price: zMoney, minDays: zDays, maxDays: zDays })).nullable(),
+  })),
+});
+export type Cart = z.infer<typeof zCart>;
+const zOrderLine = z.object({ id: zId, productId: zId, title: i18nText(200), options: z.record(z.string(), z.string()), image: z.string().nullable(), price: zMoney, qty: z.number().int() });
+const zOrderHead = z.object({
+  id: zId, number: z.string(), status: z.enum(ORDER_STATUSES), paymentStatus: z.enum(["unpaid", "paid", "refunded"]), total: zTotal, count: z.number().int(), createdAt: zDate, updatedAt: zDate,
+  store: z.object({ id: zId, name: z.string() }), items: z.array(zOrderLine),
+});
+export const zOrder = zOrderHead.extend({
+  subtotal: zTotal, shippingPrice: zTotal, shipping: z.object({ name: z.string(), minDays: zDays, maxDays: zDays }),
+  /** null بعد حذف الزبون حسابه */
+  address: z.object({ recipient: z.string(), phone: z.string(), country: zCountry, region: z.string().nullable(), city: z.string(), postalCode: z.string().nullable(), line1: z.string(), line2: z.string().nullable() }).nullable(),
+  note: z.string().nullable(), tracking: z.object({ carrier: z.string(), number: z.string(), url: z.string().nullable() }).nullable(),
+  events: z.array(z.object({ id: zId, type: z.enum([...ORDER_STATUSES, "paid", "refunded"]), by: z.enum(["customer", "seller"]), note: z.string().nullable(), createdAt: zDate })),
+});
+export type Order = z.infer<typeof zOrder>;
+const zShopperOrder = zOrder.extend({ contact: z.object({ email: z.string().nullable(), phone: z.string().nullable() }), slug: z.string().nullable() });
+export type ShopperOrder = z.infer<typeof zShopperOrder>;
+const zMerchantHead = zOrderHead.extend({ recipient: z.string().nullable(), city: z.string().nullable() });
+
+export const REPORT_REASONS = ["counterfeit", "prohibited", "misleading", "order_problem", "other"] as const;
+const zCase = z.object({
+  id: zId, kind: z.enum(["report", "appeal"]), reason: z.enum([...REPORT_REASONS, "appeal"]), details: z.string(), status: z.enum(["open", "accepted", "rejected"]), reply: z.string().nullable(), createdAt: zDate,
+  store: z.object({ id: zId, name: z.string(), ownerId: zId }), product: z.object({ id: zId, title: i18nText(200) }).nullable(), orderNumber: z.string().nullable(), user: z.object({ id: zId, username: z.string(), displayName: z.string() }),
+});
+export type StoreCase = z.infer<typeof zCase>;
 
 // ───────────────────────── المدخلات ─────────────────────────
 const storeFields = {
@@ -188,6 +246,11 @@ const ID = z.object({ id: zId });
 const q = z.string().trim().max(100).regex(NO_NUL).optional();
 const oneStore = z.object({ store: zMerchantStore });
 const oneProduct = z.object({ product: zMerchantProduct });
+const SO = z.object({ storeId: zId, orderId: zId });
+const oneOrder = z.object({ order: zOrder });
+const mineOrder = z.object({ order: zShopperOrder });
+const zNote = z.string().trim().max(500).regex(NO_NUL).optional();
+const zDetails = z.string().trim().min(10).max(1000).regex(NO_NUL);
 
 export const STORE_PREFIX = "/v1/store";
 export const endpoints = {
@@ -213,6 +276,20 @@ export const endpoints = {
   acceptInvite: ep({ method: "POST", path: "/me/invites/:storeId/accept", access: "verified", params: S, response: zOk }),
   leaveStore: ep({ method: "DELETE", path: "/me/invites/:storeId", access: "user", params: S, response: zOk }),
 
+  cart: ep({ method: "GET", path: "/me/cart", access: "user", query: z.object({ country: zCountry.optional() }), response: z.object({ cart: zCart }) }),
+  addToCart: ep({ method: "POST", path: "/me/cart/items", access: "user", body: z.object({ variantId: zId, qty: z.number().int().min(1).max(MAX_QTY).default(1) }).strict(), response: z.object({ count: z.number().int() }) }),
+  /** الكمية النهائية لا الزيادة. 0 يزيل الصنف */
+  setCartItem: ep({ method: "PUT", path: "/me/cart/items/:variantId", access: "user", params: z.object({ variantId: zId }), body: z.object({ qty: z.number().int().min(0).max(MAX_QTY) }).strict(), response: z.object({ count: z.number().int() }) }),
+  /** checkoutId يولّده العميل مرة لكل شراء: إعادة الإرسال تعيد الطلبات نفسها. total ما رآه الزبون، فإن تغيّر لا يُنشأ شيء */
+  checkout: ep({ method: "POST", path: "/me/checkout", access: "verified", body: z.object({
+    checkoutId: zId, addressId: zId, stores: z.array(z.object({ storeId: zId, rateId: zId, total: z.number().int().min(0), note: zNote }).strict()).min(1).max(MAX_CART_LINES),
+  }).strict(), response: z.object({ orders: z.array(z.object({ id: zId, number: z.string(), storeName: z.string() })) }) }),
+  orders: ep({ method: "GET", path: "/me/orders", access: "user", query: z.object(page), response: list(zOrderHead) }),
+  order: ep({ method: "GET", path: "/me/orders/:id", access: "user", params: ID, response: mineOrder }),
+  cancelOrder: ep({ method: "POST", path: "/me/orders/:id/cancel", access: "user", params: ID, response: mineOrder }),
+  receiveOrder: ep({ method: "POST", path: "/me/orders/:id/received", access: "user", params: ID, response: mineOrder }),
+  report: ep({ method: "POST", path: "/me/reports", access: "verified", body: z.object({ storeId: zId, productId: zId.optional(), orderId: zId.optional(), reason: z.enum(REPORT_REASONS), details: zDetails }).strict(), response: zOk }),
+
   // البائع
   myStores: ep({ method: "GET", path: "/merchant/stores", access: "user", response: z.object({ items: z.array(zMerchantStore) }) }),
   createStore: ep({ method: "POST", path: "/merchant/stores", access: "verified", body: zCreateStore, response: oneStore }),
@@ -233,7 +310,26 @@ export const endpoints = {
   adjustStock: ep({ method: "POST", path: "/merchant/:storeId/variants/:variantId/stock", access: "verified", params: SV, body: z.object({ delta: z.number().int().min(-1_000_000).max(1_000_000).refine((n) => n !== 0, "nonzero"), reason: z.enum(["restock", "correction", "damage", "return"]), note: text(300).optional() }).strict(), response: z.object({ stock: z.number().int() }) }),
   stockMovements: ep({ method: "GET", path: "/merchant/:storeId/variants/:variantId/stock", access: "user", params: SV, query: z.object(page), response: list(zMovement) }),
 
+  shippingRates: ep({ method: "GET", path: "/merchant/:storeId/shipping", access: "user", params: S, response: z.object({ items: z.array(zRate) }) }),
+  createRate: ep({ method: "POST", path: "/merchant/:storeId/shipping", access: "verified", params: S, body: zRateInput, response: z.object({ rate: zRate }) }),
+  updateRate: ep({ method: "PUT", path: "/merchant/:storeId/shipping/:rateId", access: "verified", params: z.object({ storeId: zId, rateId: zId }), body: zRateInput, response: z.object({ rate: zRate }) }),
+  deleteRate: ep({ method: "DELETE", path: "/merchant/:storeId/shipping/:rateId", access: "verified", params: z.object({ storeId: zId, rateId: zId }), response: zOk }),
+  merchantOrders: ep({ method: "GET", path: "/merchant/:storeId/orders", access: "user", params: S, query: z.object({ ...page, q, status: z.enum(ORDER_STATUSES).optional() }), response: list(zMerchantHead).extend({ waiting: z.number().int() }) }),
+  merchantOrder: ep({ method: "GET", path: "/merchant/:storeId/orders/:orderId", access: "user", params: SO, response: oneOrder }),
+  moveOrder: ep({ method: "POST", path: "/merchant/:storeId/orders/:orderId/status", access: "verified", params: SO, body: z.object({
+    status: z.enum(["confirmed", "shipped", "delivered", "cancelled", "returned"]), /** إلزامية عند الإلغاء */ note: zNote,
+    tracking: z.object({ carrier: text(60), number: text(80), url: z.url({ protocol: /^https$/ }).max(500).nullable().default(null) }).strict().optional(), /** عند الإرجاع فقط */ restock: z.boolean().default(true),
+  }).strict(), response: oneOrder }),
+  /** تسجيل ما حدث خارج WHSTO: قبض المبلغ عند التسليم، أو رده بعد الإرجاع. لا ينقل مالاً */
+  recordPayment: ep({ method: "POST", path: "/merchant/:storeId/orders/:orderId/payment", access: "verified", params: SO, body: z.object({ status: z.enum(["paid", "refunded"]) }).strict(), response: oneOrder }),
+  appeal: ep({ method: "POST", path: "/merchant/:storeId/appeals", access: "verified", params: S, body: z.object({ productId: zId.optional(), details: zDetails }).strict(), response: zOk }),
+
   // لوحة الإدارة
+  adminOverview: ep({ method: "GET", path: "/admin/overview", access: "admin", response: z.object({ pendingStores: z.number().int(), openCases: z.number().int() }) }),
+  /** بلا اسم الزبون وعنوانه */
+  adminOrders: ep({ method: "GET", path: "/admin/orders", access: "admin", query: z.object({ ...page, q, storeId: zId.optional(), status: z.enum(ORDER_STATUSES).optional() }), response: list(zOrderHead) }),
+  adminCases: ep({ method: "GET", path: "/admin/cases", access: "admin", query: z.object({ ...page, status: z.enum(["open", "accepted", "rejected"]).optional(), kind: z.enum(["report", "appeal"]).optional() }), response: list(zCase) }),
+  adminResolveCase: ep({ method: "POST", path: "/admin/cases/:id/resolve", access: "admin", params: ID, body: z.object({ status: z.enum(["accepted", "rejected"]), reply: zReason }).strict(), response: zOk }),
   adminStores: ep({ method: "GET", path: "/admin/stores", access: "admin", query: z.object({ ...page, q, moderation: z.enum(["ok", "restricted", "suspended"]).optional(), marketplaceStatus: z.enum(["none", "pending", "approved", "rejected"]).optional() }), response: list(zAdminStore) }),
   adminStore: ep({ method: "GET", path: "/admin/stores/:storeId", access: "admin", params: S, response: z.object({ store: zAdminStoreDetail }) }),
   adminProducts: ep({ method: "GET", path: "/admin/products", access: "admin", query: z.object({ ...page, q, storeId: zId.optional(), status: z.enum(["draft", "active", "archived"]).optional(), moderation: z.enum(["ok", "removed"]).optional() }), response: list(zAdminProduct) }),

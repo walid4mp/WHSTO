@@ -1,5 +1,5 @@
 import { Fragment, lazy, Suspense, useEffect, useState, type ReactNode } from "react";
-import { Link, NavLink, Navigate, Route, Routes } from "react-router-dom";
+import { Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { errorText } from "../../lib/errors";
@@ -58,6 +58,10 @@ export default function Admin() {
   const { t } = useI18n();
   const { user } = useAuth();
   const me = useAsync(() => api<{ role: string; permissions: Perm[] }>("/admin/me"), [user?.id]);
+  // ما ينتظر قراراً في المتجر. يُحدَّث عند كل تنقل، وغيابه لا يعطل اللوحة
+  const { pathname } = useLocation(), storeOn = !!me.data?.permissions.includes("store.view");
+  const [waiting, setWaiting] = useState(0);
+  useEffect(() => { let on = true; if (storeOn) api<{ pendingStores: number; openCases: number }>("/store/admin/overview").then((r) => on && setWaiting(r.pendingStores + r.openCases), () => {}); return () => { on = false; }; }, [storeOn, pathname]);
   if (!user?.adminRole) return <main className="page"><AccountState state="access_denied" /></main>;
   if (me.loading && !me.data) return <main className="page"><Loading /></main>;
   if (me.error) return <main className="page"><ErrorState error={me.error} onRetry={me.reload} /></main>;
@@ -70,7 +74,7 @@ export default function Admin() {
       <aside className="admin-nav">
         <Brand />
         <div className="xs faint" style={{ margin: "8px 0 16px" }}>{t("admin.title")} · <span className="badge badge-purple">{t(`admin.roles.${me.data!.role}`)}</span></div>
-        {visible.map((s) => <NavLink key={s.key} end={s.path === ""} to={`/admin/${s.path}`} className={({ isActive }) => `navlink ${isActive ? "active" : ""}`}><Icon name={s.icon} size={18} /> {t(`admin.${s.key}`)}</NavLink>)}
+        {visible.map((s) => <NavLink key={s.key} end={s.path === ""} to={`/admin/${s.path}`} className={({ isActive }) => `navlink ${isActive ? "active" : ""}`}><Icon name={s.icon} size={18} /> {t(`admin.${s.key}`)}{s.key === "store" && waiting > 0 && <span className="badge badge-warning" style={{ marginInlineStart: "auto" }} aria-label={t("storeAdmin.waiting", { n: waiting })}>{waiting}</span>}</NavLink>)}
         <Link to="/home" className="navlink" style={{ marginTop: "auto" }}><Icon name="home" size={18} /> {t("nav.home")}</Link>
       </aside>
       <main className="admin-main">

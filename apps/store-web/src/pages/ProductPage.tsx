@@ -1,10 +1,14 @@
 import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { endpoints as E, formatMoney, StoreApiError, type PublicProduct } from "@whsto/store-api";
 import { store } from "../lib/api";
+import { useAuth } from "../lib/auth";
+import { useCart } from "../lib/cart";
 import { useT } from "../lib/i18n";
-import { pick, useLoad } from "../lib/util";
-import { Load, useTitle } from "../ui";
+import { pick, useAction, useLoad } from "../lib/util";
+import { Qty } from "../Qty";
+import { Report } from "../Report";
+import { ErrorNote, Load, useTitle } from "../ui";
 
 export default function ProductPage() {
   const id = useParams().id!, { t, lang } = useT(), l = useLoad(id, () => store.call(E.product, { params: { id } }));
@@ -19,6 +23,11 @@ function View({ p }: { p: PublicProduct }) {
   const v = names.length ? p.variants.find((x) => names.every((n) => x.options[n] === sel[n])) : first;
   // اختيار قيمة لا تتوافق مع البقية ينتقل إلى أقرب تركيبة موجودة بدل طريق مسدود
   const choose = (n: string, val: string) => { const next = { ...sel, [n]: val }; setSel((p.variants.find((x) => names.every((m) => x.options[m] === next[m])) ?? p.variants.filter((x) => x.options[n] === val).sort((a, b) => Number(b.inStock) - Number(a.inStock))[0])?.options ?? next); };
+  const { me } = useAuth(), nav = useNavigate(), { setCount } = useCart(), [qty, setQty] = useState(1), [added, setAdded] = useState(false);
+  const add = useAction(async () => {
+    if (!me) return nav(`/login?next=${encodeURIComponent(`/p/${p.id}`)}`);
+    setAdded(false); setCount((await store.call(E.addToCart, { body: { variantId: v!.id, qty } })).count); setAdded(true); setQty(1);
+  });
   const about = pick(p.description, lang);
   return <article className="wrap product">
     <div className="gallery"><div className="big">{p.images[img] ? <img src={p.images[img].url} alt={pick(p.title, lang)} /> : <span>{t("product.no_image")}</span>}</div>
@@ -28,9 +37,11 @@ function View({ p }: { p: PublicProduct }) {
       <h1>{pick(p.title, lang)}</h1>
       <div aria-live="polite">{v ? <><p className="price">{formatMoney(v.price, lang)}{v.compareAt && <s><span className="sr">{t("product.was")} </span>{formatMoney(v.compareAt, lang)}</s>}</p><p className={v.inStock ? "yes" : "out"}>{t(v.inStock ? "product.in_stock" : "product.out")}</p></> : <p className="out">{t("product.no_combo")}</p>}</div>
       {names.map((n) => <fieldset key={n} className="opts"><legend>{n}</legend>{[...new Set(p.variants.map((x) => x.options[n]).filter(Boolean))].map((val) => <label key={val}><input type="radio" name={n} checked={sel[n] === val} onChange={() => choose(n, val)} /><span>{val}</span></label>)}</fieldset>)}
-      <p className="note">{t("product.no_orders")}</p>
+      {!p.store.acceptsOrders ? <p className="note">{t("product.no_orders")}</p> : v?.inStock && <div className="acts"><Qty value={qty} label={t("prod.stock")} onChange={setQty} /><button className="btn main" disabled={add.busy} onClick={() => void add.run()}>{t("product.add")}</button></div>}
+      <ErrorNote error={add.error} /><div role="status">{added && <p className="note">{t("product.added")} <Link to="/cart">{t("cart.view")}</Link></p>}</div>
       {about && <p className="about">{about}</p>}
       <Link className="btn" to={`/s/${p.store.slug}`}>{t("product.visit")}</Link>
+      <Report label={t("report.product")} storeId={p.store.id} productId={p.id} />
     </div>
   </article>;
 }

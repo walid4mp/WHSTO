@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { and, eq, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { conflict } from "../lib/errors.js";
 import { onAccountDelete } from "../lib/account-hooks.js";
 import { db, type Tx } from "../db/index.js";
@@ -10,6 +10,7 @@ import publicRoutes from "./routes/public.js";
 import shopperRoutes from "./routes/shopper.js";
 import merchantRoutes from "./routes/merchant.js";
 import catalogRoutes from "./routes/catalog.js";
+import orderRoutes from "./routes/orders.js";
 import adminRoutes from "./routes/admin.js";
 
 const asUser = (tx: Tx, id: string) => tx.execute(sql`SELECT set_config('store.user_id', ${id}, true), set_config('store.store_id', '', true), set_config('store.platform', '', true)`);
@@ -31,10 +32,15 @@ export async function storeModule(app: FastifyInstance) {
       const open = await tx.select({ slug: T.stores.slug }).from(T.members).innerJoin(T.stores, eq(T.stores.id, T.members.storeId))
         .where(and(eq(T.members.userId, userId), eq(T.members.role, "owner"), ne(T.stores.status, "closed")));
       if (open.length) throw conflict("close_stores_first", undefined, { stores: open.map((s) => s.slug) });
+      // طلب قائم يحتاج عنوانه: يلغيه الزبون قبل الشحن أو يؤكد استلامه بعده
+      if ((await tx.select({ id: T.orders.id }).from(T.orders).where(and(eq(T.orders.userId, userId), inArray(T.orders.status, ["placed", "confirmed", "shipped"]))).limit(1)).length) throw conflict("finish_orders_first");
     },
     async erase(tx, userId) {
       await asUser(tx, userId);
-      await tx.delete(T.customers).where(eq(T.customers.userId, userId)); // والعناوين معها
+      await tx.delete(T.customers).where(eq(T.customers.userId, userId)); // والعناوين والسلة معها
+      // الطلبات تبقى للبائع سجلاً بلا اسم ولا عنوان
+      await tx.update(T.orders).set({ address: {}, note: null, searchText: sql`lower(${T.orders.number})` }).where(eq(T.orders.userId, userId));
+      await tx.delete(T.cases).where(eq(T.cases.userId, userId));
       await tx.delete(T.notifications).where(eq(T.notifications.userId, userId));
       await tx.delete(T.members).where(and(eq(T.members.userId, userId), ne(T.members.role, "owner")));
       // المتاجر المغلقة تبقى للسجل بلا بيانات تواصل شخصية
@@ -45,5 +51,5 @@ export async function storeModule(app: FastifyInstance) {
       }
     },
   });
-  for (const r of [publicRoutes, shopperRoutes, merchantRoutes, catalogRoutes, adminRoutes]) await app.register(r);
+  for (const r of [publicRoutes, shopperRoutes, merchantRoutes, catalogRoutes, orderRoutes, adminRoutes]) await app.register(r);
 }

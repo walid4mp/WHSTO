@@ -17,7 +17,7 @@ describe("النصوص", () => {
     const dir = new URL("../../api/src/store/", import.meta.url), files = [...readdirSync(dir).filter((f) => f.endsWith(".ts")), ...readdirSync(new URL("routes/", dir)).filter((f) => f !== "admin.ts").map((f) => `routes/${f}`)];
     const codes = new Set(files.flatMap((f) => [...readFileSync(new URL(f, dir), "utf8").matchAll(/(?:badRequest|conflict|forbidden|notFound)\("(\w+)"/g)].map((m) => m[1])));
     // لا تصل إليها الواجهة: قيم تختارها من قوائم، أو عناصر اختفت من صفحة قديمة (رسالة عامة تكفي)
-    const generic = ["unknown_currency", "unknown_country", "invalid_cursor", "duplicate_media", "invalid_media", "invalid_category", "store_not_active", "owner_cannot_leave", "member_not_found", "member_limit_reached", "address_not_found", "invite_not_found", "product_not_found", "variant_not_found", "stock_too_large", "close_stores_first"];
+    const generic = ["unknown_currency", "unknown_country", "invalid_cursor", "duplicate_media", "invalid_media", "invalid_category", "store_not_active", "owner_cannot_leave", "member_not_found", "member_limit_reached", "address_not_found", "invite_not_found", "variant_not_found", "stock_too_large", "close_stores_first", "finish_orders_first", "duplicate_store", "rate_not_found"];
     expect([...codes].filter((c) => !(`err.${c}` in STRINGS) && !generic.includes(c))).toEqual([]);
   });
 });

@@ -3,6 +3,7 @@ import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigat
 import { endpoints as E } from "@whsto/store-api";
 import { store } from "./lib/api";
 import { useAuth } from "./lib/auth";
+import { useCart } from "./lib/cart";
 import { LANGS, useT, type Lang } from "./lib/i18n";
 import { Icon, useTitle } from "./ui";
 import Market from "./pages/Market";
@@ -13,6 +14,10 @@ const Register = lazy(() => import("./pages/Auth").then((m) => ({ default: m.Reg
 const Verify = lazy(() => import("./pages/Auth").then((m) => ({ default: m.Verify })));
 const Account = lazy(() => import("./pages/Account"));
 const Notifications = lazy(() => import("./pages/Notifications"));
+const Cart = lazy(() => import("./pages/Cart"));
+const Checkout = lazy(() => import("./pages/Checkout"));
+const Orders = lazy(() => import("./pages/Orders"));
+const OrderPage = lazy(() => import("./pages/Orders").then((m) => ({ default: m.OrderPage })));
 const MyStores = lazy(() => import("./pages/sell/MyStores"));
 const NewStore = lazy(() => import("./pages/sell/NewStore"));
 const Manage = lazy(() => import("./pages/sell/Manage"));
@@ -22,7 +27,7 @@ function Language() {
   return <select className="lang" aria-label={t("nav.language")} value={lang} onChange={(e) => setLang(e.target.value as Lang)}>{Object.entries(LANGS).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select>;
 }
 function Header() {
-  const { t } = useT(), { me, loading } = useAuth(), nav = useNavigate(), loc = useLocation(), [sp] = useSearchParams();
+  const { t } = useT(), { me, loading } = useAuth(), { count } = useCart(), nav = useNavigate(), loc = useLocation(), [sp] = useSearchParams();
   const [q, setQ] = useState(""), [unread, setUnread] = useState(0);
   const current = loc.pathname === "/" ? sp.get("q") ?? "" : "";
   useEffect(() => setQ(current), [current]);
@@ -44,6 +49,7 @@ function Header() {
       <Language />
       {me ? <>
         <NavLink to="/sell" title={t("nav.sell")}><Icon name="shop" /><span>{t("nav.sell")}</span></NavLink>
+        <NavLink to="/cart" title={t("cart.title")} aria-label={count ? `${t("cart.title")} (${count})` : t("cart.title")}><Icon name="cart" />{count > 0 && <i>{count}</i>}</NavLink>
         <NavLink to="/notifications" title={t("nav.notifications")} aria-label={unread ? `${t("nav.notifications")} (${unread})` : t("nav.notifications")}><Icon name="bell" />{unread > 0 && <i>{unread > 99 ? "99+" : unread}</i>}</NavLink>
         <NavLink to="/account" title={t("nav.account")} aria-label={t("nav.account")}><Icon name="user" /></NavLink>
       </> : !loading && !loc.pathname.startsWith("/login") && <Link className="btn" to={`/login?next=${next}`}>{t("nav.login")}</Link>}
@@ -77,6 +83,10 @@ export default function App() {
     <Route path="login" element={<Login />} /><Route path="register" element={<Register />} />
     <Route path="verify" element={<Private><Verify /></Private>} />
     <Route path="account" element={<Private><Account /></Private>} />
+    <Route path="cart" element={<Private><Cart /></Private>} />
+    <Route path="checkout" element={<Private><Checkout /></Private>} />
+    <Route path="orders" element={<Private><Orders /></Private>} />
+    <Route path="orders/:id" element={<Private><OrderPage /></Private>} />
     <Route path="notifications" element={<Private><Notifications /></Private>} />
     <Route path="sell" element={<Private><MyStores /></Private>} />
     <Route path="sell/new" element={<Private><NewStore /></Private>} />

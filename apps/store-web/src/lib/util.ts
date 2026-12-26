@@ -22,6 +22,8 @@ export const slugify = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036
 export const countryName = (c: string, lang: string) => new Intl.DisplayNames([lang], { type: "region" }).of(c) ?? c;
 export const countries = (lang: string) => COUNTRIES.map((c) => ({ value: c, label: countryName(c, lang) })).sort((a, b) => a.label.localeCompare(b.label, lang));
 export const currencies = (lang: string) => { const n = new Intl.DisplayNames([lang], { type: "currency" }); return Intl.supportedValuesOf("currency").map((c) => ({ value: c, label: `${n.of(c)} (${c})` })).sort((a, b) => a.label.localeCompare(b.label, lang)); };
+/** عناصر مفصولة بفاصلة اللغة. كل عنصر معزول الاتجاه، فلا ينقلب عنوان لاتيني داخل نص عربي */
+export const join = (parts: Array<string | null | undefined | false>, lang: string) => parts.filter(Boolean).map((p) => `\u2068${p}\u2069`).join(lang === "ar" ? "، " : ", ");
 export const dateTime = (iso: string, lang: string) => new Intl.DateTimeFormat(lang === "ar" ? "ar-MA" : lang, { dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
 
 /** تحميل بيانات صفحة. يتجاهل رداً قديماً إن تغيّر المفتاح قبل وصوله */

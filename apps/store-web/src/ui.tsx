@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type FormEvent, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
+import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { StoreApiError } from "@whsto/store-api";
 import { useT } from "./lib/i18n";
@@ -31,7 +32,7 @@ export const ErrorNote = ({ error }: { error: unknown }) => {
   return <p className="note bad" role="alert">{err(error)}{error instanceof StoreApiError && error.code === "contact_not_verified" && <> <Link to="/verify">{t("auth.verify")}</Link></>}</p>;
 };
 export const Submit = ({ busy, children, ...p }: { busy: boolean; children: ReactNode; className?: string; disabled?: boolean }) => <button type="submit" className="btn main" {...p} disabled={busy || p.disabled} aria-busy={busy}>{children}</button>;
-export const onSubmit = (f: () => unknown) => (e: FormEvent) => { e.preventDefault(); void f(); };
+export const onSubmit = (f: () => unknown) => (e: FormEvent) => { e.preventDefault(); e.stopPropagation(); void f(); };
 
 /** حالة تحميل قسم كامل: انتظار أو خطأ مع إعادة المحاولة */
 export function Load<T>({ of, children }: { of: { data?: T; error?: unknown; reload(): unknown }; children: (d: T) => ReactNode }) {
@@ -45,12 +46,13 @@ export function More({ of }: { of: { data?: { nextCursor: string | null }; more(
   return <>{!!of.moreError && <ErrorNote error={of.moreError} />}{of.data?.nextCursor && <p className="more"><button className="btn" disabled={of.busy} onClick={() => void of.more()}>{t("c.more")}</button></p>}</>;
 }
 
+/** خارج الصفحة في DOM: قد تُفتح من داخل نموذج آخر */
 export function Dialog({ title, onClose, children }: { title: string; onClose(): void; children: ReactNode }) {
   const r = useRef<HTMLDialogElement>(null), { t } = useT(), id = useId();
   useEffect(() => { const d = r.current!; if (!d.open) d.showModal(); }, []);
-  return <dialog ref={r} aria-labelledby={id} onClose={onClose} onClick={(e) => { if (e.target === r.current) r.current?.close(); }}>
+  return createPortal(<dialog ref={r} aria-labelledby={id} onClose={onClose} onClick={(e) => { if (e.target === r.current) r.current?.close(); }}>
     <div className="dlg"><header><h2 id={id}>{title}</h2><button type="button" className="icon" aria-label={t("c.close")} onClick={() => r.current?.close()}><Icon name="x" /></button></header>{children}</div>
-  </dialog>;
+  </dialog>, document.body);
 }
 
 const Toasts = createContext<(s: string) => void>(() => {});
@@ -63,6 +65,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
 const PATHS = {
   search: "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Zm4.8-1.7L20 20", bell: "M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15L6 16Zm4 4.5h4", user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7.5 8a7.5 7.5 0 0 1 15 0",
+  cart: "M3 4h2.5l2.3 11h10L20.5 7.5H6.3M9 19.5h.01M17 19.5h.01",
   shop: "M4 9.5 5.5 4h13L20 9.5M4 9.5a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0 2.7 2.7 0 0 0 5.3 0M5.5 12.5V20h13v-7.5M10 20v-4.5h4V20", x: "m6 6 12 12M18 6 6 18", plus: "M12 5v14M5 12h14", image: "M4 5h16v14H4zM4 16l5-5 4 4 2.5-2.5L20 17M15.5 9.5h.01",
 } as const;
 export const Icon = ({ name }: { name: keyof typeof PATHS }) => <svg className="ic" viewBox="0 0 24 24" aria-hidden="true"><path d={PATHS[name]} /></svg>;

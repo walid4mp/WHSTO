@@ -45,11 +45,14 @@ export function withStore<R>(user: string, storeId: string, perm: StorePermissio
       if (!can(now.role, perm)) throw forbidden("missing_store_permission", perm);
       m.role = now.role;
     }
+    // الطلبات القائمة تُنجز أو تُلغى حتى لو أُوقف المتجر، فلا يعلق زبون
+    if (perm === "orders.write") return fn({ ...s, store, role: m.role, userId: user });
     if (write && store.moderation === "suspended") throw forbidden("store_suspended");
     if (write && store.status === "closed") throw conflict("store_closed");
     return fn({ ...s, store, role: m.role, userId: user });
   });
 }
+export const leaveStore = (tx: Tx) => tx.execute(sql`SELECT set_config('store.store_id', '', true)`);
 /** خطوة داخل سياق متجر يقررها النظام لا البائع (مثل الموافقة التلقائية) */
 export async function asPlatform<R>(tx: Tx, fn: () => Promise<R>) {
   await tx.execute(sql`SELECT set_config('store.platform', 'on', true)`);

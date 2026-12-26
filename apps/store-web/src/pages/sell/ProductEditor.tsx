@@ -7,6 +7,7 @@ import { LANGS, useT, type Lang } from "../../lib/i18n";
 import { pick, useAction, useLoad } from "../../lib/util";
 import { ImagePick } from "../../ImagePick";
 import { Area, Check, ErrorNote, Icon, Input, Load, onSubmit, Select, Submit, useToast } from "../../ui";
+import { Appeal } from "./Appeal";
 import type { Panel } from "./Manage";
 import { StockDialog } from "./Stock";
 
@@ -61,7 +62,7 @@ function Editor({ s, locked, initial }: Panel & { initial: MerchantProduct | nul
   return <><form className="form editor" onSubmit={onSubmit(() => save.run(server ? undefined : "active"))}>
     <p><Link to={`/sell/${s.id}/products`}>{t("sell.tab.products")}</Link></p>
     <h2>{t(server ? "prod.edit" : "prod.new")} {server && <span className={`tag ${server.status}`}>{t(`prod.status.${server.status}`)}</span>}</h2>
-    {server?.moderation === "removed" && <p className="note bad">{t("prod.removed", { reason: server.moderationReason ?? "" })}</p>}
+    {server?.moderation === "removed" && <p className="note bad">{t("prod.removed", { reason: server.moderationReason ?? "" })}{can(s.role, "store.update") && <Appeal storeId={s.id} productId={server.id} />}</p>}
     {live && s.status !== "active" && <p className="note">{t("prod.store_unpublished")}</p>}
     <fieldset disabled={!writable || save.busy} className="plain">
       <div className="langs" role="group" aria-label={t("prod.languages")}>{(Object.keys(LANGS) as Lang[]).map((k) => <button type="button" key={k} aria-pressed={tab === k} onClick={() => setTab(k)}>{LANGS[k]}{d.title[k]?.trim() ? " ✓" : ""}</button>)}</div>

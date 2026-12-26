@@ -1,0 +1,49 @@
+import { useRef, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { endpoints as E, formatMoney, StoreApiError, type Address } from "@whsto/store-api";
+import { AddressForm } from "../AddressForm";
+import { store } from "../lib/api";
+import { useCart } from "../lib/cart";
+import { useT } from "../lib/i18n";
+import { countryName, join, pick, useAction, useLoad } from "../lib/util";
+import { days, options } from "../OrderParts";
+import { ErrorNote, Input, Load, onSubmit, Submit, useTitle, useToast } from "../ui";
+
+export default function Checkout() {
+  const { t } = useT(), l = useLoad("addr", () => store.call(E.addresses, {})); useTitle(t("checkout.title"));
+  return <div className="wrap narrow"><h1>{t("checkout.title")}</h1><Load of={l}>{(d) => d.items.length ? <Steps list={d.items} reload={l.reload} />
+    : <><p className="note">{t("checkout.first_address")}</p><div className="form"><AddressForm close={() => {}} done={l.reload} /></div></>}</Load></div>;
+}
+function Steps({ list, reload }: { list: Address[]; reload(): Promise<void> }) {
+  const { t, lang } = useT(), nav = useNavigate(), toast = useToast(), { setCount } = useCart();
+  const [addressId, setAddress] = useState(list[0].id), [adding, setAdding] = useState(false), [rate, setRate] = useState<Record<string, string>>({}), [note, setNote] = useState<Record<string, string>>({});
+  const a = list.find((x) => x.id === addressId) ?? list[0], l = useLoad(`co${a.country}`, () => store.call(E.cart, { query: { country: a.country } }));
+  const key = useRef(crypto.randomUUID()); // لكل شراء: إعادة المحاولة بعد انقطاع لا تكرر الطلب
+  const stores = l.data?.cart.stores.map((s) => { const r = s.rates?.find((x) => x.id === rate[s.store.id]) ?? s.rates?.[0]; return { ...s, rate: r, ok: !!r && s.items.every((i) => i.state === "ok") }; }) ?? [];
+  const ready = stores.filter((s) => s.ok), sums = new Map<string, number>();
+  for (const s of ready) sums.set(s.subtotal.currency, (sums.get(s.subtotal.currency) ?? 0) + s.subtotal.amount + s.rate!.price.amount);
+  const go = useAction(async () => {
+    try {
+      const r = await store.call(E.checkout, { body: { checkoutId: key.current, addressId: a.id, stores: ready.map((s) => ({ storeId: s.store.id, rateId: s.rate!.id, total: s.subtotal.amount + s.rate!.price.amount, note: note[s.store.id]?.trim() || undefined })) } });
+      setCount(stores.filter((s) => !s.ok).reduce((n, s) => n + s.items.length, 0));
+      toast(t(r.orders.length > 1 ? "checkout.done_many" : "checkout.done")); nav(r.orders.length === 1 ? `/orders/${r.orders[0].id}` : "/orders", { replace: true });
+    } catch (e) { if (e instanceof StoreApiError && e.code === "cart_changed") await l.reload(); throw e; } // يعرض الأسعار الجديدة ليؤكدها
+  });
+  return <form className="checkout" onSubmit={onSubmit(go.run)}>
+    <h2>{t("checkout.address")}</h2>
+    <fieldset className="choices"><legend className="sr">{t("checkout.address")}</legend>{list.map((x) => <label key={x.id}><input type="radio" name="address" checked={x.id === a.id} onChange={() => setAddress(x.id)} /><span><b>{x.label ?? x.recipient}</b><small>{join([x.label && x.recipient, x.line1, x.city, countryName(x.country, lang)], lang)}</small></span></label>)}</fieldset>
+    <button type="button" className="link" onClick={() => setAdding(true)}>{t("account.add_address")}</button>
+    <Load of={l}>{() => stores.length ? <>{stores.map((s) => <section key={s.store.id} className="parcel"><h2>{s.store.name}</h2>
+      <ul className="brief">{s.items.map((i) => <li key={i.variantId} className={i.state === "ok" ? "" : "out"}><span>{join([pick(i.title, lang), options(i.options)], lang)} <bdi dir="ltr">× {i.qty}</bdi></span><span>{i.state === "ok" ? formatMoney({ ...i.price, amount: i.price.amount * i.qty }, lang) : i.state === "gone" ? t("cart.gone") : t("cart.short", { n: i.available ?? 0 })}</span></li>)}</ul>
+      {s.items.some((i) => i.state !== "ok") ? <p className="note bad">{t("checkout.skipped_changed")} <Link to="/cart">{t("cart.view")}</Link></p>
+        : !s.rate ? <p className="note bad">{t("checkout.no_rate", { store: s.store.name, country: countryName(a.country, lang) })}</p>
+        : <><fieldset className="choices"><legend>{t("checkout.delivery")}</legend>{s.rates!.map((r) => <label key={r.id}><input type="radio" name={s.store.id} checked={r.id === s.rate!.id} onChange={() => setRate({ ...rate, [s.store.id]: r.id })} /><span><b>{r.name}</b>{days(t, r) && <small>{days(t, r)}</small>}</span><span>{r.price.amount ? formatMoney(r.price, lang) : t("cart.free")}</span></label>)}</fieldset>
+          <Input label={t("checkout.note")} optional maxLength={500} value={note[s.store.id] ?? ""} onText={(v) => setNote({ ...note, [s.store.id]: v })} />
+          <dl className="sums"><dt>{t("cart.total")}</dt><dd><b>{formatMoney({ ...s.subtotal, amount: s.subtotal.amount + s.rate.price.amount }, lang)}</b></dd></dl></>}</section>)}
+      <h2>{t("order.payment")}</h2><p>{t("checkout.cod")}</p>
+      <ErrorNote error={go.error} />
+      <div className="savebar"><Submit busy={go.busy} disabled={!ready.length}>{t("checkout.confirm")}</Submit>{!!sums.size && <span>{t("cart.total")}: <b>{[...sums].map(([currency, amount]) => formatMoney({ amount, currency }, lang)).join(" + ")}</b></span>}</div></>
+      : <div className="empty"><p>{t("cart.empty")}</p><Link className="btn" to="/">{t("c.go_market")}</Link></div>}</Load>
+    {adding && <AddressForm dialog close={() => setAdding(false)} done={reload} added={setAddress} />}
+  </form>;
+}

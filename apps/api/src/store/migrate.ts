@@ -56,6 +56,7 @@ export const migrateDown = (withData = false) => locked(async (c) => {
   await c.query(m.down);
   await c.query("DELETE FROM public.__store_migrations WHERE id = $1", [last.id]);
   if (!(await applied(c)).length) await c.query("DROP TABLE public.__store_migrations");
+  else await c.query("ALTER TABLE store.stores FORCE ROW LEVEL SECURITY; ALTER TABLE store.customers FORCE ROW LEVEL SECURITY"); // العزل يعود كما كان
   return last.id;
 });
 

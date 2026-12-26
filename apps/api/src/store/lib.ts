@@ -117,9 +117,10 @@ export async function merchantProducts(tx: Tx, rows: ProductRow[], currencyOf: s
 /** للعموم: لا كمية ولا SKU، بل «متوفر» فقط */
 export async function publicProducts(tx: Tx, rows: Array<{ p: ProductRow; s: { id: string; slug: string; name: string; currency: string } }>): Promise<PublicProduct[]> {
   const r = await related(tx, rows.map((x) => x.p));
+  const ship = new Set(rows.length ? (await tx.selectDistinct({ id: T.rates.storeId }).from(T.rates).where(and(inArray(T.rates.storeId, [...new Set(rows.map((x) => x.s.id))]), eq(T.rates.active, true)))).map((x) => x.id) : []);
   return rows.map(({ p, s }) => ({
     id: p.id, title: p.title, description: p.description, categoryId: p.categoryId, type: p.productType, images: images(r.media, p.id), createdAt: p.createdAt.toISOString(),
-    store: { id: s.id, slug: s.slug, name: s.name },
+    store: { id: s.id, slug: s.slug, name: s.name, acceptsOrders: ship.has(s.id) },
     variants: r.variants.filter((v) => v.productId === p.id && v.active).map((v) => ({
       id: v.id, options: v.options, price: money(v.priceMinor, s.currency), compareAt: v.compareAtMinor === null ? null : money(v.compareAtMinor, s.currency), inStock: !v.trackStock || v.stock > 0,
     })),

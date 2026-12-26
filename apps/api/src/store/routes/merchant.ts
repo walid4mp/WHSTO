@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { and, count, desc, eq, ne, sql } from "drizzle-orm";
+import { and, count, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { endpoints as E, type StoreRole } from "@whsto/store-api";
 import { schema, type Tx } from "../../db/index.js";
 import { badRequest, conflict, forbidden, notFound } from "../../lib/errors.js";
@@ -78,6 +78,7 @@ export default async function merchantRoutes(app: FastifyInstance) {
 
   route(app, E.setStoreStatus, async ({ userId, params, body }) => withStore(userId, params.storeId, body.status === "closed" ? "store.close" : "store.publish", async (s) => {
     if (body.status === "paused" && s.store.status !== "active") throw conflict("store_not_active");
+    if (body.status === "closed" && (await s.tx.select({ id: T.orders.id }).from(T.orders).where(and(eq(T.orders.storeId, s.store.id), inArray(T.orders.status, ["placed", "confirmed", "shipped"]))).limit(1)).length) throw conflict("store_has_open_orders");
     const [row] = await s.tx.update(S).set({ status: body.status, updatedAt: new Date() }).where(eq(S.id, s.store.id)).returning();
     await log(s, s.store.id, `store.${body.status}`, s.store.id, { from: s.store.status });
     return { store: merchantStore(row, s.role) };

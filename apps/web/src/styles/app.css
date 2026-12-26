@@ -1085,6 +1085,7 @@ html[dir="ltr"] .cmp-field .textarea { padding-right: 44px; padding-left: 16px; 
 .store-facts { display: grid; grid-template-columns: auto 1fr; gap: 6px var(--s2); margin: 0; }
 .store-facts dt { color: var(--text-3); } .store-facts dd { margin: 0; overflow-wrap: anywhere; }
 ul.plain { list-style: none; margin: 0; padding: 0; } ul.plain > li { padding: 10px 0; border-bottom: 1px solid var(--border); } ul.plain > li:last-child { border-bottom: 0; }
+.store-cases > li { padding-block: 16px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
 .store-products > li { display: flex; gap: 12px; align-items: flex-start; }
 .store-products img, .store-products .ph { width: 56px; height: 70px; object-fit: cover; border-radius: var(--r-sm); background: var(--surface-2); flex: none; }
 .store-products .linkish { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: inherit; text-align: start; cursor: pointer; } .store-products .linkish:hover { text-decoration: underline; }

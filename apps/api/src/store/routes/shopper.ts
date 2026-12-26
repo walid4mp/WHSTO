@@ -11,7 +11,7 @@ const MAX_ADDRESSES = 20;
 const view = ({ userId: _u, createdAt: _c, ...a }: typeof A.$inferSelect): Address => a;
 
 /** ينشئ ملف المتسوق عند أول حاجة، ويقفله فتتسلسل تعديلات العناوين */
-async function customer(s: Scope, userId: string) {
+export async function customer(s: Scope, userId: string) {
   await s.tx.insert(C).values({ userId }).onConflictDoNothing();
   return (await s.tx.select().from(C).where(eq(C.userId, userId)).for("update"))[0];
 }

@@ -224,7 +224,9 @@ describe("العزل", () => {
     createStore: { slug: "valid-slug", name: "NN", country: "DZ", currency: "DZD" }, updateShopper: {}, readNotifications: {},
     createAddress: { recipient: "x", phone: "+213555000111", country: "DZ", city: "x", line1: "x" }, updateAddress: { recipient: "x", phone: "+213555000111", country: "DZ", city: "x", line1: "x" },
     adminModerateStore: { moderation: "suspended", reason: "reason" }, adminReviewMarketplace: { decision: "approved", reason: "reason" }, adminModerateProduct: { moderation: "removed", reason: "reason" },
-    adminCreateCategory: { slug: "abc", name: { ar: "x" } }, adminUpdateCategory: {}, adminUpdateSettings: {},
+    adminCreateCategory: { slug: "abc", name: { ar: "x" } }, adminUpdateCategory: {}, adminUpdateSettings: {}, adminResolveCase: { status: "accepted", reply: "تم التحقق" },
+    addToCart: { variantId: uuid() }, setCartItem: { qty: 1 }, checkout: { checkoutId: uuid(), addressId: uuid(), stores: [{ storeId: uuid(), rateId: uuid(), total: 1 }] }, report: { storeId: uuid(), reason: "other", details: "تفاصيل كافية" },
+    createRate: { name: "x", countries: [], price: 1 }, updateRate: { name: "x", countries: [], price: 1 }, moveOrder: { status: "confirmed" }, recordPayment: { status: "paid" }, appeal: { details: "تفاصيل كافية" },
   };
   const hit = (name: keyof typeof E, ids: Record<string, string>, token?: string) => {
     const e = E[name] as Endpoint;
@@ -247,7 +249,7 @@ describe("العزل", () => {
     const a = await user(), b = await user(), s = await newStore(a), p = await newProduct(a, s.id), mine = await newStore(b);
     await publish(a, s.id, p.id); // حتى لو كان منشوراً للعموم
     const ids = { storeId: mine.id, productId: p.id, variantId: p.variants[0].id, userId: a.id };
-    for (const n of ["merchantProduct", "updateProduct", "createVariant", "updateVariant", "adjustStock", "stockMovements", "updateMember", "removeMember"] as const) expect([n, (await hit(n, ids, b.token)).status]).toEqual([n, 404]);
+    for (const n of ["merchantProduct", "updateProduct", "createVariant", "updateVariant", "adjustStock", "stockMovements", "updateMember", "removeMember", "updateRate", "deleteRate", "merchantOrder", "moveOrder", "recordPayment"] as const) expect([n, (await hit(n, ids, b.token)).status]).toEqual([n, 404]);
     expect((await b.c.call(E.merchantProducts, { params: { storeId: mine.id } })).items).toEqual([]);
   });
   it("بلا حساب 401، وبلا صلاحية إدارية 403 لكل مسار", async () => {
@@ -411,13 +413,17 @@ describe("الهجرات", () => {
     const before = await snap();
     await expect(migrateDown()).rejects.toThrow(/--with-data/);
     expect(await pendingMigrations()).toEqual([]);
+    expect(await migrateDown(true)).toBe("0002_orders");
+    // التراجع عن الطلبات وحدها يُبقي المتاجر وعزلها
+    expect((await pool.query("SELECT to_regclass('store.orders') o, (SELECT relforcerowsecurity FROM pg_class WHERE oid = 'store.stores'::regclass) f")).rows[0]).toEqual({ o: null, f: true });
+    expect(await pendingMigrations()).toEqual(["0002_orders"]);
     expect(await migrateDown(true)).toBe("0001_foundation");
     expect((await pool.query("SELECT to_regnamespace('store') s, to_regclass('public.__store_migrations') t")).rows[0]).toEqual({ s: null, t: null });
     expect(await snap()).toEqual(before);
-    expect(await pendingMigrations()).toEqual(["0001_foundation"]);
-    expect(await migrateUp()).toEqual(["0001_foundation"]);
+    expect(await pendingMigrations()).toEqual(["0001_foundation", "0002_orders"]);
+    expect(await migrateUp()).toEqual(["0001_foundation", "0002_orders"]);
     expect(await migrateUp()).toEqual([]);
-    expect(await migrateDown()).toBe("0001_foundation"); // فارغ: مسموح
+    expect([await migrateDown(), await migrateDown()]).toEqual(["0002_orders", "0001_foundation"]); // فارغ: مسموح
     await db.execute(sql`SELECT 1`);
   });
 });

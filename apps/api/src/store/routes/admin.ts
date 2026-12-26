@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { and, asc, count, desc, eq } from "drizzle-orm";
+import { and, asc, count, desc, eq, sql } from "drizzle-orm";
 import { schema } from "../../db/index.js";
 import { endpoints as E } from "@whsto/store-api";
 import { conflict, forbidden, notFound } from "../../lib/errors.js";
@@ -7,6 +7,7 @@ import { adminAudit } from "../../lib/audit.js";
 import { log, notifyStoreUser, withPlatform, type Scope } from "../context.js";
 import { adminStore, before, getSettings, matches, merchantProducts, paged, pgCode, route } from "../lib.js";
 import * as T from "../schema.js";
+import { orderHeads } from "./orders.js";
 
 const S = T.stores, C = T.categories;
 
@@ -90,6 +91,40 @@ export default async function adminRoutes(app: FastifyInstance) {
     await adminAudit(req, "store.category_update", "store_category", params.id, body, { name: old.name, sort: old.sort, active: old.active }, s.tx);
     return { category };
   }), { permission: "store.categories" });
+
+  route(app, E.adminOverview, async ({ userId }) => withPlatform(userId, async ({ tx }) => ({
+    pendingStores: (await tx.select({ n: count() }).from(S).where(eq(S.marketplaceStatus, "pending")))[0].n, openCases: (await tx.select({ n: count() }).from(T.cases).where(eq(T.cases.status, "open")))[0].n,
+  })), { permission: "store.view" });
+  // البحث برقم الطلب فقط: نص بحث البائع يضم اسم الزبون وهاتفه
+  route(app, E.adminOrders, async ({ userId, query: q }) => withPlatform(userId, async ({ tx }) => {
+    const O = T.orders;
+    const rows = await tx.select().from(O).where(and(q.q ? sql`strpos(${O.number}, ${q.q.trim().toUpperCase()}) > 0` : undefined, q.storeId ? eq(O.storeId, q.storeId) : undefined, q.status ? eq(O.status, q.status) : undefined, before(q.cursor, O.createdAt, O.id)))
+      .orderBy(desc(O.createdAt), desc(O.id)).limit(q.limit + 1);
+    return paged(rows, q.limit, await orderHeads(tx, rows));
+  }), { permission: "store.view" });
+
+  // ── البلاغات والاعتراضات ──
+  route(app, E.adminCases, async ({ userId, query: q }) => withPlatform(userId, async ({ tx }) => {
+    const K = T.cases, U = schema.users;
+    const rows = await tx.select({ k: K, store: { id: S.id, name: S.name, ownerId: S.ownerId }, title: T.products.title, orderNumber: T.orders.number, user: { id: U.id, username: U.username, displayName: U.displayName } }).from(K)
+      .innerJoin(S, eq(S.id, K.storeId)).innerJoin(U, eq(U.id, K.userId)).leftJoin(T.products, eq(T.products.id, K.productId)).leftJoin(T.orders, eq(T.orders.id, K.orderId))
+      .where(and(q.status ? eq(K.status, q.status) : undefined, q.kind ? eq(K.kind, q.kind) : undefined, before(q.cursor, K.createdAt, K.id))).orderBy(desc(K.createdAt), desc(K.id)).limit(q.limit + 1);
+    return paged(rows.map((r) => r.k), q.limit, rows.map(({ k, store, title, orderNumber, user }) => ({
+      id: k.id, kind: k.kind, reason: k.reason, details: k.details, status: k.status, reply: k.reply, createdAt: k.createdAt.toISOString(), store, user, orderNumber, product: k.productId && title ? { id: k.productId, title } : null,
+    })));
+  }), { permission: "store.moderate" });
+  /** يغلق الملف ويرد على صاحبه. لا يغيّر المتجر أو المنتج: ذلك قرار مستقل بسببه */
+  route(app, E.adminResolveCase, async ({ req, userId, params, body }) => withPlatform(userId, async (s) => {
+    const K = T.cases, [k] = await s.tx.select().from(K).where(eq(K.id, params.id)).for("update");
+    if (!k) throw notFound("case_not_found");
+    if (k.status !== "open") throw conflict("case_closed");
+    const [st] = await s.tx.select({ ownerId: S.ownerId, name: S.name }).from(S).where(eq(S.id, k.storeId));
+    if (st.ownerId === userId || k.userId === userId) throw forbidden("own_store");
+    await s.tx.update(K).set({ ...body, resolvedAt: new Date() }).where(eq(K.id, k.id));
+    await adminAudit(req, "store.case_resolve", "store_case", k.id, body, { kind: k.kind, storeId: k.storeId }, s.tx);
+    await notifyStoreUser(s, { userId: k.userId, storeId: k.storeId, type: `case_${k.kind}`, data: { storeName: st.name, status: body.status, reason: body.reply } });
+    return { ok: true as const };
+  }), { permission: "store.moderate" });
 
   route(app, E.adminSettings, async ({ userId }) => withPlatform(userId, async ({ tx }) => ({ settings: await getSettings(tx) })), { permission: "store.settings" });
   route(app, E.adminUpdateSettings, async ({ req, userId, body }) => withPlatform(userId, async (s) => {

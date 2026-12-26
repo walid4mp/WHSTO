@@ -1,6 +1,6 @@
 /** قسم WHSTO STORE في لوحة الإدارة: طلبات السوق، المتاجر، المنتجات، التصنيفات، الإعدادات */
 import { useEffect, useState } from "react";
-import { endpoints as E, formatMoney, STORE_PREFIX, type AdminProduct, type AdminStore, type CallArgs, type Category, type Endpoint, type Result, type StoreSettings } from "@whsto/store-api";
+import { endpoints as E, formatMoney, STORE_PREFIX, ORDER_STATUSES, type AdminProduct, type AdminStore, type CallArgs, type Category, type Endpoint, type Result, type StoreCase, type StoreSettings } from "@whsto/store-api";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { errorText } from "../../lib/errors";
@@ -17,8 +17,8 @@ const call = <T extends Endpoint>(e: T, a: CallArgs<T>) => {
 
 type Can = (p: Perm) => boolean;
 const REASON_MIN = 5; // كما في العقد
-const TONE: Record<string, string> = { active: "badge-success", ok: "badge-success", approved: "badge-success", pending: "badge-warning", restricted: "badge-warning", paused: "badge-warning", suspended: "badge-danger", removed: "badge-danger", rejected: "badge-danger" };
-function Tag({ group, value }: { group: "status" | "moderation" | "market" | "pstatus" | "pmoderation"; value: string }) {
+const TONE: Record<string, string> = { active: "badge-success", ok: "badge-success", approved: "badge-success", pending: "badge-warning", restricted: "badge-warning", paused: "badge-warning", suspended: "badge-danger", removed: "badge-danger", rejected: "badge-danger", accepted: "badge-success", delivered: "badge-success", placed: "badge-warning", cancelled: "badge-danger", returned: "badge-danger" };
+function Tag({ group, value }: { group: "status" | "moderation" | "market" | "pstatus" | "pmoderation" | "order" | "case"; value: string }) {
   const { t } = useI18n();
   return <span className={`badge ${TONE[value] ?? ""}`}>{t(`storeAdmin.${group}.${value}`)}</span>;
 }
@@ -51,17 +51,20 @@ function Filter({ label, value, onChange, group, values }: { label: string; valu
   return <select className="input" style={{ width: "auto" }} aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}><option value="">{label}: {t("common.all")}</option>{values.map((v) => <option key={v} value={v}>{t(`storeAdmin.${group}.${v}`)}</option>)}</select>;
 }
 
-type Tab = "requests" | "stores" | "products" | "categories" | "settings";
+type Tab = "requests" | "cases" | "stores" | "products" | "orders" | "categories" | "settings";
 export default function StoreAdmin({ can }: { can: Can }) {
   const { t } = useI18n();
   const [tab, setTab] = useState<Tab>("requests");
-  const tabs = (["requests", "stores", "products", "categories", "settings"] as const).filter((k) => (k !== "categories" || can("store.categories")) && (k !== "settings" || can("store.settings")));
+  const n = useAsync(() => call(E.adminOverview, {}), [tab]).data, waits: Partial<Record<Tab, number>> = { requests: n?.pendingStores, cases: n?.openCases };
+  const tabs = (["requests", "cases", "stores", "products", "orders", "categories", "settings"] as const).filter((k) => (k !== "cases" || can("store.moderate")) && (k !== "categories" || can("store.categories")) && (k !== "settings" || can("store.settings")));
   return (
     <>
       <Head title={t("admin.store")} />
-      <Tabs value={tab} onChange={setTab} items={tabs.map((k) => [k, t(`storeAdmin.tabs.${k}`)])} />
+      <Tabs value={tab} onChange={setTab} items={tabs.map((k) => [k, `${t(`storeAdmin.tabs.${k}`)}${waits[k] ? ` (${waits[k]})` : ""}`])} />
       {tab === "requests" && <Stores key="requests" can={can} requests />}
       {tab === "stores" && <Stores key="stores" can={can} />}
+      {tab === "cases" && <Cases can={can} />}
+      {tab === "orders" && <Orders />}
       {tab === "products" && <Products can={can} />}
       {tab === "categories" && <Categories />}
       {tab === "settings" && <Settings />}
@@ -93,6 +96,41 @@ function Stores({ can, requests = false }: { can: Can; requests?: boolean }) {
       {open && <StoreDetail id={open} can={can} onClose={() => setOpen(null)} onChanged={p.reload} />}
     </>
   );
+}
+
+/** بلاغات المتسوقين واعتراضات البائعين. الرد يغلق الملف؛ القرار بشأن المتجر أو المنتج من بطاقة المتجر */
+function Cases({ can }: { can: Can }) {
+  const { t, locale } = useI18n(), loc = useLocalized(), toast = useToast(), { user } = useAuth(), { ask, el } = useReason();
+  const [status, setStatus] = useState("open"), [kind, setKind] = useState(""), [open, setOpen] = useState<string | null>(null), [busy, setBusy] = useState(false);
+  const p = usePages((cursor) => call(E.adminCases, { query: { cursor, status: (status || undefined) as StoreCase["status"] | undefined, kind: (kind || undefined) as StoreCase["kind"] | undefined } }), [status, kind]);
+  const close = async (k: StoreCase, to: "accepted" | "rejected") => {
+    const reply = await ask(t(`storeAdmin.do.case_${to}`), { min: REASON_MIN, max: 500, hint: t("storeAdmin.replyHint") }); if (!reply) return;
+    setBusy(true);
+    try { await call(E.adminResolveCase, { params: { id: k.id }, body: { status: to, reply } }); toast(t("common.saved")); } catch (e) { toast(errorText(e, t)); } finally { setBusy(false); p.reload(); }
+  };
+  return <>
+    <p className="small muted" style={{ marginBottom: 16 }}>{t("storeAdmin.casesHint")}</p>
+    <div className="row wrap" style={{ marginBottom: 16 }}><Filter label={t("common.status")} value={status} onChange={setStatus} group="case" values={["open", "accepted", "rejected"]} /><Filter label={t("storeAdmin.kindCol")} value={kind} onChange={setKind} group="kind" values={["report", "appeal"]} /></div>
+    <Async s={p.s}>{() => p.items.length === 0 ? <Empty icon="store" title={t("storeAdmin.noCases")} /> : <ul className="plain store-cases">{p.items.map((k) => { const mine = k.store.ownerId === user?.id || k.user.id === user?.id; return <li key={k.id} className="stack-1">
+      <div className="row wrap"><span className="badge">{t(`storeAdmin.kind.${k.kind}`)}</span>{k.kind === "report" && <b className="small">{t(`storeAdmin.reasons.${k.reason}`)}</b>}{k.status !== "open" && <Tag group="case" value={k.status} />}<span className="xs faint">{fmtDate(k.createdAt, locale)}</span></div>
+      <p className="small" dir="auto" style={{ whiteSpace: "pre-line" }}>{k.details}</p>
+      <p className="xs muted">{t("storeAdmin.about")}: {k.store.name}{k.product && <>, {loc(k.product.title)}</>}{k.orderNumber && <>, <bdi>{k.orderNumber}</bdi></>}. {t("storeAdmin.from_user")}: {k.user.displayName} <bdi dir="ltr">@{k.user.username}</bdi></p>
+      {k.reply && <p className="small"><b>{t("storeAdmin.reply")}:</b> <span dir="auto">{k.reply}</span></p>}
+      <div className="row wrap"><button className="btn btn-ghost btn-sm" onClick={() => setOpen(k.store.id)}>{t("storeAdmin.openStore")}</button>{k.status === "open" && (mine ? <span className="xs muted">{t("storeAdmin.ownStore")}</span> : <><button className="btn btn-primary btn-sm" disabled={busy} onClick={() => close(k, "accepted")}>{t("storeAdmin.do.case_accepted")}</button><button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => close(k, "rejected")}>{t("storeAdmin.do.case_rejected")}</button></>)}</div></li>; })}</ul>}</Async>
+    <More p={p} />{el}{open && <StoreDetail id={open} can={can} onClose={() => setOpen(null)} onChanged={p.reload} />}
+  </>;
+}
+
+/** للمتابعة فقط: بلا اسم الزبون وعنوانه، وبلا أي إجراء */
+function Orders() {
+  const { t, locale } = useI18n(), loc = useLocalized(), [q, setQ] = useState(""), [status, setStatus] = useState("");
+  const p = usePages((cursor) => call(E.adminOrders, { query: { cursor, q: q || undefined, status: (status || undefined) as (typeof ORDER_STATUSES)[number] | undefined } }), [q, status]);
+  return <>
+    <div className="row wrap" style={{ marginBottom: 16 }}><Search onSearch={setQ} label={t("storeAdmin.searchOrders")} /><Filter label={t("common.status")} value={status} onChange={setStatus} group="order" values={ORDER_STATUSES} /></div>
+    <Async s={p.s}>{() => p.items.length === 0 ? <Empty icon="store" title={t("storeAdmin.noOrders")} /> : <div className="table-wrap"><table className="table"><thead><tr><th>{t("storeAdmin.orderCol")}</th><th>{t("storeAdmin.storeCol")}</th><th>{t("storeAdmin.tabs.products")}</th><th>{t("common.status")}</th><th>{t("storeAdmin.payCol")}</th><th>{t("storeAdmin.total")}</th><th>{t("common.date")}</th></tr></thead>
+      <tbody>{p.items.map((o) => <tr key={o.id}><td><bdi className="bold">{o.number}</bdi></td><td>{o.store.name}</td><td className="small">{o.items.map((i) => `${loc(i.title)} × ${fmtNum(i.qty, locale)}`).join(locale === "ar" ? "، " : ", ")}</td><td><Tag group="order" value={o.status} /></td><td className="small">{t(`storeAdmin.pay.${o.paymentStatus}`)}</td><td>{formatMoney(o.total, locale)}</td><td className="small">{fmtDate(o.createdAt, locale)}</td></tr>)}</tbody></table></div>}</Async>
+    <More p={p} />
+  </>;
 }
 
 function StoreDetail({ id, can, onClose, onChanged }: { id: string; can: Can; onClose(): void; onChanged(): void }) {
