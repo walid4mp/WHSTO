@@ -14,6 +14,7 @@ import { activeOtp, consumeOtp, issueOtp } from "../lib/otp.js";
 import { audit, securityEvent } from "../lib/audit.js";
 import { encrypt, decrypt, randomToken, sha256 } from "../lib/crypto.js";
 import { sendMail } from "../lib/mailer.js";
+import { reserveAttempt } from "../lib/login-guard.js";
 import { GENDERS, detectCountry, pickAvatar } from "../lib/identity.js";
 import { matchNewPhone } from "./discovery.js";
 
@@ -90,7 +91,9 @@ export default async function authRoutes(app: FastifyInstance) {
       if (verified || existing.status === "deleted") throw conflict(contactTaken);
       if (existing.status === "banned") throw forbidden("account_banned");
       // غير مؤكد: نفس الشخص إن طابقت كلمة المرور؛ وإلا نوجهه لتسجيل الدخول أو استعادة كلمة المرور
+      const attempt = await reserveAttempt("login_failed", { userId: existing.id, identifier: b.email ?? b.phone }, req.ip, req.headers["user-agent"]);
       if (!(await verifyPassword(existing.passwordHash, b.password))) throw conflict(b.email ? "email_pending_verification" : "phone_pending_verification");
+      await attempt.succeeded();
       if (b.username.toLowerCase() !== existing.username.toLowerCase()) {
         const [taken] = await db.select({ id: U.id }).from(U).where(and(sql`lower(${U.username}) = lower(${b.username})`, ne(U.id, existing.id))).limit(1);
         if (taken) throw conflict("username_taken");
@@ -179,11 +182,11 @@ export default async function authRoutes(app: FastifyInstance) {
   app.post("/auth/login", loginLimit, async (req) => {
     const b = parse(z.object({ identifier: z.string().min(3).max(254), password: z.string().min(1).max(128), deviceName: z.string().max(120).optional() }), req.body);
     const u = await findByIdentifier(b.identifier);
+    // حد لكل حساب لا يعتمد على IP. المحاولة تُسجَّل login_failed مقدماً وتُحذف عند النجاح
+    const attempt = await reserveAttempt("login_failed", { userId: u?.id, identifier: b.identifier }, req.ip, req.headers["user-agent"]);
     const ok = u ? await verifyPassword(u.passwordHash, b.password) : await verifyPassword(null, b.password);
-    if (!u || !ok || u.status === "deleted") {
-      await securityEvent(u?.id ?? null, "login_failed", req.ip, req.headers["user-agent"], { identifier: b.identifier.slice(0, 64) });
-      throw unauthorized("invalid_credentials");
-    }
+    if (!u || !ok || u.status === "deleted") throw unauthorized("invalid_credentials");
+    await attempt.succeeded();
     if (u.status === "banned") throw forbidden("account_banned");
     if (u.totpEnabled) return { mfaRequired: true, mfaToken: await signPurpose(u.id, "mfa") };
     const tokens = await createSession(u.id, req, b.deviceName);
@@ -196,6 +199,7 @@ export default async function authRoutes(app: FastifyInstance) {
     const userId = await verifyPurpose(b.mfaToken, "mfa");
     const [u] = await db.select().from(U).where(eq(U.id, userId));
     if (!u?.totpEnabled || !u.totpSecretEnc) throw unauthorized();
+    const attempt = await reserveAttempt("mfa_failed", { userId: u.id }, req.ip, req.headers["user-agent"]);
     let ok = false;
     if (/^\d{6}$/.test(b.code)) ok = (await verifyTotp({ secret: decrypt(u.totpSecretEnc), token: b.code, epochTolerance: 30 })).valid;
     else {
@@ -207,7 +211,8 @@ export default async function authRoutes(app: FastifyInstance) {
         await securityEvent(u.id, "recovery_code_used", req.ip, req.headers["user-agent"]);
       }
     }
-    if (!ok) { await securityEvent(u.id, "mfa_failed", req.ip); throw unauthorized("invalid_2fa_code"); }
+    if (!ok) throw unauthorized("invalid_2fa_code");
+    await attempt.succeeded();
     const tokens = await createSession(u.id, req, b.deviceName);
     await securityEvent(u.id, "login", req.ip, req.headers["user-agent"], { mfa: true });
     return { user: publicSelf(u), ...tokens };

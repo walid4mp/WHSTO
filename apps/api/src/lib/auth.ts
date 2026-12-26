@@ -10,8 +10,10 @@ import { randomToken, sha256 } from "./crypto.js";
 const secret = new TextEncoder().encode(config.JWT_SECRET);
 
 export const hashPassword = (p: string) => hash(p, { memoryCost: 19456, timeCost: 2, parallelism: 1 });
+/** تجزئة وهمية تُفحص عند غياب الحساب أو كلمة المرور، فلا يكشف زمن الرد وجود الحساب */
+let dummyHash: Promise<string> | undefined;
 export const verifyPassword = async (h: string | null, p: string) => {
-  if (!h) return false;
+  if (!h) { await verify(await (dummyHash ??= hashPassword(randomToken(24))), p).catch(() => false); return false; }
   try { return await verify(h, p); } catch { return false; }
 };
 

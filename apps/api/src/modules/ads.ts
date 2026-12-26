@@ -3,9 +3,9 @@ import { z } from "zod";
 import { and, desc, eq, sql } from "drizzle-orm";
 import crypto from "node:crypto";
 import { db, schema } from "../db/index.js";
-import { config } from "../config.js";
 import { requireAuth, requireVerified, me } from "../lib/auth.js";
 import { parse, idParam } from "../lib/validate.js";
+import { assertSiteUrls } from "../lib/redirect.js";
 import { badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
 import { applyTx } from "../lib/wallet.js";
 import { recordAdEvent } from "../lib/ads.js";
@@ -132,8 +132,7 @@ export default async function adsRoutes(app: FastifyInstance) {
   app.post("/campaigns/:id/pay", { preHandler: requireVerified }, async (req) => {
     const { id } = parse(idParam, req.params);
     const b = parse(z.object({ successUrl: z.string().url(), cancelUrl: z.string().url() }), req.body);
-    const allowed = config.WEB_ORIGINS.split(",").map((o) => o.trim());
-    if (![b.successUrl, b.cancelUrl].every((u) => allowed.some((o) => u.startsWith(o)) || u.startsWith("https://www.whsto.com"))) throw badRequest("invalid_redirect");
+    assertSiteUrls(b.successUrl, b.cancelUrl);
     const [c] = await db.select().from(CA).where(and(eq(CA.id, id), eq(CA.ownerId, me(req).id)));
     if (!c || c.kind !== "ad") throw notFound();
     if (c.status !== "draft") throw conflict("already_paid");
