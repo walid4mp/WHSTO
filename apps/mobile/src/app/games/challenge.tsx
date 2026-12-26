@@ -15,7 +15,7 @@ export default function Challenge() {
   const game = games.data?.items.find((g) => g.slug === slug && g.meta && maxSeats(g) > 1) ?? null;
   return (
     <Screen>
-      <Header title={`${t("games.challenge")} · ${t(`games.names.${slug}`)}`} onBack={() => (router.canGoBack() ? router.back() : router.replace("/games"))} />
+      <Header title={slug ? `${t("games.challenge")} · ${t(`games.names.${slug}`)}` : t("games.challenge")} onBack={() => (router.canGoBack() ? router.back() : router.replace("/games"))} />
       {games.error ? <ErrorState error={games.error} onRetry={games.reload} /> : !games.data ? <Loading /> : !game ? <Empty icon="game" title={t("common.empty")} /> : (
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: S(2), gap: S(1.5) }}>
           <ChallengeForm game={game} onCreated={(id) => router.replace(`/games/${id}`)} />

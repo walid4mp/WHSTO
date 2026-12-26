@@ -111,6 +111,7 @@ const fr: Dict = {
   },
   explore: { reasons: { followed_by_people_you_follow: "Suivi par des personnes que vous suivez", popular: "Populaire sur WHSTO" }, title: "Explorer", placeholder: "Rechercher des personnes, publications ou hashtags", people: "Personnes", posts: "Publications", tags: "Hashtags", trendingTags: "Hashtags tendance", suggested: "Suggestions pour vous", noResults: "Aucun résultat" },
   messages: {
+    send: "Envoyer",
     title: "Messages", newChat: "Nouvelle discussion", search: "Rechercher", empty: "Aucune discussion", emptySub: "Commencez une conversation avec vos amis",
     pick: "Choisissez une conversation", typeMessage: "Écrire un message…", typing: "écrit…", online: "En ligne", requests: "Demandes de message", inbox: "Boîte de réception",
     deleted: "Ce message a été supprimé", edited: "modifié", seen: "Vu", call: "Appel audio", video: "Appel vidéo", findUser: "Trouver un utilisateur", cannotMessage: "Vous ne pouvez pas écrire à cet utilisateur",

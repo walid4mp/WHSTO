@@ -169,6 +169,8 @@ img, video { max-width: 100%; display: block; }
 .chat-item { display: flex; gap: 12px; padding: 12px var(--s2); align-items: center; cursor: pointer; }
 .chat-item:hover, .chat-item.active { background: var(--surface); }
 .thread { display: grid; grid-template-rows: auto 1fr auto; min-height: 0; height: 100vh; }
+/* لوحة "اختر محادثة": صنف وليس نمطاً مضمّناً، كي تخفيها قاعدة الشاشات الضيقة أدناه */
+.thread.thread-empty { display: grid; place-items: center; grid-template-rows: none; }
 .thread-head { display: flex; align-items: center; gap: 12px; padding: 12px var(--s2); border-bottom: 1px solid var(--border); }
 .thread-body { overflow-y: auto; padding: var(--s2); display: flex; flex-direction: column; gap: 6px; }
 .bubble { max-width: 72%; padding: 10px 14px; border-radius: 18px; background: var(--surface-2); white-space: pre-wrap; word-break: break-word; font-size: var(--fs-sm); }

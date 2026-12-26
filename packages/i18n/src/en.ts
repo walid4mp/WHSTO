@@ -111,6 +111,7 @@ const en: Dict = {
   },
   explore: { reasons: { followed_by_people_you_follow: "Followed by people you follow", popular: "Popular on WHSTO" }, title: "Explore", placeholder: "Search people, posts or hashtags", people: "People", posts: "Posts", tags: "Hashtags", trendingTags: "Trending hashtags", suggested: "Suggested for you", noResults: "No matching results" },
   messages: {
+    send: "Send",
     title: "Messages", newChat: "New chat", search: "Search chats", empty: "No chats yet", emptySub: "Start a conversation with your friends",
     pick: "Pick a conversation to start", typeMessage: "Write a message…", typing: "typing…", online: "Online now", requests: "Message requests", inbox: "Inbox",
     deleted: "This message was deleted", edited: "edited", seen: "Seen", call: "Voice call", video: "Video call", findUser: "Find a user", cannotMessage: "You can't message this user",
