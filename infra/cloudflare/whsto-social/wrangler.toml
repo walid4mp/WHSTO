@@ -7,9 +7,7 @@ workers_dev = false
 
 routes = [
   { pattern = "www.whsto.com/WHSTO.SOCIAL*", zone_name = "whsto.com" },
-  { pattern = "whsto.com/WHSTO.SOCIAL*", zone_name = "whsto.com" },
   { pattern = "www.whsto.com/whsto.social*", zone_name = "whsto.com" },
-  { pattern = "whsto.com/whsto.social*", zone_name = "whsto.com" },
 ]
 
 [vars]
