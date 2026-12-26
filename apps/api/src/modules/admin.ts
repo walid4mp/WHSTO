@@ -16,6 +16,7 @@ import { invalidateModerationCache } from "../lib/moderation.js";
 import { AI_FEATURES, aiHealth, defaultProvider } from "../lib/ai.js";
 import { mediaView } from "./media.js";
 import { BG_KINDS, PERKS, enforceDecor } from "../lib/profile-perks.js";
+import { cancelSubscriptionsNow } from "../lib/verification-billing.js";
 import { VERIFICATION_ICONS, applyAfter, invalidateVerificationTypes, monthsFromNow, setVerification, verificationType } from "../lib/verification.js";
 import { endLive } from "./live.js";
 import { endCall } from "./calls.js";
@@ -497,10 +498,11 @@ export default async function adminRoutes(app: FastifyInstance) {
   });
   app.post("/admin/creators/:userId", { preHandler: requirePermission("payouts.manage") }, async (req) => {
     const { userId } = parse(z.object({ userId: z.string().uuid() }), req.params);
-    const b = parse(z.object({ status: z.enum(["applied", "active", "suspended"]), kycStatus: z.enum(["none", "pending", "verified", "rejected"]), payoutEligible: z.boolean() }).partial(), req.body);
+    const b = parse(z.object({ status: z.enum(["applied", "active", "suspended"]), kycStatus: z.enum(["none", "pending", "verified", "rejected"]), payoutEligible: z.boolean(), reason: z.string().trim().max(500) }).partial(), req.body);
+    const { reason, ...set } = b;
     const [before] = await db.select().from(schema.creatorProfiles).where(eq(schema.creatorProfiles.userId, userId));
     if (!before) throw notFound();
-    const [cp] = await db.update(schema.creatorProfiles).set(b).where(eq(schema.creatorProfiles.userId, userId)).returning();
+    const [cp] = await db.update(schema.creatorProfiles).set(set).where(eq(schema.creatorProfiles.userId, userId)).returning();
     await adminAudit(req, "creator.update", "user", userId, b, pick(before, ["status", "kycStatus", "payoutEligible"]));
     return { creator: cp };
   });
@@ -561,6 +563,8 @@ export default async function adminRoutes(app: FastifyInstance) {
     defaultMonths: z.number().int().min(1).max(60).nullable().default(null),
     // سعر الشهر بالعملات للتوثيق المدفوع؛ فارغ = لا يُشترى
     priceCoins: z.number().int().min(1).max(1_000_000).nullable().default(null),
+    // سعر الشهر بالسنت الأمريكي (اشتراك بالبطاقة) وأيام التجربة المجانية
+    priceCents: z.number().int().min(99).max(100_000).nullable().default(null), trialDays: z.number().int().min(0).max(30).default(0),
     requestable: z.boolean().default(true), active: z.boolean().default(true), sortOrder: z.number().int().min(0).max(10000).default(100),
   });
   app.get("/admin/verification-types", { preHandler: requirePermission("verification.view") }, async () => {
@@ -624,6 +628,7 @@ export default async function adminRoutes(app: FastifyInstance) {
   app.delete("/admin/users/:id/verification", { preHandler: requirePermission("verification.decide") }, async (req) => {
     const { id } = parse(idParam, req.params);
     const b = parse(z.object({ reason: z.string().trim().min(3).max(1000) }), req.body);
+    await cancelSubscriptionsNow(id); // سحب توثيق مدفوع يوقف الخصم التلقائي أيضاً
     const out = await db.transaction(async (tx) => {
       const r = await setVerification(tx, { userId: id, typeKey: null, until: null, source: "admin", reason: b.reason, actorId: me(req).id });
       if (!r) throw notFound();

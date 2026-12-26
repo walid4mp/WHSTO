@@ -15,6 +15,7 @@ import { useI18n } from "../../lib/i18n";
 import { errorText } from "../../lib/errors";
 import { haptic, useMotion, SPRING } from "../../lib/motion";
 import { fmtNum } from "@whsto/i18n";
+import { GiftPicker } from "../../components/Gifts";
 import { EditPost, RichText, type Post } from "../../components/Post";
 import { usePostMenu } from "../../components/PostMenu";
 import { Avatar, Empty, ErrorState, Loading, Screen, Verified, useToast } from "../../components/ui";
@@ -86,6 +87,7 @@ const Reel = memo(function Reel({ post, h, active, near, muted, topInset, onTogg
   const mine = !!user && user.id === a.id;
   const [paused, setPaused] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [gifting, setGifting] = useState(false);
   const [editing, setEditing] = useState(false);
   const [burst, setBurst] = useState(0);
   // العودة إلى ريل سبق إيقافه تشغّله من جديد (كما يتوقع المستخدم عند التمرير)
@@ -237,10 +239,12 @@ const Reel = memo(function Reel({ post, h, active, near, muted, topInset, onTogg
           <Side icon="share" onPress={menu.openShare} label={t("common.share")} count={post.counts?.shares} />
           <Side icon="repost" on={!!post.viewer?.reposted} onPress={repost} label={t("feed.repost")} count={post.counts?.reposts} onColor={C.success} />
           <Side icon="bookmark" on={!!post.viewer?.bookmarked} fill={!!post.viewer?.bookmarked} onPress={save} label={t("feed.save")} onColor={C.gold} />
+          {user && !mine && a.id && post.giftable && <Side icon="gift" onPress={() => setGifting(true)} label={t("gifts.send")} onColor={C.gold} />}
           {user && <Side icon="more" onPress={menu.openMenu} label={t("postMenu.options")} />}
         </View>
       </View>
       {menu.node}
+      {gifting && a.id && <GiftPicker receiverId={a.id} receiverName={a.displayName} postId={realId} onClose={() => setGifting(false)} />}
       {stickers.sheet}
       {editing && <EditPost post={post} onClose={() => setEditing(false)} onSaved={(p) => { setEditing(false); setPost((x) => ({ ...x, body: p.body, visibility: p.visibility })); toast(t("postMenu.updated")); }} />}
     </View>

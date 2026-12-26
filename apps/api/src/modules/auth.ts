@@ -429,6 +429,7 @@ export default async function authRoutes(app: FastifyInstance) {
 
 /** حذف/إخفاء هوية الحساب: نحذف البيانات الشخصية ونحتفظ بالسجلات المالية المطلوبة قانونياً */
 export async function deleteAccount(userId: string) {
+  await (await import("../lib/verification-billing.js")).cancelSubscriptionsNow(userId); // قبل الحذف: لا خصم بعده
   await db.transaction(async (tx) => {
     await checkAccountDelete(tx, userId);
     await eraseAccountData(tx, userId);

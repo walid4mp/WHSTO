@@ -120,6 +120,12 @@ describe("الهدايا السينمائية: الإرسال في كل الأق
     const pid = p.body.post.id;
     const wrong = await api("POST", "/gifts/send", { token: a.token, body: { giftId: g.id, receiverId: c.id, postId: pid, idempotencyKey: "post-gift-bad" } });
     expect(wrong.body.error.code).toBe("invalid_post");
+    // صاحب المنشور ليس مبدعاً: لا هدايا على منشوراته ولا خصم
+    const notCreator = await api("POST", "/gifts/send", { token: a.token, body: { giftId: g.id, receiverId: b.id, postId: pid, idempotencyKey: "post-gift-nocr" } });
+    expect(notCreator.body.error.code).toBe("receiver_not_creator");
+    expect((await api("GET", `/posts/${pid}`, { token: a.token })).body.post.giftable).toBe(false);
+    await db.insert(schema.creatorProfiles).values({ userId: b.id, status: "active" });
+    expect((await api("GET", `/posts/${pid}`, { token: a.token })).body.post.giftable).toBe(true);
     const ok = await api("POST", "/gifts/send", { token: a.token, body: { giftId: g.id, receiverId: b.id, postId: pid, idempotencyKey: "post-gift-ok01" } });
     expect(ok.status).toBe(200);
     expect(ok.body.balance).toBe(975);

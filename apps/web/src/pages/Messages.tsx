@@ -399,6 +399,8 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
   membersRef.current = c?.members ?? [];
   const readers = others.map((m: any) => readAt[m.id] ?? null);
   const bg = chatBgStyle(c?.me?.background, c?.me?.backgroundUrl);
+  // صورة الخلفية في طبقة ثابتة بحجم المحادثة كلها: لا يتغير مقياسها عند ظهور شريط الرفع أو كبر مربع الكتابة
+  const media = !!bg.style.backgroundImage && bg.style.backgroundSize === "cover";
   const openGift = () => { if (others.length === 1) setGiftTo(others[0]); else setGiftOpen(true); };
   const openMenu = (m: Msg, x: number, y: number) => { if (selected) return; if (!m.deleted && m.kind !== "system") setMenu({ m, x, y }); };
   const toggleSel = (mid: string) => setSelected((s) => (s ? (s.includes(mid) ? s.filter((x) => x !== mid) : [...s, mid]) : s));
@@ -421,6 +423,7 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
     { key: "poll", icon: "poll", label: t("cmp.poll"), tone: "amber", onSelect: () => setPollOpen(true) },
     ...(others.length > 0 ? [{ key: "gift", icon: "gift", label: t("cmp.gift"), tone: "gold", onSelect: openGift }] : []),
     { key: "schedule", icon: "clock", label: t("cmp.schedule"), tone: "teal", onSelect: () => setSched({}), badge: scheduled.length || undefined },
+    { key: "once", icon: "eye", label: t("acct.viewOnce"), tone: "slate", onSelect: () => { setOpts({ ...NO_OPTS, viewLimit: 1 }); toast(t("acct.viewOnceOn")); }, badge: opts.viewLimit === 1 ? 1 : undefined },
     { key: "options", icon: "lock", label: t("cmp.privacy"), tone: "slate", onSelect: () => setOptsOpen(true), badge: hasOpts(opts) ? 1 : undefined },
     { key: "notes", icon: "edit", label: t("cmp.notes"), tone: "indigo", onSelect: () => setNotesOpen(true) },
     { key: "draft", icon: "users", label: draftSt?.active ? t("tools.draftJoin") : t("cmp.draft"), tone: "cyan", onSelect: () => void openDraft(!!draftSt?.active) },
@@ -436,7 +439,8 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
     { key: "archive", icon: "archive", label: c?.me?.archived ? t("chat.unarchive") : t("chat.archive"), on: !!c?.me?.archived, onSelect: () => void patchMe({ archived: !c?.me?.archived }) },
   ];
   return (
-    <section className="thread">
+    <section className={`thread${media ? " has-media-bg" : ""}`}>
+      {media && <div className="thread-bg" style={bg.style} aria-hidden="true" data-testid="thread-bg" />}
       <header className="thread-head">
         <Link to="/messages" className="icon-btn" aria-label={t("common.back")}><Icon name="arrow" /></Link>
         {c && <><Avatar src={c.avatarUrl ?? others[0]?.avatarUrl} name={convName({ ...c, members: others })} online={others[0]?.online} userId={c.type === "direct" ? others[0]?.id : null} /><button type="button" className="grow thread-title" style={{ minWidth: 0 }} onClick={() => setSettings(true)} title={t("cmp.chatInfo")} data-testid="chat-title"><div className="bold ellipsis">{convName({ ...c, members: others })}</div><div className={`faint xs presence-status ${typingLabel ? "is-typing" : ""}`} data-testid="chat-status">{typingLabel ? <>{typingLabel}<span className="typing-dots" aria-hidden><i /><i /><i /></span></> : statusLine(others[0]) || (others[0]?.online ? t("messages.online") : "")}</div></button>
@@ -479,7 +483,7 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
         </button>
       )}
       {draftSt?.active && state !== "locked" && !draftOpen && <DraftBanner status={draftSt} members={c?.members ?? []} me={user?.id} onOpen={() => void openDraft(true)} />}
-      <div className={`thread-body ${bg.className} ${bg.light ? "bg-light" : ""}`} style={bg.style} ref={body} data-testid="thread-body">
+      <div className={`thread-body ${bg.className} ${bg.light ? "bg-light" : ""}`} style={media ? undefined : bg.style} ref={body} data-testid="thread-body">
         {cursor && <button className="btn btn-ghost btn-sm" style={{ alignSelf: "center" }} onClick={() => load(cursor)}>{t("common.loadMore")}</button>}
         {state === "locked" ? <LockScreen conversationId={id} onUnlocked={() => { setState("loading"); void load(null); loadPinned(); }} /> : state === "loading" ? <Loading lines={2} /> : state === "error" ? <ErrorState error={err} onRetry={() => load(null)} /> : msgs.length === 0 ? <Empty icon="chat" title={t("messages.emptySub")} /> : msgs.filter((m) => !m.expiresAt || new Date(m.expiresAt).getTime() > now).map((m) => m.kind === "system" ? <SystemNote key={m.id} m={m} members={c?.members ?? []} /> : (
           <div key={m.id} data-mid={m.id} className={`bubble-wrap ${m.mine ? "mine" : "theirs"} ${flash === m.id ? "flash" : ""} ${selected ? "selecting" : ""} ${selected?.includes(m.id) ? "is-selected" : ""}`}

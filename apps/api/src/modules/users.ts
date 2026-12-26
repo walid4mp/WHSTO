@@ -487,8 +487,8 @@ export default async function userRoutes(app: FastifyInstance) {
 
   // ── رموز الإشعارات الفورية ──
   app.post("/me/push-tokens", { preHandler: requireAuth }, async (req) => {
-    const b = parse(z.object({ token: z.string().min(10).max(4096), platform: z.enum(["android", "ios", "web"]) }), req.body);
-    await db.insert(schema.pushTokens).values({ ...b, userId: me(req).id }).onConflictDoUpdate({ target: schema.pushTokens.token, set: { userId: me(req).id, platform: b.platform } });
+    const b = parse(z.object({ token: z.string().min(10).max(4096), platform: z.enum(["android", "ios", "web"]), callChannel: z.enum(["calls_ring"]).nullable().default(null) }), req.body);
+    await db.insert(schema.pushTokens).values({ ...b, userId: me(req).id }).onConflictDoUpdate({ target: schema.pushTokens.token, set: { userId: me(req).id, platform: b.platform, callChannel: b.callChannel } });
     return { ok: true };
   });
   // عند تسجيل الخروج: يتوقف هذا الجهاز عن تلقي إشعارات الحساب

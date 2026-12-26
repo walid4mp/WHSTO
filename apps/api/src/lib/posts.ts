@@ -56,6 +56,7 @@ export async function hydratePosts(rows: PostRow[], viewerId: string | null, ext
     return { trackId: t?.t.id ?? null, title: t?.t.title ?? null, artist: t?.t.artist ?? null, coverUrl: t?.t.coverUrl ?? null, url: v.urls.original ?? Object.values(v.urls)[0] ?? null, start: mu.start ?? 0, end: mu.end ?? null, volume: mu.volume ?? 1 };
   };
   const myReposts = viewerId ? await db.select({ id: P.repostOfId }).from(P).where(and(eq(P.authorId, viewerId), inArray(P.repostOfId, ids), eq(P.status, "published"))) : [];
+  const creators = authorIds.length ? new Set((await db.select({ id: schema.creatorProfiles.userId }).from(schema.creatorProfiles).where(and(inArray(schema.creatorProfiles.userId, authorIds), eq(schema.creatorProfiles.status, "active")))).map((c) => c.id)) : new Set<string>();
   const am = new Map(authors.map((a) => [a.id, a]));
   const build = (r: PostRow): Record<string, unknown> => {
     const poll = polls.find((p) => p.postId === r.id);
@@ -69,7 +70,7 @@ export async function hydratePosts(rows: PostRow[], viewerId: string | null, ext
       } : null,
       counts: { likes: r.likeCount, comments: r.commentCount, reposts: r.repostCount, saves: r.saveCount, shares: r.shareCount, views: r.viewCount + (r.viewBoost ?? 0) },
       viewer: { reaction: myReacts.find((x) => x.targetId === r.id)?.type ?? null, bookmarked: myMarks.some((x) => x.postId === r.id), reposted: myReposts.some((x) => x.id === r.id), follow: myFollows.find((f) => f.id === r.authorId)?.status ?? null },
-      allowComments: r.allowComments, allowDownload: r.allowDownload, link: r.linkUrl && linkAuthors.has(r.authorId) ? { url: r.linkUrl, label: r.linkLabel } : null, audioTitle: r.audioTitle, captionsVtt: r.captionsVtt,
+      giftable: creators.has(r.authorId), allowComments: r.allowComments, allowDownload: r.allowDownload, link: r.linkUrl && linkAuthors.has(r.authorId) ? { url: r.linkUrl, label: r.linkLabel } : null, audioTitle: r.audioTitle, captionsVtt: r.captionsVtt,
       location: r.location, isSensitive: r.isSensitive, communityId: r.communityId,
       pinned: !!r.pinnedAt, featured: r.isFeatured, allowDuet: r.allowDuet, pinnedCommentId: r.pinnedCommentId,
       edit: r.type === "reel" && r.edit && Object.keys(r.edit).length ? r.edit : null, music: r.type === "reel" ? musicView(r) : null,

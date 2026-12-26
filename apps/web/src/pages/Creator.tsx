@@ -15,7 +15,7 @@ type Dash = {
   gifts: Array<{ day: string; diamonds: string; n: number }>; subscriptions: { active: number; total: number };
   topPosts: Array<{ id: string; body: string | null; views: number; likes: number; comments: number; type: string }>;
   earnings: { diamonds: number; estimatedUsd: number; payoutMinimumDiamonds: number; payoutEligible: boolean };
-  payouts: Array<{ id: string; diamonds: number; amountCents: number; status: string; createdAt: string; rejectionReason?: string | null }>;
+  payouts: Array<{ id: string; diamonds: number; amountCents: number; status: string; createdAt: string; reason?: string | null }>;
 };
 
 export default function Creator() {
@@ -23,6 +23,8 @@ export default function Creator() {
   const [days, setDays] = useState(28);
   const dash = useAsync(() => api<Dash>("/creator/dashboard", { query: { days: String(days) } }), [days]);
   const [payout, setPayout] = useState(false);
+  const toast = useToast();
+  const cancel = async (id: string) => { if (!window.confirm(t("creator.cancelPayoutConfirm"))) return; try { await api(`/creator/payouts/${id}/cancel`, { body: {} }); dash.reload(); } catch (x) { toast(errorText(x, t)); } };
 
   const sum = (arr: Array<Record<string, unknown>>, k: string) => arr.reduce((a, r) => a + Number(r[k] ?? 0), 0);
   return (
@@ -55,7 +57,7 @@ export default function Creator() {
               <div className="row between"><b className="small">{t("creator.earnings")}</b><button className="btn btn-primary btn-sm" disabled={!d.earnings.payoutEligible || d.earnings.diamonds < d.earnings.payoutMinimumDiamonds} onClick={() => setPayout(true)}>{t("creator.payout")}</button></div>
               {!d.earnings.payoutEligible && <p className="xs muted">{t("creator.kycNeeded")}</p>}
               <p className="xs faint">{t("creator.payoutMin", { n: fmtNum(d.earnings.payoutMinimumDiamonds, locale) })}</p>
-              {d.payouts.map((p) => <div key={p.id} className="row between small"><span>{fmtDate(p.createdAt, locale)}</span><span>{fmtNum(p.diamonds, locale)} · {fmtMoney(p.amountCents, "USD", locale)}</span><span className="badge">{p.status}</span></div>)}
+              {d.payouts.map((p) => <div key={p.id} className="row between small wrap"><span>{fmtDate(p.createdAt, locale)}</span><span>{fmtNum(p.diamonds, locale)} · {fmtMoney(p.amountCents, "USD", locale)}</span><span className="row" style={{ gap: 6 }}><span className="badge" title={p.status === "rejected" ? p.reason ?? undefined : undefined}>{t(`creator.pstatus.${p.status}`)}</span>{p.status === "requested" && <button className="btn btn-ghost btn-sm" data-testid="payout-cancel" onClick={() => cancel(p.id)}>{t("creator.cancelPayout")}</button>}</span>{p.status === "rejected" && p.reason && <span className="xs muted" style={{ flexBasis: "100%" }}>{p.reason}</span>}</div>)}
             </div>
           )}
           {d.creator && <SubscriptionPrice current={d.creator.subscriptionPriceCoins} onSaved={dash.reload} />}

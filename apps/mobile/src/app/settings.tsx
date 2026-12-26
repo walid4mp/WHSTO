@@ -1,3 +1,4 @@
+import { BlockedSection, ContactSection, PasswordSection } from "../components/AccountSettings";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Linking, Pressable, ScrollView, TextInput, View } from "react-native";
 import { router } from "expo-router";
@@ -173,10 +174,15 @@ export default function SettingsScreen() {
         </Section>
         <Section title={t("settings.account")}>
           <Toggle label={t("settings.privateAccount")} value={!!user?.isPrivate} onChange={setPrivate} />
+          <Pressy onPress={() => router.push("/edit-profile")} accessibilityRole="button" style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: S(1.5) }}>
+            <Txt>{t("acct.editProfile")}</Txt><Icon name="chevron" size={18} color={C.muted} />
+          </Pressy>
           <Pressy onPress={() => router.push("/verification")} testID="settings-verification" accessibilityRole="button" style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: S(1.5) }}>
             <Txt>{t("settings.verification")}</Txt><Icon name="chevron" size={18} color={C.muted} />
           </Pressy>
         </Section>
+        <Section title={t("acct.contact")}><ContactSection /></Section>
+        <Section title={t("settings.changePassword")}><PasswordSection /></Section>
         <GenderCard />
         <CountryCard />
         {s.loading && !v ? <Loading /> : s.error && !v ? <ErrorState error={s.error} onRetry={s.reload} /> : v && <>
@@ -189,6 +195,7 @@ export default function SettingsScreen() {
             <Toggle label={t("settings.personalization")} hint={t("settings.personalizationHint")} value={v.personalization} onChange={(x) => save({ personalization: x })} />
             <Toggle label={t("settings.adPersonalization")} value={v.adPersonalization} onChange={(x) => save({ adPersonalization: x })} />
             <Toggle label={t("settings.sensitiveFilter")} value={v.sensitiveContentFilter} onChange={(x) => save({ sensitiveContentFilter: x })} />
+            <Toggle label={t("settings.shareActivity")} value={v.shareFriendActivity} onChange={(x) => save({ shareFriendActivity: x })} />
             <View style={{ paddingTop: S(1.5), paddingHorizontal: S(1.5) }}><Txt>{t("settings.whoCanMessage")}</Txt></View>
             <Choice value={v.messagesFrom} options={["everyone", "following", "friends", "none"].map((k) => ({ key: k, label: t(`settings.msgFrom.${k}`) }))} onChange={(x) => save({ messagesFrom: x })} />
           </Section>
@@ -201,6 +208,7 @@ export default function SettingsScreen() {
               </Row>
             </View>
           </Section>
+          <Section title={t("acct.blocked")}><BlockedSection /></Section>
           <Section title={t("tools.lockTitle")}><View style={{ padding: S(1.5) }}><ChatLockSettings /></View></Section>
           <Section title={t("idn.feed.title")}>
             <FeedScopeSection value={v.feedScope ?? { local: true, regional: true, global: true, language: true }} onSave={(x) => save({ feedScope: x })} />

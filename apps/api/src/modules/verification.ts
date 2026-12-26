@@ -4,9 +4,13 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { db, schema } from "../db/index.js";
 import { requireVerified, requireAuth, me } from "../lib/auth.js";
 import { parse, idParam } from "../lib/validate.js";
-import { badRequest, conflict, notFound, forbidden } from "../lib/errors.js";
+import { badRequest, conflict, notFound, forbidden, unavailable } from "../lib/errors.js";
 import { PURCHASE_MONTHS, applyAfter, publicType, setVerification, verificationType, verificationTypes } from "../lib/verification.js";
 import { applyTx } from "../lib/wallet.js";
+import { config } from "../config.js";
+import { webUrl } from "../lib/site.js";
+import { getStripe } from "../lib/payments.js";
+import { currentSubscription, hadSubscription, syncVerificationSubscription, yearlyCents } from "../lib/verification-billing.js";
 
 const VR = schema.verificationRequests, VD = schema.verificationDocuments;
 const docSchema = z.array(z.object({ mediaId: z.string().uuid(), kind: z.enum(["id_card", "passport", "driver_license", "business_registration", "tax_document", "official_letter", "other"]) })).min(1).max(6);
@@ -23,7 +27,7 @@ async function attachDocs(requestId: string, uid: string, docs: z.infer<typeof d
 /**
  * نوعان من التوثيق:
  *  - بالمراجعة (رسمي، شخصية عامة...): طلب ووثائق وقرار مراجع بشري بصلاحية verification.decide، ولا يُشترى.
- *  - مدفوع (نوع له priceCoins): اشتراك مسبق الدفع بالعملات من المحفظة، ويُسحب عند الانتحال أو المخالفة.
+ *  - مدفوع (نوع له priceCents): اشتراك بالدولار يتجدد تلقائياً عبر Stripe مع تجربة مجانية. الشراء بالعملات يبقى متاحاً فقط لنوع تضع له الإدارة priceCoins.
  */
 export default async function verificationRoutes(app: FastifyInstance) {
   app.post("/verification", { preHandler: requireVerified, config: { rateLimit: { max: 5, timeWindow: "1 day" } } }, async (req) => {
@@ -89,6 +93,48 @@ export default async function verificationRoutes(app: FastifyInstance) {
     });
     if (!out.replay) await applyAfter(uid, out.action, t.key, out.until);
     return { ok: true, replay: out.replay, current: { type: t.key, until: out.until }, cost: out.replay ? 0 : cost, balance: out.balance };
+  });
+  // ── الاشتراك بالدولار عبر البطاقة (Stripe Checkout) ──
+  app.get("/verification/subscription", { preHandler: requireAuth }, async (req) => {
+    const uid = me(req).id;
+    const [sub, used] = await Promise.all([currentSubscription(uid), hadSubscription(uid)]);
+    return {
+      paymentsReady: !!config.STRIPE_SECRET_KEY && !!config.STRIPE_WEBHOOK_SECRET, trialAvailable: !used,
+      subscription: sub && { type: sub.typeKey, status: sub.status, interval: sub.interval, amountCents: sub.amountCents, currentPeriodEnd: sub.currentPeriodEnd, trialEnd: sub.trialEnd, cancelAtPeriodEnd: sub.cancelAtPeriodEnd },
+    };
+  });
+  app.post("/verification/subscribe", { preHandler: requireVerified, config: { rateLimit: { max: 10, timeWindow: "1 hour" } } }, async (req) => {
+    const b = parse(z.object({ type: z.string().max(32), interval: z.enum(["month", "year"]).default("month") }), req.body);
+    const uid = me(req).id;
+    const t = await verificationType(b.type);
+    if (!t || !t.active || !t.priceCents) throw badRequest("not_purchasable");
+    const [u] = await db.select({ v: schema.users.verifiedType, until: schema.users.verifiedUntil, status: schema.users.status, email: schema.users.email }).from(schema.users).where(eq(schema.users.id, uid));
+    if (u.status !== "active") throw forbidden("account_not_active");
+    if (await currentSubscription(uid)) throw conflict("already_subscribed");
+    if (u.v && (!u.until || u.until > new Date())) throw conflict("already_verified");
+    if (!config.STRIPE_WEBHOOK_SECRET) throw unavailable("stripe_not_configured");
+    const stripe = getStripe();
+    // التجربة المجانية مرة واحدة لكل حساب
+    const trial = t.trialDays > 0 && !(await hadSubscription(uid)) ? t.trialDays : 0;
+    const meta = { userId: uid, verificationType: t.key };
+    const session = await stripe.checkout.sessions.create({
+      mode: "subscription", client_reference_id: uid, payment_method_collection: "always",
+      ...(u.email ? { customer_email: u.email } : {}),
+      line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: b.interval === "year" ? yearlyCents(t.priceCents) : t.priceCents, recurring: { interval: b.interval }, product_data: { name: `WHSTO ${t.name.en ?? t.key}` } } }],
+      metadata: meta, subscription_data: { metadata: meta, ...(trial ? { trial_period_days: trial } : {}) },
+      success_url: webUrl("/settings/verification?subscribed=1"), cancel_url: webUrl("/settings/verification"),
+      expires_at: Math.floor(Date.now() / 1000) + 31 * 60,
+    });
+    return { checkoutUrl: session.url, trialDays: trial };
+  });
+  /** إيقاف التجديد (تبقى المزايا حتى نهاية المدة) أو التراجع عن الإيقاف */
+  app.post("/verification/subscription/renewal", { preHandler: requireAuth, config: { rateLimit: { max: 20, timeWindow: "1 hour" } } }, async (req) => {
+    const { autoRenew } = parse(z.object({ autoRenew: z.boolean() }), req.body);
+    const sub = await currentSubscription(me(req).id);
+    if (!sub) throw notFound("subscription_not_found");
+    const s = await getStripe().subscriptions.update(sub.providerRef, { cancel_at_period_end: !autoRenew });
+    await syncVerificationSubscription(s, new Date());
+    return { ok: true, cancelAtPeriodEnd: !autoRenew };
   });
   app.post("/verification/:id/respond", { preHandler: requireVerified }, async (req) => {
     const { id } = parse(idParam, req.params);

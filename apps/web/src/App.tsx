@@ -127,6 +127,7 @@ export default function App() {
                   <Route path="/creator" element={<Creator />} />
                   <Route path="/ads" element={<Ads />} />
                   <Route path="/settings" element={<Settings />} />
+                  <Route path="/settings/:tab" element={<Settings />} />
                 </Route>
                 <Route path="*" element={<NotFound />} />
               </Routes>

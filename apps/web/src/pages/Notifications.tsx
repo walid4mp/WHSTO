@@ -9,7 +9,7 @@ import { Icon } from "../components/Icon";
 import { stagger } from "../components/motion";
 
 type N = { id: string; type: string; actor: any; entityType: string | null; entityId: string | null; data: Record<string, any>; readAt: string | null; createdAt: string };
-const FOLLOW_TYPES = ["follow", "follow_request", "friend_request", "friend_accept"];
+const FOLLOW_TYPES = ["follow", "follow_request", "friend_request", "friend_accept", "friend_suggestion", "contact_joined"];
 /** وجهة الإشعار (نفس منطق تطبيق الجوال في lib/links.ts) */
 const href = (n: N) => {
   if (["gift_received", "recharge", "payout"].includes(n.type)) return "/wallet";

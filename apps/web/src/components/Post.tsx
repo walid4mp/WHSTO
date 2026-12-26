@@ -283,7 +283,7 @@ function PostBody({ post: initial, onRemoved, onAuthorHidden, showPinned, onRepo
         <span className="act" aria-label={t("feed.views")}><Icon name="eye" size={20} />{fmtNum(post.counts.views, locale)}</span>
         <button className={`act ${post.viewer?.bookmarked ? "on" : ""}`} onClick={save} aria-pressed={!!post.viewer?.bookmarked} aria-label={t("feed.save")}>{popIcon("save", <Icon name="bookmark" fill={post.viewer?.bookmarked} size={20} />)}</button>
         <button className="act" onClick={menu.openShare} aria-label={t("common.share")} aria-haspopup="dialog"><Icon name="share" size={20} />{shares > 0 && fmtNum(shares, locale)}</button>
-        {user && a.id && user.id !== a.id && !post.advertiser && <button className="act" onClick={() => setGifting(true)} aria-label={t("gifts.send")} title={t("gifts.send")} data-testid="post-gift"><Icon name="gift" size={20} /></button>}
+        {user && a.id && user.id !== a.id && !post.advertiser && post.giftable && <button className="act" onClick={() => setGifting(true)} aria-label={t("gifts.send")} title={t("gifts.send")} data-testid="post-gift"><Icon name="gift" size={20} /></button>}
       </footer>}
       {gifting && <GiftPicker receiverId={a.id} receiverName={a.displayName} postId={realId} onClose={() => setGifting(false)} />}
       {menu.node}

@@ -237,6 +237,7 @@ export const pushTokens = pgTable("push_tokens", {
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   token: text("token").notNull(),
   platform: varchar("platform", { length: 16 }).notNull(), // android|ios|web
+  callChannel: varchar("call_channel", { length: 24 }), // قناة الرنين التي أنشأها التطبيق على الجهاز
   createdAt: createdAt(),
 }, (t) => [uniqueIndex("push_token_uq").on(t.token)]);
 
@@ -1061,6 +1062,9 @@ export const verificationTypes = pgTable("verification_types", {
   defaultMonths: integer("default_months"),
   // سعر الشهر بالعملات؛ فارغ = لا يُشترى (يُمنح بالمراجعة أو من الإدارة فقط)
   priceCoins: integer("price_coins"),
+  // سعر الاشتراك الشهري بالسنت الأمريكي (السنوي = 10 أشهر)، وأيام التجربة المجانية لأول اشتراك
+  priceCents: integer("price_cents"),
+  trialDays: integer("trial_days").notNull().default(0),
   requestable: boolean("requestable").notNull().default(true),
   active: boolean("active").notNull().default(true),
   sortOrder: integer("sort_order").notNull().default(0),
@@ -1088,6 +1092,25 @@ export const verificationDocuments = pgTable("verification_documents", {
   kind: varchar("kind", { length: 32 }).notNull(), // id_card|passport|business_registration|other
   createdAt: createdAt(),
 });
+
+/** اشتراكات التوثيق المدفوعة بالبطاقة (Stripe): الحالة مصدرها أحداث المزوّد الموقّعة فقط */
+export const verificationSubscriptions = pgTable("verification_subscriptions", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  typeKey: varchar("type_key", { length: 32 }).notNull(),
+  provider: varchar("provider", { length: 16 }).notNull().default("stripe"),
+  providerRef: varchar("provider_ref", { length: 255 }).notNull(),
+  customerRef: varchar("customer_ref", { length: 255 }),
+  status: varchar("status", { length: 24 }).notNull(), // trialing|active|past_due|canceled|unpaid|incomplete...
+  interval: varchar("interval", { length: 8 }).notNull().default("month"),
+  amountCents: integer("amount_cents").notNull().default(0),
+  currentPeriodEnd: ts("current_period_end"),
+  trialEnd: ts("trial_end"),
+  cancelAtPeriodEnd: boolean("cancel_at_period_end").notNull().default(false),
+  lastEventAt: ts("last_event_at"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [uniqueIndex("vsub_ref_uq").on(t.provider, t.providerRef), index("vsub_user_idx").on(t.userId, t.createdAt)]);
 
 /** طلبات الدعم المباشر عبر البريد (ميزة prioritySupport) */
 export const supportRequests = pgTable("support_requests", {

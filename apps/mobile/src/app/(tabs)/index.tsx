@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { router } from "expo-router";
 import { Image } from "expo-image";
+import { TrialPrompt } from "../../components/Plans";
 import { Feed } from "../../components/Feed";
 import { StoriesRow } from "../../components/Stories";
 import { IconButton, Row, Screen, Tabs, Txt } from "../../components/ui";
@@ -45,6 +46,7 @@ export default function Home() {
         </Row>
       </Row>
       <Feed key={tab} path={`/feed/${tab}`} header={header} emptyTitle={tab === "following" ? t("feed.emptyFollowing") : t("feed.emptyDiscover")} />
+      <TrialPrompt />
     </Screen>
   );
 }
