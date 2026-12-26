@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { PostLinkFields, linkBody, type PostLinkValue } from "../components/PostLink";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View, useWindowDimensions, type GestureResponderEvent } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
@@ -78,6 +79,7 @@ export default function NewReel() {
   const [coverTime, setCoverTime] = useState(0);
   const [body, setBody] = useState("");
   const [settings, setSettings] = useState<Settings>({ visibility: "public", allowComments: true, allowDownload: true, allowDuet: true });
+  const [link, setLink] = useState<PostLinkValue>({ url: "", label: "" });
   const [tool, setTool] = useState<Tool>(null);
   const [step, setStep] = useState<"edit" | "publish">("edit");
   const [busy, setBusy] = useState<null | "draft" | "publish">(null);
@@ -235,7 +237,7 @@ export default function NewReel() {
     if (!mediaReady || !musicReady || tooLong || busy) return;
     setBusy("publish");
     try {
-      await api("/posts", { body: { type: "reel", body: (caption.current?.get() ?? body).trim(), mediaIds: [media!.id], clientKey: clientKey.current, ...settings, edit } });
+      await api("/posts", { body: { type: "reel", body: (caption.current?.get() ?? body).trim(), mediaIds: [media!.id], clientKey: clientKey.current, ...settings, ...linkBody(link), edit } });
       if (draftId) await api(`/me/reel-drafts/${draftId}`, { method: "DELETE" }).catch(() => {});
       up.reset(); toast(t("re.published")); router.replace("/(tabs)/reels");
     } catch (e) { toast(errorText(e, t)); } finally { setBusy(null); }
@@ -435,6 +437,7 @@ export default function NewReel() {
             <SwitchRow label={t("postMenu.allowComments")} value={settings.allowComments} onChange={(v) => setSettings((s) => ({ ...s, allowComments: v }))} />
             <SwitchRow label={t("postMenu.allowDownload")} hint={t("postMenu.allowDownloadHint")} value={settings.allowDownload} onChange={(v) => setSettings((s) => ({ ...s, allowDownload: v }))} />
             <SwitchRow label={t("re.allowRemix")} value={settings.allowDuet} onChange={(v) => setSettings((s) => ({ ...s, allowDuet: v }))} />
+            <PostLinkFields value={link} onChange={setLink} />
             <Row gap={1}>
               <Button kind="secondary" icon="bookmark" title={t("re.saveDraft")} loading={busy === "draft"} disabled={!media || !!busy} onPress={saveDraft} style={{ flex: 1 }} />
               <Button icon="send" title={!mediaReady ? upLabel ?? t("re.processing") : !musicReady ? t("upload.processing") : t("re.publish")} loading={busy === "publish"} disabled={!mediaReady || !musicReady || tooLong || !!busy} onPress={publish} testID="reel-publish" style={{ flex: 1 }} />

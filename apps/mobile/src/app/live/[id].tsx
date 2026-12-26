@@ -20,7 +20,8 @@ import { FloatUp, useFx, type GiftEvent } from "../../components/motion";
 import { Icon } from "../../components/Icon";
 import { GiftPicker, giftIcon } from "../../components/Gifts";
 import { RoundBtn } from "../../components/Calls";
-import type { LiveComment, LiveHost, LiveT, LiveViewer } from "../../components/live";
+import type { LiveComment, LiveHost, LivePinned, LiveT, LiveViewer } from "../../components/live";
+import { typeOf, useVerificationTypes } from "../../lib/verification";
 
 type Rtc = { url: string; token: string };
 type Loc = { ar: string; en: string; fr: string };
@@ -66,6 +67,8 @@ export default function LiveScreen() {
   const [sheet, setSheet] = useState<null | "viewers" | "invite" | "gift">(null);
   const [target, setTarget] = useState<LiveViewer | null>(null);
   const [cmtMenu, setCmtMenu] = useState<LiveComment | null>(null);
+  const [pinned, setPinned] = useState<LivePinned | null | undefined>(undefined);
+  useVerificationTypes();
   const [body, setBody] = useState("");
   const listRef = useRef<ScrollViewInstance>(null);
   const roleRef = useRef<string | null>(null);
@@ -123,6 +126,7 @@ export default function LiveScreen() {
     const onLk = (p: { liveId: string; total: number; from: string }) => { if (p.liveId !== id) return; setLikes(p.total); if (p.from !== user?.id) burst(); };
     const onE = (p: { liveId: string }) => { if (p.liveId !== id) return; endedRef.current = true; setEnded(true); setRtc(null); };
     const onA = (p: { liveId: string; text: string | null }) => { if (p.liveId === id) setAnnouncement(p.text); };
+    const onPin = (p: { liveId: string; comment: LivePinned | null }) => { if (p.liveId === id) setPinned(p.comment); };
     const onG = (p: GiftEvt) => {
       setGiftFeed((x) => [...x.slice(-3), { id: p.id, icon: p.gift.iconUrl, text: `${p.sender.displayName} · ${L(p.gift.name)} ×${p.quantity}` }]);
       // تأثير الهدية الكبير وسط الشاشة لكل الحاضرين (يصل الحدث للمرسل أيضاً فلا يُعرض مرتين)
@@ -143,11 +147,11 @@ export default function LiveScreen() {
     };
     const onReconnect = () => so.emit("live:subscribe", { liveId: id });
     so.on("live:comment", onC); so.on("live:comment-removed", onR); so.on("live:viewers", onV); so.on("live:likes", onLk); so.on("live:ended", onE);
-    so.on("live:announcement", onA); so.on("live:gift", onG); so.on("live:member", onM); so.io.on("reconnect", onReconnect);
+    so.on("live:announcement", onA); so.on("live:pinned", onPin); so.on("live:gift", onG); so.on("live:member", onM); so.io.on("reconnect", onReconnect);
     return () => {
       so.emit("live:unsubscribe", { liveId: id });
       so.off("live:comment", onC); so.off("live:comment-removed", onR); so.off("live:viewers", onV); so.off("live:likes", onLk); so.off("live:ended", onE);
-      so.off("live:announcement", onA); so.off("live:gift", onG); so.off("live:member", onM); so.io.off("reconnect", onReconnect);
+      so.off("live:announcement", onA); so.off("live:pinned", onPin); so.off("live:gift", onG); so.off("live:member", onM); so.io.off("reconnect", onReconnect);
     };
   }, [joined, id, user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -215,6 +219,10 @@ export default function LiveScreen() {
     : isHost ? t("live.cameraOff")
     : t("live.waitingHost");
   const shownAnnouncement = announcement === undefined ? live.announcement : announcement;
+  const shownPinned = pinned === undefined ? live.pinnedComment ?? null : pinned;
+  // تثبيت التعليقات: للمضيف صاحب ميزة liveExclusive (التحقق النهائي في الخادم)
+  const canPin = isHost && !!typeOf(user?.verifiedType)?.benefits.liveExclusive;
+  const pin = async (commentId: string | null) => { try { const r = await api<{ pinned: LivePinned | null }>(`/live/${id}/pin`, { body: { commentId } }); setPinned(r.pinned); } catch (e) { toast(errorText(e, t)); } };
   const roleLabel = (r?: string) => (r === "host" ? t("live.host") : r === "guest" ? t("live.guest") : r === "moderator" ? t("live.moderator") : "");
 
   const viewerActions: SheetAction[] = target ? [
@@ -227,6 +235,7 @@ export default function LiveScreen() {
   ] : [];
   const commentActions: SheetAction[] = cmtMenu ? [
     { label: t("nav.profile"), icon: "user", onPress: () => router.push(`/u/${cmtMenu.user.username}`) },
+    ...(canPin ? [{ label: t("live.pin"), icon: "pin", onPress: () => { void pin(cmtMenu.id); } }] : []),
     ...(canModerate ? [{ label: t("common.delete"), icon: "trash", destructive: true, onPress: () => removeComment(cmtMenu.id) }] : []),
     ...(canModerate && cmtMenu.user.id !== live.hostId && cmtMenu.user.id !== user?.id && cmtMenu.role !== "moderator"
       ? [{ label: t("live.ban"), icon: "block", destructive: true, onPress: async () => { if (await confirmAction(t("live.ban"), cmtMenu.user.displayName, t("live.ban"), t("common.cancel"))) member(cmtMenu.user.id, "ban"); } }] : []),
@@ -310,10 +319,17 @@ export default function LiveScreen() {
                 <Text style={{ color: "#2A1A00", fontFamily: FONT.bold, fontSize: 12 }}>{g.text}</Text>
               </View>
             ))}
+            {shownPinned && (
+              <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6, backgroundColor: "rgba(245,179,1,0.22)", borderColor: "rgba(245,179,1,0.7)", borderWidth: 1, borderRadius: R.md, padding: S(1) }} accessibilityLabel={`${t("live.pinned")}: ${shownPinned.body}`}>
+                <Icon name="pin" size={14} color={C.gold} />
+                <Text style={{ flex: 1, color: WHITE, fontFamily: FONT.regular, fontSize: 13, textAlign: rtl ? "right" : "left" }}><Text style={{ fontFamily: FONT.bold, color: C.gold }}>{`${t("live.pinned")} · ${shownPinned.user.displayName}  `}</Text>{shownPinned.body}</Text>
+                {canPin && <Pressable onPress={() => void pin(null)} accessibilityRole="button" accessibilityLabel={t("live.unpin")} hitSlop={8}><Icon name="x" size={14} color={WHITE} /></Pressable>}
+              </View>
+            )}
             <ScrollView ref={listRef} style={{ maxHeight: height * 0.3 }} contentContainerStyle={{ gap: 6 }} onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: true })} keyboardShouldPersistTaps="handled">
               {comments.length === 0 && joined ? <Text style={{ color: "#D8D2EA", fontFamily: FONT.regular, fontSize: 13 }}>{t("live.noComments")}</Text> : comments.map((c) => (
-                <Pressable key={c.id} onLongPress={() => setCmtMenu(c)} onPress={() => canModerate && setCmtMenu(c)} accessibilityHint={canModerate ? t("common.delete") : undefined}
-                  style={{ alignSelf: "flex-start", maxWidth: "82%", flexDirection: "row", gap: 6, backgroundColor: "rgba(0,0,0,0.38)", borderRadius: R.md, paddingHorizontal: S(1), paddingVertical: 5 }}>
+                <Pressable key={c.id} onLongPress={() => setCmtMenu(c)} onPress={() => (canModerate || canPin) && setCmtMenu(c)} accessibilityHint={canModerate ? t("common.delete") : undefined}
+                  style={{ alignSelf: "flex-start", maxWidth: "82%", flexDirection: "row", gap: 6, backgroundColor: c.highlight ? "rgba(245,179,1,0.34)" : "rgba(0,0,0,0.38)", borderWidth: c.highlight ? 1 : 0, borderColor: "rgba(245,179,1,0.8)", borderRadius: R.md, paddingHorizontal: S(1), paddingVertical: 5 }}>
                   <Avatar uri={c.user.avatarUrl} name={c.user.displayName} size={22} />
                   <Text style={{ flexShrink: 1, color: WHITE, fontFamily: FONT.regular, fontSize: 13, lineHeight: 19, textAlign: rtl ? "right" : "left" }}>
                     <Text style={{ fontFamily: FONT.bold, color: "#CDBBFF" }}>{c.user.displayName}</Text>

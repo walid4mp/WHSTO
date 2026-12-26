@@ -1,4 +1,5 @@
 import { memo, useEffect, useState } from "react";
+import { PostLinkButton } from "./PostLink";
 import { GiftPicker } from "./Gifts";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type LayoutChangeEvent, type StyleProp, type TextStyle } from "react-native";
 import { Image } from "expo-image";
@@ -329,6 +330,7 @@ function PostBody({ post: initial, onRemoved, onAuthorHidden, showPinned, onRepo
       {post.body ? <BodyText text={post.body} /> : null}
       {post.poll && <Poll post={post} onChange={setPost} />}
       <Media media={post.media} onDoubleTap={post.counts && user ? likeFromMedia : undefined} />
+      <PostLinkButton link={post.link} />
       {post.quoteOf && <Quoted q={post.quoteOf} />}
       {post.counts && (
         <Row style={{ justifyContent: "space-between" }}>

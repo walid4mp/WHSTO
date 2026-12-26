@@ -33,7 +33,10 @@ export default function LiveList() {
                 <Card padded={false} style={{ overflow: "hidden", opacity: pressed ? 0.85 : 1 }}>
                   <Gradient colors={G.live} style={{ height: 150, padding: S(1), justifyContent: "space-between" }}>
                     <Row style={{ justifyContent: "space-between" }}>
-                      <View style={{ backgroundColor: C.danger, borderRadius: R.pill, paddingHorizontal: S(1), paddingVertical: 2 }}><Txt variant="faint" style={{ color: "#fff" }}>● {t("live.nowLive")}</Txt></View>
+                      <Row gap={0.5}>
+                        <View style={{ backgroundColor: C.danger, borderRadius: R.pill, paddingHorizontal: S(1), paddingVertical: 2 }}><Txt variant="faint" style={{ color: "#fff" }}>● {t("live.nowLive")}</Txt></View>
+                        {l.featured && <View style={{ backgroundColor: C.gold, borderRadius: R.pill, paddingHorizontal: S(1), paddingVertical: 2 }}><Txt variant="faint" style={{ color: "#1a1300", fontWeight: "700" }}>{t("live.featured")}</Txt></View>}
+                      </Row>
                       <Row gap={0.5} style={{ backgroundColor: "rgba(0,0,0,0.45)", borderRadius: R.pill, paddingHorizontal: S(1), paddingVertical: 2 }}>
                         <Icon name="eye" size={13} color="#fff" /><Txt variant="faint" style={{ color: "#fff" }}>{fmtNum(l.viewers, locale)}</Txt>
                       </Row>
