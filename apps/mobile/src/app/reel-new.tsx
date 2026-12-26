@@ -23,7 +23,7 @@ import { ReelStage } from "../components/reels/ReelStage";
 import { ASPECTS, EFFECTS, FILTERS, FILTER_SWATCH, SPEEDS, outDuration, type Aspect, type Effect, type Filter, type ReelEdit, type ReelMusic } from "../components/reels/model";
 
 type Tool = null | "text" | "emoji" | "draw" | "stickers" | "music" | "edit" | "filters" | "cover";
-type Track = { id: string; title: string; artist: string | null; durationMs: number; url: string | null };
+type Track = { id: string; title: string; artist: string | null; durationMs: number; url: string | null; licenseNote?: string | null };
 type MusicSel = { source: "library"; track: Track } | { source: "own"; name: string; uri: string; media?: MediaRef; state: "uploading" | "processing" | "ready" | "error"; p: number; error?: unknown };
 type Draft = { id: string; body: string; mediaId: string | null; media: MediaRef | null; state: { edit?: ReelEdit; settings?: Settings; music?: MusicSel | null } };
 type Settings = { visibility: (typeof VIS)[number]; allowComments: boolean; allowDownload: boolean; allowDuet: boolean };
@@ -389,6 +389,7 @@ export default function NewReel() {
                         <View style={{ flex: 1 }}>
                           <Txt numberOfLines={1}>{tr.title}</Txt>
                           <Txt variant="faint" numberOfLines={1}>{[tr.artist, `${Math.round(tr.durationMs / 1000)}s`, t("re.licensed")].filter(Boolean).join(" · ")}</Txt>
+                          {!!tr.licenseNote && <Txt variant="faint" style={{ fontSize: 10, writingDirection: "ltr" }} numberOfLines={3} testID="music-credit">{tr.licenseNote}</Txt>}
                         </View>
                         <Button small kind={chosen ? "gold" : "secondary"} title={chosen ? t("re.selected") : t("re.use")} onPress={() => useTrack(tr)} testID="music-use" />
                       </Row>

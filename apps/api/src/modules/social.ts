@@ -1,3 +1,4 @@
+import { staticUrl } from "../lib/identity.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
@@ -194,16 +195,17 @@ export default async function socialRoutes(app: FastifyInstance) {
   });
 
   // ── مكتبة الموسيقى ──
-  const trackView = (t: typeof MT.$inferSelect, m: typeof schema.media.$inferSelect) => {
-    const v = mediaView(m);
-    return { id: t.id, title: t.title, artist: t.artist, genre: t.genre, durationMs: t.durationMs || m.durationMs || 0, coverUrl: t.coverUrl, url: v.urls.audio ?? Object.values(v.urls)[0] ?? null, usageCount: t.usageCount };
+  const trackView = (t: typeof MT.$inferSelect, m: typeof schema.media.$inferSelect | null) => {
+    const v = m ? mediaView(m) : null;
+    const url = t.srcPath ? staticUrl(t.srcPath) : v ? v.urls.audio ?? Object.values(v.urls)[0] ?? null : null;
+    return { id: t.id, title: t.title, artist: t.artist, genre: t.genre, durationMs: t.durationMs || m?.durationMs || 0, coverUrl: t.coverUrl, url, usageCount: t.usageCount, license: t.license, licenseNote: t.licenseNote };
   };
   app.get("/music", { preHandler: requireAuth }, async (req) => {
     const q = parse(z.object({ q: z.string().trim().max(60).optional(), genre: z.string().max(32).optional() }), req.query);
     if (!(await social("social.music")).library) return { items: [] };
     const like = q.q ? `%${q.q.toLowerCase().replace(/[\\%_]/g, (m) => "\\" + m)}%` : null;
-    const rows = await db.select({ t: MT, m: schema.media }).from(MT).innerJoin(schema.media, eq(schema.media.id, MT.mediaId))
-      .where(and(eq(MT.active, true), eq(schema.media.status, "ready"), q.genre ? eq(MT.genre, q.genre) : undefined,
+    const rows = await db.select({ t: MT, m: schema.media }).from(MT).leftJoin(schema.media, eq(schema.media.id, MT.mediaId))
+      .where(and(eq(MT.active, true), sql`(${MT.srcPath} IS NOT NULL OR ${schema.media.status} = 'ready')`, q.genre ? eq(MT.genre, q.genre) : undefined,
         like ? sql`(lower(${MT.title}) LIKE ${like} OR lower(coalesce(${MT.artist}, '')) LIKE ${like})` : undefined))
       .orderBy(MT.sort, desc(MT.usageCount)).limit(100);
     return { items: rows.map((r) => trackView(r.t, r.m)) };
@@ -300,8 +302,8 @@ export default async function socialRoutes(app: FastifyInstance) {
 
   // مكتبة الموسيقى (الإدارة): ملف صوتي مرفوع + بيانات الترخيص إلزامية
   app.get("/admin/music", { preHandler: requirePermission("music.manage") }, async () => {
-    const rows = await db.select({ t: MT, m: schema.media }).from(MT).innerJoin(schema.media, eq(schema.media.id, MT.mediaId)).orderBy(MT.sort, desc(MT.createdAt)).limit(500);
-    return { items: rows.map((r) => ({ ...trackView(r.t, r.m), active: r.t.active, sort: r.t.sort, license: r.t.license, licenseNote: r.t.licenseNote, mediaStatus: r.m.status, createdAt: r.t.createdAt })) };
+    const rows = await db.select({ t: MT, m: schema.media }).from(MT).leftJoin(schema.media, eq(schema.media.id, MT.mediaId)).orderBy(MT.sort, desc(MT.createdAt)).limit(500);
+    return { items: rows.map((r) => ({ ...trackView(r.t, r.m), active: r.t.active, sort: r.t.sort, bundled: !!r.t.srcPath, mediaStatus: r.m?.status ?? "ready", createdAt: r.t.createdAt })) };
   });
   const trackBody = z.object({
     title: z.string().trim().min(1).max(120), artist: z.string().trim().max(120).nullable().optional(), genre: z.string().trim().max(32).nullable().optional(),
@@ -335,7 +337,8 @@ export default async function socialRoutes(app: FastifyInstance) {
     const [t] = await db.select().from(MT).where(eq(MT.id, id));
     if (!t) throw notFound();
     const [{ used }] = (await db.execute(sql`SELECT count(*)::int AS used FROM posts WHERE music_track_id = ${id} AND deleted_at IS NULL`)).rows as Array<{ used: number }>;
-    if (used > 0) { await db.update(MT).set({ active: false }).where(eq(MT.id, id)); await adminAudit(req, "music.disable", "music_track", id, { used }); return { ok: true, disabled: true }; }
+    // المقاطع المدمجة تُعطَّل فقط (حذفها يعيدها البذر عند التشغيل التالي)
+    if (used > 0 || t.srcPath) { await db.update(MT).set({ active: false }).where(eq(MT.id, id)); await adminAudit(req, "music.disable", "music_track", id, { used }); return { ok: true, disabled: true }; }
     await db.delete(MT).where(eq(MT.id, id));
     await adminAudit(req, "music.delete", "music_track", id, null, { title: t.title });
     return { ok: true };

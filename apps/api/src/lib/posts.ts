@@ -1,3 +1,4 @@
+import { staticUrl } from "./identity.js";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db, schema } from "../db/index.js";
 import { canViewPostSql, userCard } from "./social.js";
@@ -44,16 +45,17 @@ export async function hydratePosts(rows: PostRow[], viewerId: string | null, ext
   const musicOf = (r: PostRow) => (r.edit as { music?: { trackId?: string; mediaId?: string } } | null)?.music;
   const trackIds = [...new Set(all.map((r) => musicOf(r)?.trackId).filter((x): x is string => !!x))];
   const audioIds = [...new Set(all.map((r) => musicOf(r)?.mediaId).filter((x): x is string => !!x))];
-  const tracks = trackIds.length ? await db.select({ t: schema.musicTracks, m: schema.media }).from(schema.musicTracks).innerJoin(schema.media, eq(schema.media.id, schema.musicTracks.mediaId)).where(inArray(schema.musicTracks.id, trackIds)) : [];
+  const tracks = trackIds.length ? await db.select({ t: schema.musicTracks, m: schema.media }).from(schema.musicTracks).leftJoin(schema.media, eq(schema.media.id, schema.musicTracks.mediaId)).where(inArray(schema.musicTracks.id, trackIds)) : [];
   const audios = audioIds.length ? await db.select().from(schema.media).where(inArray(schema.media.id, audioIds)) : [];
   const musicView = (r: PostRow) => {
     const mu = musicOf(r) as { trackId?: string; mediaId?: string; start?: number; end?: number; volume?: number } | undefined;
     if (!mu) return null;
     const t = mu.trackId ? tracks.find((x) => x.t.id === mu.trackId) : null;
     const m = t ? t.m : mu.mediaId ? audios.find((a) => a.id === mu.mediaId) : null;
-    if (!m) return null;
-    const v = mediaView(m);
-    return { trackId: t?.t.id ?? null, title: t?.t.title ?? null, artist: t?.t.artist ?? null, coverUrl: t?.t.coverUrl ?? null, url: v.urls.original ?? Object.values(v.urls)[0] ?? null, start: mu.start ?? 0, end: mu.end ?? null, volume: mu.volume ?? 1 };
+    const src = t?.t.srcPath ? staticUrl(t.t.srcPath) : null;
+    if (!m && !src) return null;
+    const v = m ? mediaView(m) : null;
+    return { trackId: t?.t.id ?? null, title: t?.t.title ?? null, artist: t?.t.artist ?? null, coverUrl: t?.t.coverUrl ?? null, url: src ?? (v ? v.urls.original ?? Object.values(v.urls)[0] ?? null : null), start: mu.start ?? 0, end: mu.end ?? null, volume: mu.volume ?? 1 };
   };
   const myReposts = viewerId ? await db.select({ id: P.repostOfId }).from(P).where(and(eq(P.authorId, viewerId), inArray(P.repostOfId, ids), eq(P.status, "published"))) : [];
   const creators = authorIds.length ? new Set((await db.select({ id: schema.creatorProfiles.userId }).from(schema.creatorProfiles).where(and(inArray(schema.creatorProfiles.userId, authorIds), eq(schema.creatorProfiles.status, "active")))).map((c) => c.id)) : new Set<string>();

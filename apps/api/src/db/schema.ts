@@ -1766,7 +1766,10 @@ export const musicTracks = pgTable("music_tracks", {
   id: id(),
   title: varchar("title", { length: 120 }).notNull(),
   artist: varchar("artist", { length: 120 }),
-  mediaId: uuid("media_id").notNull().references(() => media.id, { onDelete: "cascade" }),
+  /** ملف مرفوع من الإدارة؛ فارغ للمقاطع المدمجة في الخادم (srcPath) */
+  mediaId: uuid("media_id").references(() => media.id, { onDelete: "cascade" }),
+  /** مسار مقطع مدمج تحت /static (music/<file>) بترخيص موثّق في static/music/tracks.json */
+  srcPath: varchar("src_path", { length: 200 }).unique(),
   durationMs: integer("duration_ms").notNull().default(0),
   coverUrl: text("cover_url"),
   genre: varchar("genre", { length: 32 }),

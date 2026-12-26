@@ -15,7 +15,7 @@ import { ASPECTS, EFFECTS, FILTERS, FILTER_SWATCH, SPEEDS, outDuration, visibleA
 
 type Tool = null | "text" | "emoji" | "draw" | "stickers" | "music" | "edit" | "filters" | "cover";
 type Up = { state: "uploading" | "processing" | "ready" | "error"; p: number; media?: MediaRef; error?: unknown };
-type Track = { id: string; title: string; artist: string | null; durationMs: number; url: string | null };
+type Track = { id: string; title: string; artist: string | null; durationMs: number; url: string | null; licenseNote?: string | null };
 type MusicSel = { source: "library"; track: Track } | { source: "own"; name: string; media?: MediaRef; url?: string; state: Up["state"]; p: number; error?: unknown };
 type Settings = { visibility: (typeof VIS)[number]; allowComments: boolean; allowDownload: boolean; allowDuet: boolean };
 type Draft = { id: string; body: string; updatedAt: string; media: MediaRef | null; state: { edit?: ReelEdit; settings?: Settings; music?: MusicSel | null } };
@@ -351,7 +351,7 @@ export function ReelEditor({ onClose, onPublished, draftId: draft0 }: { onClose:
                     return (
                       <div key={tr.id} className={`re-track${chosen ? " on" : ""}`} data-testid="music-track">
                         <button className="icon-btn" onClick={() => togglePreview(tr.url)} aria-label={t("re.preview")}><Icon name={preview === tr.url ? "pause" : "play"} size={16} fill /></button>
-                        <div className="grow" style={{ minWidth: 0 }}><div className="ellipsis" dir="auto">{tr.title}</div><div className="xs faint ellipsis">{[tr.artist, `${Math.round(tr.durationMs / 1000)}s`, t("re.licensed")].filter(Boolean).join(" · ")}</div></div>
+                        <div className="grow" style={{ minWidth: 0 }}><div className="ellipsis" dir="auto">{tr.title}</div><div className="xs faint ellipsis">{[tr.artist, `${Math.round(tr.durationMs / 1000)}s`, t("re.licensed")].filter(Boolean).join(" · ")}</div>{tr.licenseNote && <div className="xs faint" dir="ltr" style={{ whiteSpace: "normal" }} data-testid="music-credit">{tr.licenseNote}</div>}</div>
                         <button className={`btn btn-sm${chosen ? " btn-gold" : ""}`} onClick={() => useTrack(tr)} data-testid="music-use">{chosen ? t("re.selected") : t("re.use")}</button>
                       </div>
                     );

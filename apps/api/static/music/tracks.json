@@ -1,0 +1,205 @@
+{
+ "_note": "Tracks bundled with the server. Each is CC BY 4.0 from the official incompetech.com catalog; the credit in licenseNote must stay visible wherever the track is listed.",
+ "tracks": [
+  {
+   "file": "monkeys-spinning-monkeys.m4a",
+   "title": "Monkeys Spinning Monkeys",
+   "artist": "Kevin MacLeod",
+   "genre": "fun",
+   "durationMs": 120000,
+   "license": "cc_by",
+   "licenseNote": "\"Monkeys Spinning Monkeys\" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — https://creativecommons.org/licenses/by/4.0/ — trimmed to 2 minutes",
+   "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Monkeys%20Spinning%20Monkeys.mp3"
+  },
+  {
+   "file": "sneaky-snitch.m4a",
+   "title": "Sneaky Snitch",
+   "artist": "Kevin MacLeod",
+   "genre": "fun",
+   "durationMs": 120000,
+   "license": "cc_by",
+   "licenseNote": "\"Sneaky Snitch\" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — https://creativecommons.org/licenses/by/4.0/ — trimmed to 2 minutes",
+   "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Sneaky%20Snitch.mp3"
+  },
+  {
+   "file": "carefree.m4a",
+   "title": "Carefree",
+   "artist": "Kevin MacLeod",
+   "genre": "happy",
+   "durationMs": 120000,
+   "license": "cc_by",
+   "licenseNote": "\"Carefree\" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — https://creativecommons.org/licenses/by/4.0/ — trimmed to 2 minutes",
+   "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Carefree.mp3"
+  },
+  {
+   "file": "wallpaper.m4a",
+   "title": "Wallpaper",
+   "artist": "Kevin MacLeod",
+   "genre": "happy",
+   "durationMs": 120000,
+   "license": "cc_by",
+   "licenseNote": "\"Wallpaper\" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — https://creativecommons.org/licenses/by/4.0/ — trimmed to 2 minutes",
+   "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Wallpaper.mp3"
+  },
+  {
+   "file": "fluffing-a-duck.m4a",
+   "title": "Fluffing a Duck",
+   "artist": "Kevin MacLeod",
+   "genre": "fun",
+   "durationMs": 67368,
+   "license": "cc_by",
+   "licenseNote": "\"Fluffing a Duck\" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — https://creativecommons.org/licenses/by/4.0/ — trimmed to 2 minutes",
+   "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Fluffing%20a%20Duck.mp3"
+  },
+  {
+   "file": "investigations.m4a",
+   "title": "Investigations",
+   "artist": "Kevin MacLeod",
+   "genre": "fun",
+   "durationMs": 93544,
+   "license": "cc_by",
+   "licenseNote": "\"Investigations\" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — https://creativecommons.org/licenses/by/4.0/ — trimmed to 2 minutes",
+   "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Investigations.mp3"
+  },
+  {
+   "file": "funkorama.m4a",
+   "title": "Funkorama",
+   "artist": "Kevin MacLeod",
+   "genre": "groove",
+   "durationMs": 120000,
+   "license": "cc_by",
+   "licenseNote": "\"Funkorama\" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — https://creativecommons.org/licenses/by/4.0/ — trimmed to 2 minutes",
+   "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Funkorama.mp3"
+  },
+  {
+   "file": "life-of-riley.m4a",
+   "title": "Life of Riley",
+   "artist": "Kevin MacLeod",
+   "genre": "happy",
+   "durationMs": 120000,
+   "license": "cc_by",
+   "licenseNote": "\"Life of Riley\" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — https://creativecommons.org/licenses/by/4.0/ — trimmed to 2 minutes",
+   "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Life%20of%20Riley.mp3"
+  },
+  {
+   "file": "hyperfun.m4a",
+   "title": "Hyperfun",
+   "artist": "Kevin MacLeod",
+   "genre": "fun",
+   "durationMs": 120000,
+   "license": "cc_by",
+   "licenseNote": "\"Hyperfun\" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — https://creativecommons.org/licenses/by/4.0/ — trimmed to 2 minutes",
+   "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Hyperfun.mp3"
+  },
+  {
+   "file": "inspired.m4a",
+   "title": "Inspired",
+   "artist": "Kevin MacLeod",
+   "genre": "chill",
+   "durationMs": 120000,
+   "license": "cc_by",
+   "licenseNote": "\"Inspired\" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — https://creativecommons.org/licenses/by/4.0/ — trimmed to 2 minutes",
+   "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Inspired.mp3"
+  },
+  {
+   "file": "airport-lounge.m4a",
+   "title": "Airport Lounge",
+   "artist": "Kevin MacLeod",
+   "genre": "chill",
+   "durationMs": 120000,
+   "license": "cc_by",
+   "licenseNote": "\"Airport Lounge\" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — https://creativecommons.org/licenses/by/4.0/ — trimmed to 2 minutes",
+   "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Airport%20Lounge.mp3"
+  },
+  {
+   "file": "digital-lemonade.m4a",
+   "title": "Digital Lemonade",
+   "artist": "Kevin MacLeod",
+   "genre": "chill",
+   "durationMs": 120000,
+   "license": "cc_by",
+   "licenseNote": "\"Digital Lemonade\" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — https://creativecommons.org/licenses/by/4.0/ — trimmed to 2 minutes",
+   "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Digital%20Lemonade.mp3"
+  },
+  {
+   "file": "itty-bitty-8-bit.m4a",
+   "title": "Itty Bitty 8 Bit",
+   "artist": "Kevin MacLeod",
+   "genre": "8bit",
+   "durationMs": 120000,
+   "license": "cc_by",
+   "licenseNote": "\"Itty Bitty 8 Bit\" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — https://creativecommons.org/licenses/by/4.0/ — trimmed to 2 minutes",
+   "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Itty%20Bitty%208%20Bit.mp3"
+  },
+  {
+   "file": "bossa-antigua.m4a",
+   "title": "Bossa Antigua",
+   "artist": "Kevin MacLeod",
+   "genre": "chill",
+   "durationMs": 120000,
+   "license": "cc_by",
+   "licenseNote": "\"Bossa Antigua\" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — https://creativecommons.org/licenses/by/4.0/ — trimmed to 2 minutes",
+   "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Bossa%20Antigua.mp3"
+  },
+  {
+   "file": "desert-city.m4a",
+   "title": "Desert City",
+   "artist": "Kevin MacLeod",
+   "genre": "oriental",
+   "durationMs": 89365,
+   "license": "cc_by",
+   "licenseNote": "\"Desert City\" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — https://creativecommons.org/licenses/by/4.0/ — trimmed to 2 minutes",
+   "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Desert%20City.mp3"
+  },
+  {
+   "file": "cipher.m4a",
+   "title": "Cipher",
+   "artist": "Kevin MacLeod",
+   "genre": "groove",
+   "durationMs": 120000,
+   "license": "cc_by",
+   "licenseNote": "\"Cipher\" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — https://creativecommons.org/licenses/by/4.0/ — trimmed to 2 minutes",
+   "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Cipher2.mp3"
+  },
+  {
+   "file": "local-forecast-elevator.m4a",
+   "title": "Local Forecast - Elevator",
+   "artist": "Kevin MacLeod",
+   "genre": "groove",
+   "durationMs": 120000,
+   "license": "cc_by",
+   "licenseNote": "\"Local Forecast - Elevator\" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — https://creativecommons.org/licenses/by/4.0/ — trimmed to 2 minutes",
+   "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Local%20Forecast%20-%20Elevator.mp3"
+  },
+  {
+   "file": "cut-and-run.m4a",
+   "title": "Cut and Run",
+   "artist": "Kevin MacLeod",
+   "genre": "action",
+   "durationMs": 120000,
+   "license": "cc_by",
+   "licenseNote": "\"Cut and Run\" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — https://creativecommons.org/licenses/by/4.0/ — trimmed to 2 minutes",
+   "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Cut%20and%20Run.mp3"
+  },
+  {
+   "file": "ishikari-lore.m4a",
+   "title": "Ishikari Lore",
+   "artist": "Kevin MacLeod",
+   "genre": "oriental",
+   "durationMs": 120000,
+   "license": "cc_by",
+   "licenseNote": "\"Ishikari Lore\" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — https://creativecommons.org/licenses/by/4.0/ — trimmed to 2 minutes",
+   "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Ishikari%20Lore.mp3"
+  },
+  {
+   "file": "galactic-rap.m4a",
+   "title": "Galactic Rap",
+   "artist": "Kevin MacLeod",
+   "genre": "groove",
+   "durationMs": 120000,
+   "license": "cc_by",
+   "licenseNote": "\"Galactic Rap\" Kevin MacLeod (incompetech.com) — Licensed under Creative Commons: By Attribution 4.0 — https://creativecommons.org/licenses/by/4.0/ — trimmed to 2 minutes",
+   "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Galactic%20Rap.mp3"
+  }
+ ]
+}

@@ -197,6 +197,13 @@
       "when": 1798317891660,
       "tag": "0027_verification_tiers",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1798319015126,
+      "tag": "0028_bundled_music",
+      "breakpoints": true
     }
   ]
 }

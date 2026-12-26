@@ -3,6 +3,9 @@
  * لا ينشئ مستخدمين وهميين ولا أرقاماً مزيفة. آمن للتشغيل أكثر من مرة.
  */
 import { sql } from "drizzle-orm";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { db, schema } from "./index.js";
 import { config } from "../config.js";
 import { coinsToDiamonds } from "../lib/wallet.js";
@@ -133,4 +136,24 @@ export async function seedCatalog(): Promise<number> {
     await db.insert(schema.featureFlags).values({ key, enabled: true, description }).onConflictDoNothing();
   const [{ n }] = (await db.execute(sql`SELECT count(*)::int AS n FROM gifts`)).rows as Array<{ n: number }>;
   return n;
+}
+
+/**
+ * مقاطع موسيقى مدمجة في الخادم (static/music) بتراخيص تسمح بالاستخدام التجاري.
+ * كل مقطع موثّق في tracks.json بمصدره وترخيصه ونص النسب المطلوب. يُضاف مرة واحدة،
+ * وما يعدّله المدير لاحقاً (الإيقاف، الترتيب، العنوان) لا يُستبدل.
+ */
+type BundledTrack = { file: string; title: string; artist: string; genre: string; durationMs: number; license: "cc_by" | "royalty_free"; licenseNote: string };
+export async function seedMusic() {
+  const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../static/music");
+  let list: BundledTrack[];
+  try { list = JSON.parse(await readFile(path.join(dir, "tracks.json"), "utf8")).tracks; } catch { return 0; }
+  let added = 0;
+  for (const [i, t] of list.entries()) {
+    if (t.license === "cc_by" && !t.licenseNote) continue;
+    const r = await db.insert(schema.musicTracks).values({ title: t.title, artist: t.artist, genre: t.genre, durationMs: t.durationMs, license: t.license, licenseNote: t.licenseNote, srcPath: `music/${t.file}`, sort: 1000 + i })
+      .onConflictDoNothing({ target: schema.musicTracks.srcPath }).returning({ id: schema.musicTracks.id });
+    added += r.length;
+  }
+  return added;
 }
