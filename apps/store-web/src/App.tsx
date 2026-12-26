@@ -5,6 +5,7 @@ import { store } from "./lib/api";
 import { useAuth } from "./lib/auth";
 import { useCart } from "./lib/cart";
 import { LANGS, useT, type Lang } from "./lib/i18n";
+import { PlaceButton } from "./Places";
 import { Icon, useTitle } from "./ui";
 import Market from "./pages/Market";
 import StorePage from "./pages/StorePage";
@@ -14,6 +15,7 @@ const Register = lazy(() => import("./pages/Auth").then((m) => ({ default: m.Reg
 const Verify = lazy(() => import("./pages/Auth").then((m) => ({ default: m.Verify })));
 const Account = lazy(() => import("./pages/Account"));
 const Notifications = lazy(() => import("./pages/Notifications"));
+const Chats = lazy(() => import("./pages/Chats"));
 const Cart = lazy(() => import("./pages/Cart"));
 const Checkout = lazy(() => import("./pages/Checkout"));
 const Orders = lazy(() => import("./pages/Orders"));
@@ -28,15 +30,15 @@ function Language() {
 }
 function Header() {
   const { t } = useT(), { me, loading } = useAuth(), { count } = useCart(), nav = useNavigate(), loc = useLocation(), [sp] = useSearchParams();
-  const [q, setQ] = useState(""), [unread, setUnread] = useState(0);
+  const [q, setQ] = useState(""), [unread, setUnread] = useState(0), [chats, setChats] = useState(0);
   const current = loc.pathname === "/" ? sp.get("q") ?? "" : "";
   useEffect(() => setQ(current), [current]);
   useEffect(() => {
-    if (!me) { setUnread(0); return; }
-    let on = true;
+    if (!me) { setUnread(0); setChats(0); return; }
+    let on = true; const count = () => void store.call(E.chatUnread, {}).then((r) => on && setChats(r.count), () => {}); count();
     store.call(E.notifications, { query: { limit: 1 } }).then((r) => on && setUnread(r.unread), () => {});
-    const read = () => setUnread(0); window.addEventListener("store:read", read);
-    return () => { on = false; window.removeEventListener("store:read", read); };
+    const read = () => setUnread(0); window.addEventListener("store:read", read); window.addEventListener("store:chat-read", count);
+    return () => { on = false; window.removeEventListener("store:read", read); window.removeEventListener("store:chat-read", count); };
   }, [me?.id]);
   const next = encodeURIComponent(loc.pathname + loc.search);
   return <header className="top">
@@ -45,11 +47,13 @@ function Header() {
       <input type="search" value={q} maxLength={100} aria-label={t("nav.search")} placeholder={t("nav.search")} onChange={(e) => setQ(e.target.value)} />
       <button aria-label={t("nav.search_go")}><Icon name="search" /></button>
     </form>
+    <PlaceButton className="place-btn" />
     <nav>
       <Language />
       {me ? <>
         <NavLink to="/sell" title={t("nav.sell")}><Icon name="shop" /><span>{t("nav.sell")}</span></NavLink>
         <NavLink to="/cart" title={t("cart.title")} aria-label={count ? `${t("cart.title")} (${count})` : t("cart.title")}><Icon name="cart" />{count > 0 && <i>{count}</i>}</NavLink>
+        <NavLink to="/chats" title={t("chat.title")} aria-label={chats ? `${t("chat.title")} (${chats})` : t("chat.title")}><Icon name="chat" />{chats > 0 && <i>{chats}</i>}</NavLink>
         <NavLink to="/notifications" title={t("nav.notifications")} aria-label={unread ? `${t("nav.notifications")} (${unread})` : t("nav.notifications")}><Icon name="bell" />{unread > 0 && <i>{unread > 99 ? "99+" : unread}</i>}</NavLink>
         <NavLink to="/account" title={t("nav.account")} aria-label={t("nav.account")}><Icon name="user" /></NavLink>
       </> : !loading && !loc.pathname.startsWith("/login") && <Link className="btn" to={`/login?next=${next}`}>{t("nav.login")}</Link>}
@@ -63,7 +67,7 @@ function Shell() {
     <a className="skip" href="#main">{t("nav.skip")}</a><Header />
     {me && !me.emailVerified && !me.phoneVerified && pathname !== "/verify" && <p className="strip">{t("auth.unverified")} <Link to="/verify">{t("auth.verify")}</Link></p>}
     <main id="main" tabIndex={-1}><Suspense fallback={<div className="loading" />}><Outlet /></Suspense></main>
-    <footer><Language /><a href="https://www.whsto.com">{t("nav.whsto")}</a><a href="https://www.whsto.com/WHSTO.SOCIAL/p/terms">{t("auth.read_terms")}</a><Link to="/sell/new">{t("market.open_store")}</Link></footer>
+    <footer><Language /><a href="https://www.whsto.com">{t("nav.whsto")}</a><a href="https://www.whsto.com/WHSTO.SOCIAL/p/terms">{t("auth.read_terms")}</a><Link to="/sell/new">{t("market.open_store")}</Link><small>{t("place.osm")}</small></footer>
   </>;
 }
 function Private({ children }: { children: ReactNode }) {
@@ -87,6 +91,7 @@ export default function App() {
     <Route path="checkout" element={<Private><Checkout /></Private>} />
     <Route path="orders" element={<Private><Orders /></Private>} />
     <Route path="orders/:id" element={<Private><OrderPage /></Private>} />
+    <Route path="chats" element={<Private><Chats /></Private>} /><Route path="chats/:storeId" element={<Private><Chats /></Private>} />
     <Route path="notifications" element={<Private><Notifications /></Private>} />
     <Route path="sell" element={<Private><MyStores /></Private>} />
     <Route path="sell/new" element={<Private><NewStore /></Private>} />

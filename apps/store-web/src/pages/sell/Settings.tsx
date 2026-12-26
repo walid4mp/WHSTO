@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { can, endpoints as E } from "@whsto/store-api";
-import { changed, compact } from "@whsto/store-shared";
+import { changed, compact, phoneOf } from "@whsto/store-shared";
 import { store, type Image } from "../../lib/api";
 import { LANGS, useT, type Lang } from "../../lib/i18n";
 import { countries, countryName, currencies, useAction } from "../../lib/util";
@@ -9,16 +9,18 @@ import { Shopfront } from "../../Shopfront";
 import { Area, Check, Dialog, ErrorNote, Input, onSubmit, Select, Submit, useToast } from "../../ui";
 import { Look } from "./Look";
 import type { Panel } from "./Manage";
+import { locOf, ShopPlace } from "./ShopPlace";
 
 export default function Settings({ s, set, locked, lang }: Panel) {
   const { t } = useT(), toast = useToast(), [tab, setTab] = useState<Lang>(s.defaultLocale), [closing, setClosing] = useState(false), [uploading, setUploading] = useState(false);
   const pub = { name: s.name, slug: s.slug, country: s.country, currency: s.currency, defaultLocale: s.defaultLocale, description: s.description, theme: s.theme, contactEmail: s.contactEmail, contactPhone: s.contactPhone, marketplaceVisible: s.marketplaceVisible };
   const [f, setF] = useState(pub), up = (x: Partial<typeof f>) => setF((p) => ({ ...p, ...x }));
   const [logo, setLogo] = useState<Image | null>(), [cover, setCover] = useState<Image | null>();
+  const [loc, setLoc] = useState(locOf(s.location)), moved = JSON.stringify(loc) !== JSON.stringify(locOf(s.location));
   const go = useAction(async () => {
-    const next = { ...f, name: f.name.trim(), description: compact(f.description), contactEmail: f.contactEmail?.trim() || null, contactPhone: f.contactPhone?.replace(/[\s()-]/g, "") || null };
-    const body = { ...changed(next, pub), ...(logo !== undefined ? { logoMediaId: logo?.mediaId ?? null } : {}), ...(cover !== undefined ? { coverMediaId: cover?.mediaId ?? null } : {}), ...(f.marketplaceVisible && s.marketplaceStatus === "rejected" ? { marketplaceVisible: true } : {}) };
-    if (Object.keys(body).length) { const r = (await store.call(E.updateStore, { params: { storeId: s.id }, body })).store; set(r); setLogo(undefined); setCover(undefined); }
+    const next = { ...f, name: f.name.trim(), description: compact(f.description), contactEmail: f.contactEmail?.trim() || null, contactPhone: f.contactPhone?.trim() ? phoneOf(f.country, f.contactPhone) : null };
+    const body = { ...changed(next, pub), ...(logo !== undefined ? { logoMediaId: logo?.mediaId ?? null } : {}), ...(cover !== undefined ? { coverMediaId: cover?.mediaId ?? null } : {}), ...(moved && f.country === "DZ" ? { location: loc && { ...loc, note: loc.note.trim() || null } } : {}), ...(f.marketplaceVisible && s.marketplaceStatus === "rejected" ? { marketplaceVisible: true } : {}) };
+    if (Object.keys(body).length) { const r = (await store.call(E.updateStore, { params: { storeId: s.id }, body })).store; set(r); setLoc(locOf(r.location)); setLogo(undefined); setCover(undefined); }
     toast(t("c.saved"));
   });
   const logoUrl = logo === undefined ? s.logoUrl : logo?.url ?? null, coverUrl = cover === undefined ? s.coverUrl : cover?.url ?? null;
@@ -32,9 +34,10 @@ export default function Settings({ s, set, locked, lang }: Panel) {
     <Area label={t("sell.description")} optional lang={tab} dir={tab === "ar" ? "rtl" : "ltr"} maxLength={2000} value={f.description[tab] ?? ""} onText={(v) => up({ description: { ...f.description, [tab]: v } })} />
     <div className="two"><Select label={t("sell.country")} value={f.country} onText={(country) => up({ country })}>{countries(lang).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}</Select>
       <Select label={t("sell.currency")} hint={t("sell.currency_hint")} value={f.currency} onText={(currency) => up({ currency })}>{currencies(lang).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}</Select></div>
+    {f.country === "DZ" && <ShopPlace value={loc} onChange={setLoc} />}
     <Select label={t("sell.locale")} value={f.defaultLocale} onText={(v) => up({ defaultLocale: v as Lang })}>{Object.entries(LANGS).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</Select>
     <div className="two"><Input label={t("sell.contact_email")} hint={t("sell.contact_hint")} optional type="email" dir="ltr" value={f.contactEmail ?? ""} onText={(contactEmail) => up({ contactEmail })} />
-      <Input label={t("sell.contact_phone")} hint={t("sell.contact_hint")} optional type="tel" dir="ltr" pattern="\+[1-9][0-9 \(\)\-]{6,20}" value={f.contactPhone ?? ""} onText={(contactPhone) => up({ contactPhone })} /></div>
+      <Input label={t("sell.contact_phone")} hint={t("sell.contact_hint")} optional type="tel" dir="ltr" maxLength={24} value={f.contactPhone ?? ""} onText={(contactPhone) => up({ contactPhone })} /></div>
     <Check label={t("sell.market_toggle")} hint={s.marketplaceVisible && s.marketplaceStatus !== "none" ? t(`sell.market.${s.marketplaceStatus}`) : t("sell.market_hint")} checked={f.marketplaceVisible} onChange={(marketplaceVisible) => up({ marketplaceVisible })} />
     </fieldset><ErrorNote error={go.error} />{!locked && <div className="savebar"><Submit busy={go.busy || uploading}>{t("c.save")}</Submit></div>}
     {!locked && can(s.role, "store.close") && <button type="button" className="btn risk" onClick={() => setClosing(true)}>{t("sell.close")}</button>}

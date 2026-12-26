@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { can, endpoints as E, formatMoney, ORDER_NEXT, ORDER_STATUSES, StoreApiError, type Order, type OrderStatus, type Result } from "@whsto/store-api";
-import { dateTime } from "@whsto/store-shared";
+import { CARRIERS, dateTime } from "@whsto/store-shared";
 import { store } from "../../lib/api";
 import { useT } from "../../lib/i18n";
 import { useAction, useLoad, usePages } from "../../lib/util";
@@ -44,7 +44,7 @@ function Ask({ to, busy, error, close, go }: { to: Next; busy: boolean; error: u
   const { t } = useT(), [note, setNote] = useState(""), [restock, setRestock] = useState(true), [k, setK] = useState({ carrier: "", number: "", url: "" });
   const track = !!(k.carrier.trim() || k.number.trim() || k.url.trim());
   return <Dialog title={t(`so.do.${to}`)} onClose={close}><form className="form" onSubmit={onSubmit(() => go({ note: note.trim() || undefined, restock, ...(to === "shipped" && track ? { tracking: { carrier: k.carrier, number: k.number, url: k.url.trim() || null } } : {}) }))}>
-    {to === "shipped" && <><p>{t("so.track_lead")}</p><div className="two"><Input label={t("so.carrier")} optional={!track} maxLength={60} value={k.carrier} onText={(carrier) => setK({ ...k, carrier })} /><Input label={t("so.track_no")} optional={!track} dir="ltr" maxLength={80} value={k.number} onText={(number) => setK({ ...k, number })} /></div>
+    {to === "shipped" && <><p>{t("so.track_lead")}</p><datalist id="carriers">{CARRIERS.map((c) => <option key={c} value={c} />)}</datalist><div className="two"><Input label={t("so.carrier")} optional={!track} maxLength={60} list="carriers" value={k.carrier} onText={(carrier) => setK({ ...k, carrier })} /><Input label={t("so.track_no")} optional={!track} dir="ltr" maxLength={80} value={k.number} onText={(number) => setK({ ...k, number })} /></div>
       <Input label={t("so.track_url")} optional type="url" dir="ltr" pattern="https://.+" maxLength={500} value={k.url} onText={(url) => setK({ ...k, url })} /></>}
     {to === "cancelled" ? <Area label={t("so.cancel_reason")} hint={t("so.buyer_sees")} required maxLength={500} value={note} onText={setNote} /> : <Area label={t("stock.note")} hint={t("so.buyer_sees")} optional maxLength={500} value={note} onText={setNote} />}
     {to === "returned" && <Check label={t("so.restock")} checked={restock} onChange={setRestock} />}

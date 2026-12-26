@@ -13,7 +13,7 @@ export const currencyExponent = (currency: string) =>
 const TAG: Record<string, string> = { ar: "ar-MA", fr: "fr-FR", en: "en-US" };
 /** المبلغ بأصغر وحدة للعملة، ويُقسم حسب منازلها الفعلية لا على 100 دائماً */
 export const formatMoney = (m: Money, locale: string = "ar") =>
-  new Intl.NumberFormat(TAG[locale] ?? locale, { style: "currency", currency: m.currency }).format(m.amount / 10 ** currencyExponent(m.currency));
+  new Intl.NumberFormat(TAG[locale] ?? locale, { style: "currency", currency: m.currency, /* 3.200 لا 3.200,00 */ trailingZeroDisplay: "stripIfInteger" } as Intl.NumberFormatOptions).format(m.amount / 10 ** currencyExponent(m.currency));
 
 /** يحوّل ما يكتبه البائع ("12.50") إلى أصغر وحدة دون أعشار عائمة. يعيد null إن كان غير صالح */
 export function parseMoney(input: string, currency: string): number | null {

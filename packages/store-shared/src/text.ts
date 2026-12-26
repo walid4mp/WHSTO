@@ -45,13 +45,35 @@ export const plain = (m: { amount: number; currency: string } | null) => { if (!
 type N = Result<typeof endpoints.notifications>["items"][number];
 export const noticeText = (n: N, t: Tr) => {
   const d = n.data as Record<string, string | undefined>, suffix = n.type === "moderation" ? (d.moderation === "ok" ? "_ok" : "_bad") : n.type === "marketplace" ? `_${d.marketplaceStatus}` : n.type === "product_moderation" ? `_${d.moderation}` : n.type === "order_update" || n.type.startsWith("case_") ? `_${d.status}` : "", k = `notif.${n.type}${suffix}`, role = `role.${d.role}`;
-  return hasKey(k) ? t(k, { store: d.storeName ?? "", reason: d.reason ?? "", number: d.number ?? "", role: hasKey(role) ? t(role) : "" }) : n.type;
+  return hasKey(k) ? t(k, { store: d.storeName ?? "", reason: d.reason ?? "", name: d.name ?? "", number: d.number ?? "", role: hasKey(role) ? t(role) : "" }) : n.type;
 };
 /** وجهة الإشعار، بالمسارات المشتركة بين الموقع والتطبيق */
 export const noticeLink = (n: N) => {
   const id = (n.data as { orderId?: string }).orderId;
+  if (n.type === "chat_reply") return `/chats/${n.storeId}`;
+  if (n.type === "chat_new") return `/sell/${n.storeId}/chats/${(n.data as { chatId?: string }).chatId}`;
   if (n.type === "order_update") return `/orders/${id}`;
   if (!n.storeId || n.type === "store_invite" || n.type === "case_report") return null;
   return id ? `/sell/${n.storeId}/orders/${id}` : `/sell/${n.storeId}`;
 };
 export const orderTone = (s: Order["status"]) => (s === "delivered" ? "good" : s === "cancelled" || s === "returned" ? "bad" : "plain") as "good" | "bad" | "plain";
+
+/** يقبل الرقم كما يكتبه الجزائريون (0555...) ويحوّله إلى الصيغة الدولية */
+export const phoneOf = (country: string, s: string) => {
+  const p = s.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)).replace(/[\s().-]/g, "").replace(/^00/, "+");
+  return country === "DZ" && /^0[1-9]\d{7,8}$/.test(p) ? `+213${p.slice(1)}` : p;
+};
+export const distanceText = (t: Tr, km: number) => (km < 0.95 ? t("place.m", { n: Math.max(50, Math.round(km * 20) * 50) }) : t("place.km", { n: km < 10 ? Math.round(km * 10) / 10 : Math.round(km) }));
+export const mapLink = (p: { lat: number; lng: number }) => `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}`;
+/** يُرسل للخادم موقع تقريبي (نحو كيلومتر)، والمسافة الدقيقة تُحسب على الجهاز */
+export const rough = (p: { lat: number; lng: number }) => ({ lat: Math.round(p.lat * 100) / 100, lng: Math.round(p.lng * 100) / 100 });
+/** المسافة بالكيلومتر، هنا كي لا يُحمَّل ملف البلديات لحسابها */
+export function kmBetween(a: { lat: number; lng: number }, b: { lat: number; lng: number }) {
+  const r = Math.PI / 180, h = Math.sin(((b.lat - a.lat) * r) / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(((b.lng - a.lng) * r) / 2) ** 2;
+  return 12742 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+/** مكان الزبون المحفوظ على جهازه، بالاسم كي يُعرض فوراً */
+export type Place = { commune: number; wilaya: number; ar: string; fr: string; lat: number; lng: number };
+export const placeLabel = (p: { ar: string; fr: string }, lang: string) => (lang === "ar" ? p.ar : p.fr);
+/** شركات توصيل معروفة في الجزائر، اقتراحاً لاسم الشركة في رقم التتبع. لا ربط آلياً مع أي منها */
+export const CARRIERS = ["Yalidine", "ZR Express", "Maystro Delivery", "EMS Champion Post", "Algérie Poste", "Ecotrack", "Noest Express", "Guepex"];

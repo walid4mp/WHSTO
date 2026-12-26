@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { MerchantProduct } from "@whsto/store-api";
-import { accentOf, ACCENTS, blankDraft, blankVariant, changed, contrast, fromProduct, inkOn, pick, slugify, STRINGS, toInput, translate } from "@whsto/store-shared";
+import { accentOf, ACCENTS, blankDraft, blankVariant, changed, contrast, fromProduct, inkOn, kmBetween, phoneOf, pick, rough, slugify, STRINGS, toInput, translate } from "@whsto/store-shared";
+import { deliveryPlaces, distanceKm, findWilayas, toggleCommune, toggleWilaya, wilayaOf, wilayaState, zoneNames } from "@whsto/store-shared/place";
 import { safeNext } from "../src/lib/auth";
 
 describe("النصوص", () => {
@@ -50,4 +51,18 @@ describe("محرر المنتج", () => {
     expect(bad({ options: ["المقاس"], variants: two })).toBe("duplicate_options"); expect(bad({ options: ["المقاس"], variants: [{ ...two[0], active: false }, two[1]] })).toBe("ok");
     expect(bad({ options: ["المقاس"], variants: [{ ...v, price: "1" }] })).toBe("option_value_required");
   });
+});
+describe("الأماكن", () => {
+  const w = (n: number) => wilayaOf(n)!;
+  it("اختيار الولايات والبلديات: الكاملة برمزها، ونزع بلدية يبقي أخواتها", () => {
+    const all = toggleWilaya([3101], w(16)); expect([all, wilayaState(all, w(16)), wilayaState(all, w(31)), wilayaState(all, w(9))]).toEqual([[3101, 16], "all", "some", "none"]);
+    const less = toggleCommune(all, 1621); expect([less.includes(16), less.includes(1621), less.length]).toEqual([false, false, w(16).communes.length]);
+    expect(toggleCommune(less, 1621)).toEqual([3101, 16]); // عادت كاملة
+    expect(toggleWilaya(toggleWilaya(less, w(16)), w(16))).toEqual([3101]); expect(toggleCommune([3101], 3101)).toEqual([]);
+    expect(zoneNames([16, 3101], "ar")).toEqual(["ولاية الجزائر", "بلدية وهران"]);
+  });
+  it("البحث يتجاهل الهمزات والحركات ويجد الولاية من بلديتها", () => { expect(findWilayas("ادرار").map((x) => x.code)).toContain(1); expect(findWilayas("bejaia").map((x) => x.code)).toEqual([6]); expect(findWilayas("باب الزوار").map((x) => x.code)).toEqual([16]); expect(findWilayas("zzz")).toEqual([]); });
+  it("الهاتف كما يُكتب في الجزائر", () => { expect([phoneOf("DZ", "0555 12-34.56"), phoneOf("DZ", "٠٥٥٥١٢٣٤٥٦"), phoneOf("DZ", "00213555123456"), phoneOf("FR", "0612345678")]).toEqual(["+213555123456", "+213555123456", "+213555123456", "0612345678"]); });
+  it("المسافة كما على الخادم، والمرسل إليه تقريبي", () => { const a = { lat: 36.7538, lng: 3.0588 }, b = { lat: 35.6971, lng: -0.6308 }; expect(kmBetween(a, b)).toBe(distanceKm(a, b)); expect(rough({ lat: 36.72065, lng: 3.18537 })).toEqual({ lat: 36.72, lng: 3.19 }); });
+  it("أماكن التوصيل", () => { const r = (zones: number[], kind: "home" | "pickup" = "home", countries = ["DZ"]) => ({ id: "", name: "", kind, countries, zones, price: { amount: 0, currency: "DZD" }, freeOver: null, minDays: null, maxDays: null }), t = (k: string) => k; expect(deliveryPlaces([r([9]), r([], "pickup")], "fr", t).names).toEqual(["Blida"]); expect(deliveryPlaces([r([9]), r([])], "fr", t).all).toBe(true); });
 });
