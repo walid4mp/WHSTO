@@ -71,6 +71,7 @@ export default async function mediaRoutes(app: FastifyInstance) {
       req.log.warn({ purpose: q.purpose, code }, "media_upload_rejected");
       return new AppError(status, code, undefined, details);
     };
+    if (q.purpose === "product" && !app.hasRoute({ method: "GET", url: "/v1/store/config" })) throw reject("store_disabled"); // المتجر معطّل: لا نخزّن صوراً لا يستخدمها أحد
     // الزينة المتحركة يمنحها المدير فقط: نرفض الرفع قبل أن نستهلك المعالجة
     let perkSum: ReturnType<typeof summarize> | null = null;
     if (q.purpose === "avatar_anim" || q.purpose === "profile_bg") {

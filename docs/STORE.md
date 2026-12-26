@@ -34,7 +34,7 @@ cd apps/api && node --conditions=whsto-dist dist/store/migrate.js up
 
 ثم `STORE_ENABLED=true`. القيمة الافتراضية `false`: لا تُسجَّل مسارات المتجر أصلاً. الهجرات لا تعمل عند الإقلاع. إن فُعّل المتجر بلا هجرات، أو كان دور القاعدة يتجاوز RLS، يُسجَّل خطأ ويبقى المتجر مغلقاً وتعمل بقية WHSTO.
 
-الرجوع: `STORE_ENABLED=false` يكفي عادة. `store:migrate down` يحذف المخطط، ويرفض إن وُجد متجر أو متسوق إلا مع `--with-data`.
+الرجوع: `STORE_ENABLED=false` يكفي عادة. حذف الحساب يمحو بيانات صاحبه في المتجر حتى وهو معطّل، ويغلق متاجره بدل أن يمنع الحذف. `store:migrate down` يحذف المخطط، ويرفض إن وُجد متجر أو متسوق إلا مع `--with-data`.
 
 ## الموقع `apps/store-web`
 
