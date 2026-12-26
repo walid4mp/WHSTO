@@ -13,6 +13,8 @@ const schema = z.object({
   STORE_ENABLED: z.enum(["true", "false"]).default("false"),
   /** عنوان موقع المتجر كما يفتحه الناس: لروابط المعاينة وخريطة الموقع */
   STORE_WEB_URL: z.url().default("https://store.whsto.com"),
+  /** العنوان العام لموقع WHSTO SOCIAL (روابط المشاركة والدعوات والمحفظة) */
+  PUBLIC_WEB_URL: z.string().default("https://www.whsto.com/WHSTO.SOCIAL"),
   WEB_ORIGINS: z.string().default("http://localhost:5173,http://localhost:5174,http://localhost:5175"),
   DATABASE_URL: z.string().default("postgres://whsto:whsto_dev@localhost:5432/whsto"),
   /** اتصال مباشر (بلا pooler) للترحيلات. على Neon يُشتق تلقائياً من DATABASE_URL */

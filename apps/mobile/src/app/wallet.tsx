@@ -5,7 +5,7 @@ import { api } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { errorText } from "../lib/errors";
 import { useAsync } from "../lib/useAsync";
-import { WEB_URL } from "../lib/config";
+import { PLAY_BUILD, WEB_URL } from "../lib/config";
 import { buy, connectStore, disconnectStore, iapSupported, loadProducts, onPurchase, retryPending, type StoreProduct } from "../lib/iap";
 import { fmtDate, fmtNum } from "@whsto/i18n";
 import { Button, Card, Empty, ErrorState, Header, Loading, Notice, Row, Screen, Txt, useToast } from "../components/ui";
@@ -26,7 +26,9 @@ export default function WalletScreen() {
   const tx = useAsync(() => api<{ items: Tx[] }>("/wallet/transactions", { query: { limit: 30 } }), []);
   const cfg = useAsync(() => api<WalletCfg>("/wallet/config").catch(() => null), []);
   // إن تعذّر جلب الإعداد نبقي السلوك السابق (المتجر حيث يتوفر)
-  const mode: WalletCfg["mobileMode"] = cfg.data?.mobileMode ?? (iapSupported ? "iap" : "web_link");
+  const wanted: WalletCfg["mobileMode"] = cfg.data?.mobileMode ?? (iapSupported ? "iap" : "web_link");
+  // نسخة Google Play لا تعرض زر الشحن عبر الموقع (سياسة الدفع في المتجر)، فتعرض الرصيد فقط بدلاً منه
+  const mode: WalletCfg["mobileMode"] = PLAY_BUILD && wanted === "web_link" ? "view_only" : wanted;
   const useIap = mode === "iap" && iapSupported;
   const [store, setStore] = useState<{ state: "idle" | "loading" | "ready" | "error"; products: StoreProduct[]; error?: string }>({ state: iapSupported ? "loading" : "idle", products: [] });
   const [buying, setBuying] = useState<string | null>(null);

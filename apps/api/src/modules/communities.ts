@@ -1,3 +1,4 @@
+import { webUrl } from "../lib/site.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { and, asc, desc, eq, ilike, inArray, isNull, lt, or, sql } from "drizzle-orm";
@@ -176,7 +177,7 @@ export default async function communityRoutes(app: FastifyInstance) {
     await requirePerm(id, me(req).id, "create_invites");
     const code = crypto.randomBytes(6).toString("base64url");
     const [inv] = await db.insert(schema.communityInvites).values({ code, communityId: id, createdBy: me(req).id, maxUses: b.maxUses, expiresAt: new Date(Date.now() + b.expiresInHours * 3600_000) }).returning();
-    return { invite: { ...inv, url: `https://www.whsto.com/invite/${code}` } };
+    return { invite: { ...inv, url: webUrl(`/invite/${code}`) } };
   });
   app.post("/invites/:code/accept", { preHandler: requireVerified }, async (req) => {
     const { code } = parse(z.object({ code: z.string().min(4).max(16) }), req.params);

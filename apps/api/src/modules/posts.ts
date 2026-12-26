@@ -1,3 +1,4 @@
+import { webUrl } from "../lib/site.js";
 import { getSetting, regionCountries, RECO_DEFAULTS } from "../lib/identity.js";
 import type { FeedScope } from "../db/schema.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -565,7 +566,7 @@ export default async function postRoutes(app: FastifyInstance) {
     const { id } = parse(idParam, req.params);
     await loadVisiblePost(id, me(req).id);
     await db.update(P).set({ shareCount: sql`${P.shareCount} + 1` }).where(eq(P.id, id));
-    return { ok: true, url: `https://www.whsto.com/p/${id}` };
+    return { ok: true, url: webUrl(`/post/${id}`) };
   });
   app.post("/posts/:id/not-interested", { preHandler: requireAuth }, async (req) => {
     const { id } = parse(idParam, req.params);

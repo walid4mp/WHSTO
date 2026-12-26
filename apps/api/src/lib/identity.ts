@@ -152,4 +152,4 @@ export function regionCountries(c: string): string[] {
 }
 
 /** المحفظة في تطبيق الهاتف: web_link (زر الشحن عبر الموقع) | iap (متجر التطبيقات) | view_only (عرض الرصيد فقط) */
-export const WALLET_MOBILE_DEFAULTS: { mode: "web_link" | "iap" | "view_only"; webUrl: string } = { mode: "web_link", webUrl: "https://www.whsto.com/wallet" };
+export const WALLET_MOBILE_DEFAULTS: { mode: "web_link" | "iap" | "view_only"; webUrl: string } = { mode: "web_link", webUrl: "https://www.whsto.com/WHSTO.SOCIAL/wallet" };

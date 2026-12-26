@@ -1,3 +1,4 @@
+import { webUrl } from "../lib/site.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
@@ -95,7 +96,7 @@ export default async function creatorRoutes(app: FastifyInstance) {
     const result = await db.transaction(async (tx) => {
       const [a] = await tx.insert(CA).values({
         userId: uid, displayName: b.displayName ?? u.displayName, country: u.country, category: b.category,
-        profileUrl: b.profileUrl ?? `https://www.whsto.com/u/${u.username}`, activity: b.activity ?? b.category, description: b.description ?? "",
+        profileUrl: b.profileUrl ?? webUrl(`/u/${u.username}`), activity: b.activity ?? b.category, description: b.description ?? "",
         followerCount: u.followerCount, viewCount: e.stats.views, acceptedTerms: !!b.acceptTerms || legacy,
         eligibility: e as unknown as Record<string, unknown>, status: auto ? "approved" : "new", autoDecided: auto, decidedAt: auto ? new Date() : null,
       }).returning();

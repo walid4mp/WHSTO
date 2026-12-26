@@ -37,7 +37,95 @@
         "android.permission.ACCESS_FINE_LOCATION"
       ],
       "blockedPermissions": [
-        "android.permission.ACCESS_BACKGROUND_LOCATION"
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_MEDIA_AUDIO",
+        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+        "android.permission.WRITE_CONTACTS",
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ],
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "https",
+              "host": "www.whsto.com",
+              "pathPrefix": "/WHSTO.SOCIAL/post"
+            },
+            {
+              "scheme": "https",
+              "host": "www.whsto.com",
+              "pathPrefix": "/WHSTO.SOCIAL/u"
+            },
+            {
+              "scheme": "https",
+              "host": "www.whsto.com",
+              "pathPrefix": "/WHSTO.SOCIAL/invite"
+            },
+            {
+              "scheme": "https",
+              "host": "www.whsto.com",
+              "pathPrefix": "/WHSTO.SOCIAL/c"
+            },
+            {
+              "scheme": "https",
+              "host": "www.whsto.com",
+              "pathPrefix": "/WHSTO.SOCIAL/tag"
+            },
+            {
+              "scheme": "https",
+              "host": "www.whsto.com",
+              "pathPrefix": "/WHSTO.SOCIAL/live"
+            },
+            {
+              "scheme": "https",
+              "host": "www.whsto.com",
+              "pathPrefix": "/WHSTO.SOCIAL/rooms"
+            },
+            {
+              "scheme": "https",
+              "host": "www.whsto.com",
+              "pathPrefix": "/WHSTO.SOCIAL/games"
+            },
+            {
+              "scheme": "https",
+              "host": "www.whsto.com",
+              "pathPrefix": "/WHSTO.SOCIAL/stories"
+            },
+            {
+              "scheme": "https",
+              "host": "www.whsto.com",
+              "pathPrefix": "/WHSTO.SOCIAL/reels"
+            },
+            {
+              "scheme": "https",
+              "host": "www.whsto.com",
+              "pathPrefix": "/WHSTO.SOCIAL/messages"
+            },
+            {
+              "scheme": "https",
+              "host": "www.whsto.com",
+              "pathPrefix": "/WHSTO.SOCIAL/wallet"
+            },
+            {
+              "scheme": "https",
+              "host": "www.whsto.com",
+              "pathPrefix": "/WHSTO.SOCIAL/notifications"
+            },
+            {
+              "scheme": "https",
+              "host": "www.whsto.com",
+              "pathPrefix": "/WHSTO.SOCIAL/communities"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        }
       ]
     },
     "web": {
@@ -124,8 +212,8 @@
       "typedRoutes": true
     },
     "extra": {
-      "apiUrl": "https://whsto-api-new.onrender.com",
-      "webUrl": "https://whsto-2d89.onrender.com",
+      "apiUrl": "https://api.whsto.com",
+      "webUrl": "https://www.whsto.com/WHSTO.SOCIAL",
       "eas": {
         "projectId": "0ffcead8-124c-409e-bec5-ba4ee9c4c02d"
       }

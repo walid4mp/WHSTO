@@ -11,11 +11,28 @@
  */
 const PREFIX = "/WHSTO.SOCIAL";
 
+/**
+ * Android App Links: https://www.whsto.com/.well-known/assetlinks.json
+ * GitHub Pages (خلف www) يحوّل كل شيء إلى whsto.com بـ 301، وأندرويد لا يتبع التحويل عند التحقق،
+ * لذا يخدم الـ Worker هذا الملف مباشرة. البصمة هي SHA-256 لشهادة توقيع APK من EAS (مأخوذة من ملف APK موقّع فعلياً).
+ * عند النشر على Google Play تضاف بصمة "App signing key" من Play Console في ANDROID_CERT_SHA256 (مفصولة بفواصل).
+ * apple-app-site-association غير مُفعّل بعد: يحتاج Apple Team ID ولا نخترعه.
+ */
+const ANDROID_PACKAGE = "com.whsto.app";
+const ANDROID_CERTS = "3E:A4:ED:F4:6B:1F:23:B4:6A:97:87:AB:1D:4E:E2:9E:4B:7A:FA:27:4B:1F:4F:10:0D:45:58:50:A6:88:AB:11";
+
+function assetLinks(env) {
+  const certs = (env.ANDROID_CERT_SHA256 || ANDROID_CERTS).split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
+  const body = [{ relation: ["delegate_permission/common.handle_all_urls"], target: { namespace: "android_app", package_name: ANDROID_PACKAGE, sha256_cert_fingerprints: certs } }];
+  return new Response(JSON.stringify(body, null, 2) + "\n", { headers: { "content-type": "application/json", "cache-control": "public, max-age=3600", "x-whsto-social": "1" } });
+}
+
 export default {
   async fetch(request, env) {
     const upstream = (env.UPSTREAM || "https://whsto-2d89.onrender.com").replace(/\/$/, "");
     const canonical = env.CANONICAL_HOST || "www.whsto.com";
     const url = new URL(request.url);
+    if (url.pathname === "/.well-known/assetlinks.json" && (request.method === "GET" || request.method === "HEAD")) return assetLinks(env);
     const lower = url.pathname.toLowerCase();
     if (lower !== PREFIX.toLowerCase() && !lower.startsWith(PREFIX.toLowerCase() + "/")) return fetch(request); // ليس لنا
     let path = PREFIX + url.pathname.slice(PREFIX.length);
