@@ -16,6 +16,10 @@ beforeAll(async () => {
 afterAll(async () => { await (await getApp()).close(); });
 
 describe("معاينة الروابط", () => {
+  it("موقع المتجر وحده يُضاف إلى المواقع المسموحة", async () => {
+    const cors = async (origin: string) => (await (await getApp()).inject({ method: "OPTIONS", url: "/v1/store/config", headers: { origin, "access-control-request-method": "GET" } })).headers["access-control-allow-origin"];
+    expect([await cors("https://store.example"), await cors("http://localhost:5173"), await cors("https://evil.example")]).toEqual(["https://store.example", "http://localhost:5173", undefined]);
+  });
   it("تعرض المنشور فقط، وتهرّب نص البائع، ولا تُفهرس قبل موافقة السوق", async () => {
     const o = await makeUser(), c = cl(o.token), slug = `s-${uniq()}`, s = (await c.call(E.createStore, { body: { slug, name: `دار "ليلى" <b>`, country: "TN", currency: "TND", marketplaceVisible: true } })).store, params = { storeId: s.id };
     const im = await readyMedia(o.token, await pngBuffer(), "x.png", "?purpose=product");

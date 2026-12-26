@@ -106,6 +106,8 @@ if (!parsed.success) {
   process.exit(1);
 }
 export const config = parsed.data;
+// موقع المتجر يُسمح له تلقائياً حين يُفعَّل، دون المساس بقائمة WEB_ORIGINS
+if (config.STORE_ENABLED === "true") config.WEB_ORIGINS = [...new Set([...config.WEB_ORIGINS.split(",").map((s) => s.trim()), new URL(config.STORE_WEB_URL).origin])].join(",");
 export const isProd = config.NODE_ENV === "production";
 
 if (isProd) {
