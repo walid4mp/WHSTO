@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { can, endpoints as E, formatMoney, currencyExponent, parseMoney, type ShippingRate } from "@whsto/store-api";
+import { can, endpoints as E, formatMoney, parseMoney, type ShippingRate } from "@whsto/store-api";
+import { days, join, plain } from "@whsto/store-shared";
 import { store } from "../../lib/api";
 import { useT } from "../../lib/i18n";
-import { countries, countryName, join, useAction, useLoad } from "../../lib/util";
-import { days } from "../../OrderParts";
+import { countries, countryName, useAction, useLoad } from "../../lib/util";
 import { Check, Dialog, ErrorNote, Icon, Input, Load, onSubmit, Select, Submit, useToast } from "../../ui";
 import type { Panel } from "./Manage";
 
@@ -19,7 +19,6 @@ function Line({ r, storeId, write, edit, done }: { r: ShippingRate; storeId: str
     <p className="dim">{join([r.price.amount ? formatMoney(r.price, lang) : t("cart.free"), r.freeOver && t("ship.free_from", { price: formatMoney(r.freeOver, lang) }), days(t, r)], lang)}</p><ErrorNote error={del.error} /></div>
     {write && <div className="acts"><button className="btn" onClick={edit}>{t("c.edit")}</button><button className="btn risk" disabled={del.busy} onClick={() => void del.run()}>{t("c.delete")}</button></div>}</li>;
 }
-const plain = (m: { amount: number; currency: string } | null) => { if (!m) return ""; const e = currencyExponent(m.currency), s = String(m.amount).padStart(e + 1, "0"); return e ? `${s.slice(0, -e)}.${s.slice(-e)}`.replace(/\.?0+$/, "") : s; };
 function Form({ s, lang, r, close, done }: { s: Panel["s"]; lang: string; r?: ShippingRate; close(): void; done(): Promise<void> }) {
   const { t } = useT(), toast = useToast(), [f, set] = useState({ name: r?.name ?? "", price: r ? plain(r.price) || "0" : "", freeOver: plain(r?.freeOver ?? null), min: r?.minDays?.toString() ?? "", max: r?.maxDays?.toString() ?? "", active: r?.active ?? true });
   const [list, setList] = useState<string[]>(r ? r.countries : [s.country]), up = (x: Partial<typeof f>) => set((p) => ({ ...p, ...x })), params = { storeId: s.id };

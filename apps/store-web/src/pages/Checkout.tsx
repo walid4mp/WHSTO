@@ -1,12 +1,12 @@
 import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { endpoints as E, formatMoney, StoreApiError, type Address } from "@whsto/store-api";
+import { days, join, options, pick } from "@whsto/store-shared";
 import { AddressForm } from "../AddressForm";
 import { store } from "../lib/api";
 import { useCart } from "../lib/cart";
 import { useT } from "../lib/i18n";
-import { countryName, join, pick, useAction, useLoad } from "../lib/util";
-import { days, options } from "../OrderParts";
+import { countryName, useAction, useLoad } from "../lib/util";
 import { ErrorNote, Input, Load, onSubmit, Submit, useTitle, useToast } from "../ui";
 
 export default function Checkout() {

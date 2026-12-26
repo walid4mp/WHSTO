@@ -14,6 +14,7 @@
     "@fontsource/ibm-plex-sans-arabic": "^5.3.1",
     "@fontsource/lalezar": "^6.0.0",
     "@whsto/store-api": "workspace:*",
+    "@whsto/store-shared": "workspace:*",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7"

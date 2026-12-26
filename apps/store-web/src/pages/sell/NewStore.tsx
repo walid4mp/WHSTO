@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { endpoints as E } from "@whsto/store-api";
+import { slugify } from "@whsto/store-shared";
 import { store } from "../../lib/api";
 import { LANGS, useT, type Lang } from "../../lib/i18n";
-import { countries, countryName, currencies, slugify, useAction } from "../../lib/util";
+import { countries, countryName, currencies, useAction } from "../../lib/util";
 import { Shopfront } from "../../Shopfront";
 import { Check, ErrorNote, Input, onSubmit, Select, Submit, useTitle, useToast } from "../../ui";
 import { Look, type Theme } from "./Look";

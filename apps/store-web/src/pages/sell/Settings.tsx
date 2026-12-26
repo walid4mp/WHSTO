@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { can, endpoints as E } from "@whsto/store-api";
+import { changed, compact } from "@whsto/store-shared";
 import { store, type Image } from "../../lib/api";
-import { changed } from "../../lib/draft";
 import { LANGS, useT, type Lang } from "../../lib/i18n";
-import { compact, countries, countryName, currencies, useAction } from "../../lib/util";
+import { countries, countryName, currencies, useAction } from "../../lib/util";
 import { ImagePick } from "../../ImagePick";
 import { Shopfront } from "../../Shopfront";
 import { Area, Check, Dialog, ErrorNote, Input, onSubmit, Select, Submit, useToast } from "../../ui";

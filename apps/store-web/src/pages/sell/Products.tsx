@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { can, endpoints as E, formatMoney } from "@whsto/store-api";
+import { pick } from "@whsto/store-shared";
 import { store } from "../../lib/api";
 import { useT } from "../../lib/i18n";
-import { pick, usePages } from "../../lib/util";
+import { usePages } from "../../lib/util";
 import { Icon, Load, More } from "../../ui";
 import type { Panel } from "./Manage";
 

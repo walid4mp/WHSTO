@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { can, endpoints as E, type MerchantProduct } from "@whsto/store-api";
+import { blankDraft, blankVariant, type Draft, type DraftVariant, fromProduct, pick, saveProduct } from "@whsto/store-shared";
 import { store } from "../../lib/api";
-import { blankDraft, blankVariant, changed, fromProduct, toInput, type Draft, type DraftVariant } from "../../lib/draft";
 import { LANGS, useT, type Lang } from "../../lib/i18n";
-import { pick, useAction, useLoad } from "../../lib/util";
+import { useAction, useLoad } from "../../lib/util";
 import { ImagePick } from "../../ImagePick";
 import { Area, Check, ErrorNote, Icon, Input, Load, onSubmit, Select, Submit, useToast } from "../../ui";
 import { Appeal } from "./Appeal";
@@ -18,41 +18,15 @@ export default function ProductEditor(p: Panel) {
 }
 
 function Editor({ s, locked, initial }: Panel & { initial: MerchantProduct | null }) {
-  const { t } = useT(), nav = useNavigate(), toast = useToast(), params = { storeId: s.id };
+  const { t } = useT(), nav = useNavigate(), toast = useToast();
   const [server, setServer] = useState(initial), [d, set] = useState<Draft>(() => (initial ? fromProduct(initial) : blankDraft())), [tab, setTab] = useState<Lang>(s.defaultLocale), [at, setAt] = useState<string>(), [stockOf, setStockOf] = useState<string>(), [uploading, setUploading] = useState(false);
   const cats = useLoad("cats", () => store.call(E.categories, {})), writable = !locked && can(s.role, "products.write"), canStock = !locked && can(s.role, "inventory.write");
   const patch = (x: Partial<Draft>) => set((p) => ({ ...p, ...x })), variant = (key: string, x: Partial<DraftVariant>) => set((p) => ({ ...p, variants: p.variants.map((v) => (v.key === key ? { ...v, ...x } : v)) }));
 
   const save = useAction(async (status?: "draft" | "active" | "archived") => {
-    setAt(undefined);
-    const r = toInput(d, s.currency);
-    if ("problem" in r) { setAt(r.at); throw r.problem; }
-    const { variants, ...top } = r.input;
-    let cur = server;
-    if (!cur) {
-      cur = (await store.call(E.createProduct, { params, body: { ...top, variants: variants.map((v) => ({ ...v.fields, initialStock: v.initialStock })) } })).product;
-    } else {
-      const productId = cur.id, before = toInput(fromProduct(cur), s.currency), old = "input" in before ? before.input : null;
-      try {
-        // إيقاف نوع قبل إضافة بديل له الخيارات نفسها، ثم البقية
-        for (const v of [...variants].sort((a, b) => Number(a.active) - Number(b.active))) {
-          const was = old?.variants.find((x) => x.id === v.id);
-          if (v.id) { const body = { ...(was ? changed(v.fields, was.fields) : v.fields), ...(was?.active === v.active ? {} : { active: v.active }) }; if (Object.keys(body).length) cur = (await store.call(E.updateVariant, { params: { ...params, variantId: v.id }, body })).product; }
-        }
-        for (const v of variants.filter((x) => !x.id)) {
-          const known = new Set(cur.variants.map((x) => x.id));
-          cur = (await store.call(E.createVariant, { params: { ...params, productId }, body: { ...v.fields, initialStock: v.initialStock } })).product;
-          const made = cur.variants.find((x) => !known.has(x.id));
-          if (made) variant(v.key, { id: made.id, onHand: made.stock, stock: "0" }); // إن فشلت خطوة لاحقة لا يُنشأ مرتين
-        }
-        const body = { ...(old ? changed(top, { title: old.title, description: old.description, categoryId: old.categoryId, mediaIds: old.mediaIds }) : top), ...(status && status !== cur.status ? { status } : {}) };
-        if (Object.keys(body).length) cur = (await store.call(E.updateProduct, { params: { ...params, productId }, body })).product;
-      } finally { setServer(cur); }
-    }
-    if (!server && status === "active") {
-      const id = cur.id;
-      try { cur = (await store.call(E.updateProduct, { params: { ...params, productId: id }, body: { status } })).product; } catch (e) { nav(`/sell/${s.id}/products/${id}`, { replace: true }); throw e; }
-    }
+    let made: MerchantProduct | null = null;
+    const cur = await saveProduct(store, { storeId: s.id, currency: s.currency, draft: d, server, status }, { server: (p) => { made = p; if (server) setServer(p); }, made: variant, at: setAt })
+      .catch((e: unknown) => { if (!server && made) nav(`/sell/${s.id}/products/${(made as MerchantProduct).id}`, { replace: true }); throw e; }); // أُنشئ ولم يُنشر: يكمل من صفحته
     setServer(cur); set(fromProduct(cur));
     toast(t(status === "active" ? "prod.published" : status === "archived" ? "prod.archived" : status === "draft" && server ? "prod.hidden" : "c.saved"));
     if (!server) nav(`/sell/${s.id}/products/${cur.id}`, { replace: true });

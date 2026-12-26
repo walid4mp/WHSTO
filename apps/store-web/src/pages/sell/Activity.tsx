@@ -1,7 +1,8 @@
 import { endpoints as E } from "@whsto/store-api";
+import { dateTime } from "@whsto/store-shared";
 import { store } from "../../lib/api";
 import { hasKey, useT } from "../../lib/i18n";
-import { dateTime, useLoad, usePages } from "../../lib/util";
+import { useLoad, usePages } from "../../lib/util";
 import { Load, More } from "../../ui";
 import type { Panel } from "./Manage";
 

@@ -1,10 +1,10 @@
 import { Link } from "react-router-dom";
 import { endpoints as E, formatMoney, type Cart as CartData } from "@whsto/store-api";
+import { options, pick } from "@whsto/store-shared";
 import { store } from "../lib/api";
 import { useCart } from "../lib/cart";
 import { useT } from "../lib/i18n";
-import { pick, useAction, useLoad } from "../lib/util";
-import { options } from "../OrderParts";
+import { useAction, useLoad } from "../lib/util";
 import { Qty } from "../Qty";
 import { ErrorNote, Load, useTitle } from "../ui";
 

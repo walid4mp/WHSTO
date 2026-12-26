@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { formatMoney, type PublicProduct } from "@whsto/store-api";
+import { pick } from "@whsto/store-shared";
 import { useT } from "./lib/i18n";
-import { pick } from "./lib/util";
 
 export function ProductGrid({ items, showStore }: { items: PublicProduct[]; showStore?: boolean }) {
   const { t, lang } = useT();

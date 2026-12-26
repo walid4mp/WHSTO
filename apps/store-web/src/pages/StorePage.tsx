@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { endpoints as E, StoreApiError } from "@whsto/store-api";
+import { pick } from "@whsto/store-shared";
 import { store } from "../lib/api";
 import { useT } from "../lib/i18n";
-import { countryName, pick, useLoad, usePages } from "../lib/util";
+import { countryName, useLoad, usePages } from "../lib/util";
 import { ProductGrid } from "../ProductGrid";
 import { Report } from "../Report";
 import { frontStyle } from "../Shopfront";

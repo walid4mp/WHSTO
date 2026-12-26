@@ -1,6 +1,6 @@
 import { THEMES } from "@whsto/store-api";
+import { accentOf, ACCENTS } from "@whsto/store-shared";
 import { useT } from "../../lib/i18n";
-import { ACCENTS, accentOf } from "../../lib/util";
 
 export type Theme = { template: (typeof THEMES)[number]; accent?: string };
 /** اختيار شكل الواجهة ولونها */

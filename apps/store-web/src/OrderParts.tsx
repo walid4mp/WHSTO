@@ -1,13 +1,11 @@
 import { Link } from "react-router-dom";
 import { formatMoney, type Order, type OrderStatus } from "@whsto/store-api";
+import { dateTime, days, join, options, orderTone, pick } from "@whsto/store-shared";
 import { useT } from "./lib/i18n";
-import { countryName, dateTime, join, pick } from "./lib/util";
+import { countryName } from "./lib/util";
 
 type Line = Order["items"][number];
-const GOOD: OrderStatus[] = ["delivered"], BAD: OrderStatus[] = ["cancelled", "returned"];
-export const StatusTag = ({ s }: { s: OrderStatus }) => { const { t } = useT(); return <span className={`tag ${GOOD.includes(s) ? "active" : BAD.includes(s) ? "bad" : ""}`}>{t(`order.status.${s}`)}</span>; };
-export const options = (o: Record<string, string>) => Object.values(o).join(" / ");
-export const days = (t: ReturnType<typeof useT>["t"], r: { minDays: number | null; maxDays: number | null }) => (r.minDays === null || r.maxDays === null ? "" : r.minDays === r.maxDays ? t("cart.days", { n: r.maxDays }) : t("cart.days_range", { a: r.minDays, b: r.maxDays }));
+export const StatusTag = ({ s }: { s: OrderStatus }) => { const { t } = useT(); return <span className={`tag ${{ good: "active", bad: "bad", plain: "" }[orderTone(s)]}`}>{t(`order.status.${s}`)}</span>; };
 
 /** صور الطلب مصغّرة في القوائم */
 export const Thumbs = ({ items }: { items: Line[] }) => <span className="thumbs">{items.slice(0, 4).map((i) => <span key={i.id} className="ph">{i.image && <img src={i.image} alt="" loading="lazy" />}</span>)}</span>;

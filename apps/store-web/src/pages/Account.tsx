@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { endpoints as E, type Address } from "@whsto/store-api";
+import { join } from "@whsto/store-shared";
 import { AddressForm } from "../AddressForm";
 import { store } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useT } from "../lib/i18n";
-import { countries, countryName, currencies, join, useAction, useLoad } from "../lib/util";
+import { countries, countryName, currencies, useAction, useLoad } from "../lib/util";
 import { Check, ErrorNote, Icon, Load, onSubmit, Select, Submit, useTitle, useToast } from "../ui";
 
 export default function Account() {

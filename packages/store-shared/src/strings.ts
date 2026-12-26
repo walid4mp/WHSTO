@@ -9,6 +9,10 @@ export const STRINGS = {
   "nav.logout": ["تسجيل الخروج", "Sign out", "Se déconnecter"],
   "nav.language": ["اللغة", "Language", "Langue"],
   "nav.home": ["السوق", "Market", "Marché"],
+  "nav.cart": ["السلة", "Cart", "Panier"],
+  "nav.orders": ["طلباتي", "Orders", "Achats"],
+  "nav.stores": ["متاجري", "Stores", "Boutiques"],
+  "nav.me": ["حسابي", "Account", "Compte"],
   "nav.skip": ["تجاوز إلى المحتوى", "Skip to content", "Aller au contenu"],
   "nav.whsto": ["موقع WHSTO", "WHSTO website", "Site WHSTO"],
 
@@ -25,6 +29,9 @@ export const STRINGS = {
   "c.back": ["رجوع", "Back", "Retour"],
   "c.optional": ["اختياري", "optional", "facultatif"],
   "c.choose": ["اختر", "Choose", "Choisir"],
+  "c.share": ["مشاركة", "Share", "Partager"],
+  "c.search": ["بحث", "Search", "Rechercher"],
+  "c.none": ["لا اختيار", "None", "Aucun"],
   "c.not_found": ["هذه الصفحة غير موجودة", "This page doesn't exist", "Cette page n'existe pas"],
   "c.go_market": ["اذهب إلى السوق", "Go to the market", "Aller au marché"],
 
@@ -164,6 +171,8 @@ export const STRINGS = {
   "auth.username_hint": ["أحرف إنجليزية وأرقام و _ و .", "Letters, numbers, _ and .", "Lettres, chiffres, _ et ."],
   "auth.name": ["الاسم", "Name", "Nom"],
   "auth.birth": ["تاريخ الميلاد", "Date of birth", "Date de naissance"],
+  "auth.birth_hint": ["السنة-الشهر-اليوم، مثل 1998-04-25", "Year-month-day, such as 1998-04-25", "Année-mois-jour, par exemple 1998-04-25"],
+  "auth.needed": ["ادخل بحساب WHSTO لترى سلتك وطلباتك ومتاجرك.", "Sign in with your WHSTO account to see your cart, orders and stores.", "Connectez-vous avec votre compte WHSTO pour voir votre panier, vos commandes et vos boutiques."],
   "auth.terms": ["أوافق على شروط WHSTO وسياسة الخصوصية", "I agree to the WHSTO terms and privacy policy", "J'accepte les conditions et la politique de confidentialité de WHSTO"],
   "auth.read_terms": ["قراءة الشروط", "Read the terms", "Lire les conditions"],
   "auth.verify": ["تأكيد الحساب", "Confirm your account", "Confirmer votre compte"],
@@ -280,6 +289,12 @@ export const STRINGS = {
   "sell.cover": ["صورة الواجهة", "Front window image", "Image de la vitrine"],
   "sell.upload": ["رفع صورة", "Upload image", "Importer une image"],
   "sell.uploading": ["جارٍ الرفع", "Uploading", "Importation"],
+
+  "photo.camera": ["التقاط صورة", "Take a photo", "Prendre une photo"],
+  "photo.library": ["اختيار من المعرض", "Choose from library", "Choisir dans la galerie"],
+  "photo.denied": ["اسمح للتطبيق باستعمال الكاميرا من إعدادات الهاتف.", "Allow camera access in your phone's settings.", "Autorisez l'appareil photo dans les réglages du téléphone."],
+  "sell.on_web": ["الفريق والشعار وصورة الواجهة وسجل النشاط من الموقع.", "Manage the team, logo, cover image and activity on the website.", "Gérez l'équipe, le logo, l'image de vitrine et l'activité sur le site."],
+  "sell.open_web": ["فتح الموقع", "Open the website", "Ouvrir le site"],
 
   "appeal.open": ["الاعتراض على القرار", "Appeal this decision", "Contester la décision"],
   "appeal.details": ["لماذا يجب تغيير القرار؟", "Why should this change?", "Pourquoi modifier cette décision ?"],

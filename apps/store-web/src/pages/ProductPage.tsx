@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { endpoints as E, formatMoney, StoreApiError, type PublicProduct } from "@whsto/store-api";
+import { pick } from "@whsto/store-shared";
 import { store } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useCart } from "../lib/cart";
 import { useT } from "../lib/i18n";
-import { pick, useAction, useLoad } from "../lib/util";
+import { useAction, useLoad } from "../lib/util";
 import { Qty } from "../Qty";
 import { Report } from "../Report";
 import { ErrorNote, Load, useTitle } from "../ui";

@@ -1,11 +1,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { MerchantProduct } from "@whsto/store-api";
+import { accentOf, ACCENTS, blankDraft, blankVariant, changed, contrast, fromProduct, inkOn, pick, slugify, STRINGS, toInput, translate } from "@whsto/store-shared";
 import { safeNext } from "../src/lib/auth";
-import { blankDraft, blankVariant, changed, fromProduct, toInput } from "../src/lib/draft";
-import { translate } from "../src/lib/i18n";
-import { STRINGS } from "../src/lib/strings";
-import { ACCENTS, accentOf, contrast, inkOn, pick, slugify } from "../src/lib/util";
 
 describe("النصوص", () => {
   it("كل نص موجود بالثلاث لغات وبالمتغيرات نفسها", () => {

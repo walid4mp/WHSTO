@@ -1,6 +1,6 @@
+import { accentOf, inkOn } from "@whsto/store-shared";
 import type { CSSProperties } from "react";
 import { Link } from "react-router-dom";
-import { accentOf, inkOn } from "./lib/util";
 
 type Front = { slug: string; name: string; theme: { template: "classic" | "minimal" | "bold"; accent?: string }; logoUrl: string | null; coverUrl: string | null };
 export const frontStyle = (s: Pick<Front, "slug" | "theme">) => { const a = accentOf(s); return { "--accent": a, "--on-accent": inkOn(a) } as CSSProperties; };
