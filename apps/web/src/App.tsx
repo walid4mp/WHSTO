@@ -37,6 +37,7 @@ const Creator = lazy(() => import("./pages/Creator"));
 const Ads = lazy(() => import("./pages/Ads"));
 const Settings = lazy(() => import("./pages/Settings"));
 const Admin = lazy(() => import("./pages/admin/Admin"));
+const Status = lazy(() => import("./pages/Status"));
 
 const Fallback = () => <main className="page"><Loading lines={2} /></main>;
 
@@ -88,6 +89,7 @@ export default function App() {
               <Routes>
                 <Route path="/" element={<Landing />} />
                 <Route path="/p/:slug" element={<CmsPage />} />
+                <Route path="/status" element={<Status />} />
                 <Route path="/login" element={<GuestOnly><Login /></GuestOnly>} />
                 <Route path="/register" element={<GuestOnly><Register /></GuestOnly>} />
                 <Route path="/forgot" element={<GuestOnly><Forgot /></GuestOnly>} />

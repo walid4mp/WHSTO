@@ -8,6 +8,8 @@ workers_dev = false
 routes = [
   { pattern = "www.whsto.com/WHSTO.SOCIAL*", zone_name = "whsto.com" },
   { pattern = "www.whsto.com/whsto.social*", zone_name = "whsto.com" },
+  # Android App Links (الملف وحده، دون أي مسار آخر في .well-known)
+  { pattern = "www.whsto.com/.well-known/assetlinks.json", zone_name = "whsto.com" },
 ]
 
 [vars]

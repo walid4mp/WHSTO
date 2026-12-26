@@ -39,7 +39,7 @@ export function CreatorApply({ onChanged }: { onChanged: () => void }) {
   const toast = useToast();
   const st = useAsync(() => api<{ application: App | null; membership: Membership }>("/creator/application"), []);
   const elig = useAsync(() => api<Elig>("/creator/eligibility"), []);
-  const [f, setF] = useState({ displayName: user?.displayName ?? "", profileUrl: user ? `https://www.whsto.com/u/${user.username}` : "", category: "entertainment", activity: "", description: "", terms: false });
+  const [f, setF] = useState({ displayName: user?.displayName ?? "", profileUrl: user ? `https://www.whsto.com/WHSTO.SOCIAL/u/${user.username}` : "", category: "entertainment", activity: "", description: "", terms: false });
   const [reply, setReply] = useState("");
   const [busy, setBusy] = useState(false);
   const [again, setAgain] = useState(false);

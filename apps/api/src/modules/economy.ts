@@ -1,3 +1,4 @@
+import { officialWebLink } from "../lib/site.js";
 import { getSetting, WALLET_MOBILE_DEFAULTS } from "../lib/identity.js";
 import type { FastifyInstance } from "fastify";
 import { readGiftAsset } from "../lib/gift-assets.js";
@@ -71,7 +72,7 @@ export default async function economyRoutes(app: FastifyInstance) {
   /** طريقة الشحن في تطبيق الهاتف: رابط للموقع الرسمي، أو متجر التطبيقات، أو عرض الرصيد فقط (يحددها المدير حسب سياسة المتجر) */
   app.get("/wallet/config", async () => {
     const m = await getSetting("wallet.mobile", WALLET_MOBILE_DEFAULTS);
-    return { mobileMode: m.mode, webRechargeUrl: m.mode === "web_link" ? m.webUrl : null, providers: { stripe: !!config.STRIPE_SECRET_KEY } };
+    return { mobileMode: m.mode, webRechargeUrl: m.mode === "web_link" ? officialWebLink(m.webUrl) : null, providers: { stripe: !!config.STRIPE_SECRET_KEY } };
   });
 
   // ── الشحن عبر الويب (Stripe Checkout) ──

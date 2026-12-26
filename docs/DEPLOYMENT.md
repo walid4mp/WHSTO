@@ -118,8 +118,8 @@ server {
 
 | الخدمة | العنوان |
 |---|---|
-| API (`whsto-api-new`) | https://whsto-api-new.onrender.com |
-| الويب (`WHSTO`) | https://whsto-2d89.onrender.com |
+| API (`whsto-api-new`) | https://api.whsto.com (الرسمي) — https://whsto-api-new.onrender.com (للنسخ القديمة، يبقى يعمل) |
+| الويب (`WHSTO`) | https://www.whsto.com/WHSTO.SOCIAL (الرسمي عبر Cloudflare Worker) — https://whsto-2d89.onrender.com (المصدر على Render) |
 | قاعدة البيانات (`whsto-db`) | Render Postgres — **الخطة المجانية تنتهي في 2027-01-05 وتُحذف القاعدة** ما لم تُرقَّ |
 
 - **البريد:** الخطة المجانية تحجب منافذ SMTP، فتفشل رموز التحقق بخطأ `Connection timeout`. اضبط `MAIL_PROVIDER=resend` مع `RESEND_API_KEY` (أو `brevo` مع `BREVO_API_KEY`)، و`MAIL_FROM` بعنوان من نطاق موثّق لدى المزوّد.
