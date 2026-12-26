@@ -1,0 +1,56 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import type { MerchantProduct } from "@whsto/store-api";
+import { safeNext } from "../src/lib/auth";
+import { blankDraft, blankVariant, changed, fromProduct, toInput } from "../src/lib/draft";
+import { translate } from "../src/lib/i18n";
+import { STRINGS } from "../src/lib/strings";
+import { ACCENTS, accentOf, contrast, inkOn, pick, slugify } from "../src/lib/util";
+
+describe("النصوص", () => {
+  it("كل نص موجود بالثلاث لغات وبالمتغيرات نفسها", () => {
+    const vars = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join();
+    for (const [k, v] of Object.entries(STRINGS)) { expect([k, v.length, v.every((s) => s.trim())]).toEqual([k, 3, true]); expect([k, new Set(v.map(vars)).size]).toEqual([k, 1]); }
+  });
+  it("المتغيرات تُستبدل دون تفسير رموز خاصة", () => expect(translate("en", "market.results", { q: "$& {q}" })).toBe("Results for “$& {q}”"));
+  it("لكل خطأ يرميه خادم المتجر رسالة", () => {
+    const dir = new URL("../../api/src/store/", import.meta.url), files = [...readdirSync(dir).filter((f) => f.endsWith(".ts")), ...readdirSync(new URL("routes/", dir)).filter((f) => f !== "admin.ts").map((f) => `routes/${f}`)];
+    const codes = new Set(files.flatMap((f) => [...readFileSync(new URL(f, dir), "utf8").matchAll(/(?:badRequest|conflict|forbidden|notFound)\("(\w+)"/g)].map((m) => m[1])));
+    // لا تصل إليها الواجهة: قيم تختارها من قوائم، أو عناصر اختفت من صفحة قديمة (رسالة عامة تكفي)
+    const generic = ["unknown_currency", "unknown_country", "invalid_cursor", "duplicate_media", "invalid_media", "invalid_category", "store_not_active", "owner_cannot_leave", "member_not_found", "member_limit_reached", "address_not_found", "invite_not_found", "product_not_found", "variant_not_found", "stock_too_large", "close_stores_first"];
+    expect([...codes].filter((c) => !(`err.${c}` in STRINGS) && !generic.includes(c))).toEqual([]);
+  });
+});
+describe("أدوات", () => {
+  it("العودة بعد الدخول إلى مسار داخلي فقط", () => {
+    expect(safeNext("/sell/new?x=1")).toBe("/sell/new?x=1");
+    for (const bad of [null, "", "https://evil.example", "//evil.example", "/\\evil.example", "javascript:alert(1)", "/a\n//b"]) expect(safeNext(bad)).toBe("/");
+  });
+  it("الكتابة على اللافتة مقروءة فوق أي لون", () => {
+    for (const c of [...ACCENTS, "#ffffff", "#000000", "#808080", "#ff0000", "#00ff00"]) expect(contrast(c, inkOn(c))).toBeGreaterThanOrEqual(3.9);
+    expect(accentOf({ slug: "abc", theme: {} })).toBe(accentOf({ slug: "abc", theme: {} }));
+  });
+  it("الرابط من الاسم، واللغة البديلة", () => { expect(slugify("  Café Léa -- 21 ")).toBe("cafe-lea-21"); expect(slugify("متجر")).toBe(""); expect(pick({ fr: "Robe" }, "ar", "en")).toBe("Robe"); });
+});
+describe("محرر المنتج", () => {
+  const money = (amount: number) => ({ amount, currency: "TND" });
+  const p: MerchantProduct = { id: "p", status: "active", moderation: "ok", moderationReason: null, type: "physical", title: { ar: "قميص" }, description: {}, categoryId: null, images: [], createdAt: "", updatedAt: "",
+    variants: [{ id: "a", sku: null, options: { اللون: "أحمر", المقاس: "M" }, price: money(12500), compareAt: null, stock: 4, trackStock: true, weightG: null, active: true }, { id: "b", sku: "B", options: { المقاس: "L", اللون: "أحمر" }, price: money(13000), compareAt: money(15000), stock: 0, trackStock: true, weightG: null, active: false }] };
+  it("فتح منتج وحفظه بلا تعديل لا يرسل شيئاً", () => {
+    const a = toInput(fromProduct(p), "TND"), b = toInput(fromProduct(structuredClone(p)), "TND");
+    if (!("input" in a) || !("input" in b)) throw new Error("invalid");
+    a.input.variants.forEach((v, i) => expect(changed(v.fields, b.input.variants[i].fields)).toEqual({}));
+    expect(a.input.variants.map((v) => [v.fields.price, v.fields.compareAt])).toEqual([[12500, null], [13000, 15000]]);
+  });
+  it("يكشف الأخطاء قبل الإرسال ويحدد النوع", () => {
+    const d = blankDraft(), v = d.variants[0], bad = (x: object, title = "x") => { const r = toInput({ ...d, title: { ar: title }, ...x }, "DZD"); return "problem" in r ? r.problem : "ok"; };
+    expect(bad({}, " ")).toBe("title_required"); expect(bad({})).toBe("price_invalid");
+    expect(bad({ variants: [{ ...v, price: "١٢٫٥٠" }] })).toBe("ok");
+    expect(bad({ variants: [{ ...v, price: "10", compareAt: "10" }] })).toBe("compare_at_must_exceed_price");
+    expect(bad({ variants: [{ ...v, price: "10", stock: "-1" }] })).toBe("stock_invalid");
+    expect(bad({ options: [""], variants: [{ ...v, price: "10" }] })).toBe("option_name_required");
+    const two = [{ ...blankVariant(["M"]), price: "1" }, { ...blankVariant([" M "]), price: "2" }];
+    expect(bad({ options: ["المقاس"], variants: two })).toBe("duplicate_options"); expect(bad({ options: ["المقاس"], variants: [{ ...two[0], active: false }, two[1]] })).toBe("ok");
+    expect(bad({ options: ["المقاس"], variants: [{ ...v, price: "1" }] })).toBe("option_value_required");
+  });
+});

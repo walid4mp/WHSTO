@@ -1,12 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { and, eq, getTableColumns, getTableName, sql } from "drizzle-orm";
 vi.hoisted(() => { process.env.STORE_ENABLED = "true"; });
-import { can, createStoreClient, currencyExponent, endpoints as E, formatMoney, parseMoney, ROLE_PERMISSIONS, STORE_ROLES, StoreApiError, type Endpoint, type StoreClient } from "@whsto/store-api";
+import { can, COUNTRIES, createStoreClient, currencyExponent, endpoints as E, formatMoney, parseMoney, ROLE_PERMISSIONS, STORE_ROLES, StoreApiError, type Endpoint, type StoreClient } from "@whsto/store-api";
 import { db, pool, schema } from "../src/db/index.js";
 import { migrateDown, migrateUp, pendingMigrations } from "../src/store/migrate.js";
 import { enterStore, withPlatform, withPublic, withUser } from "../src/store/context.js";
 import { normalize } from "../src/store/lib.js";
 import * as T from "../src/store/schema.js";
+import { COUNTRY_CODES } from "../src/lib/identity.js";
 import { purgeMedia } from "../src/lib/media-cleanup.js";
 import { api, getApp, lastCode, makeUser, pngBuffer, readyMedia, uniq } from "./helpers.js";
 
@@ -52,6 +53,7 @@ describe("العقود المشتركة", () => {
     expect(parseMoney("١٢٫٥", "TND")).toBe(12500);
     for (const [v, c] of [["1.5", "JPY"], ["-1", "USD"], ["1.999", "USD"], ["abc", "USD"], ["", "USD"], ["99999999999999", "USD"]]) expect(parseMoney(v, c)).toBeNull();
   });
+  it("قائمة الدول المشتركة تطابق الخادم", () => expect(new Set(COUNTRIES)).toEqual(COUNTRY_CODES));
   it("الأدوار: المالك وحده يغلق المتجر", () => {
     expect(STORE_ROLES.filter((r) => can(r, "store.close"))).toEqual(["owner"]);
     expect(can("analyst", "products.write") || can("orders", "products.write") || can("catalog", "members.manage")).toBe(false);
