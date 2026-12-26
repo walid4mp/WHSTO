@@ -10,6 +10,8 @@ await runMigrations();
 await seedCatalog().catch((e) => console.error("catalog seed failed", e));
 // صور WHSTO المضمنة (البروفايل وحالات الحساب) تُسجل في المكتبة إن كانت ناقصة
 await import("./lib/identity.js").then(({ syncBuiltinAssets }) => syncBuiltinAssets()).catch((e) => console.error("avatar assets sync failed", e));
+const dbState = await (await import("./db/health.js")).dbHealth();
+console.log(`[db] provider=${dbState.provider} pooled=${dbState.pooled} ok=${dbState.ok}${"tables" in dbState ? ` tables=${dbState.tables} migrations=${dbState.migrations}` : ""}`);
 const app = await buildApp();
 await app.ready();
 initRealtime(app.server);

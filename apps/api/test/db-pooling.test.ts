@@ -1,0 +1,49 @@
+import { describe, it, expect, vi } from "vitest";
+import pg from "pg";
+import { config } from "../src/config.js";
+import { pool } from "../src/db/index.js";
+import { dbHealth } from "../src/db/health.js";
+import { describeDatabase, directUrl, poolOptions } from "../src/db/url.js";
+import { runMigrations } from "../src/db/migrate.js";
+import { runJobsOnce } from "../src/jobs.js";
+
+const NEON = "postgresql://u:p@ep-cool-name-123-pooler.eu-central-1.aws.neon.tech/whsto?sslmode=require&channel_binding=require";
+
+describe("الاتصال بالقاعدة", () => {
+  it("يميز المزوّد، ويشتق الاتصال المباشر، ويفرض TLS مع التحقق على Neon", () => {
+    expect(describeDatabase(NEON)).toEqual({ provider: "neon", pooled: true });
+    expect(describeDatabase("postgres://u:p@dpg-abc-a/whsto").provider).toBe("render");
+    expect(describeDatabase("postgres://u:p@x.neon.tech.evil.com/w").provider).toBe("other");
+    expect(new URL(directUrl(NEON)).hostname).toBe("ep-cool-name-123.eu-central-1.aws.neon.tech");
+    expect(directUrl("postgres://u:p@my-pooler.example.com/w")).toContain("my-pooler.example.com");
+    for (const u of [NEON, NEON.replace("sslmode=require", "sslmode=disable")]) {
+      expect((new pg.Client(poolOptions(u)) as unknown as { ssl: unknown }).ssl).toEqual({ rejectUnauthorized: true });
+    }
+  });
+
+  it("انقطاع الاتصالات الخاملة (سكون Neon) لا يُسقط الخادم، والطلب التالي ينجح", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const c = await pool.connect();
+    c.release();
+    (c as unknown as { connection: { stream: { destroy(e: Error): void } } }).connection.stream.destroy(new Error("Connection terminated"));
+    await new Promise((r) => setTimeout(r, 100));
+    expect((await pool.query("SELECT 1 AS x")).rows[0].x).toBe(1);
+    expect(log).toHaveBeenCalled();
+    log.mockRestore();
+  });
+
+  it("المهام الدورية: نسخة واحدة فقط في اللحظة نفسها، والقفل يتحرر بعدها", async () => {
+    const [a, b] = await Promise.all([runJobsOnce(), runJobsOnce()]);
+    expect([a, b].filter((r) => "skipped" in r)).toHaveLength(1);
+    expect(await runJobsOnce()).not.toHaveProperty("skipped");
+  });
+
+  it("الترحيلات المتزامنة آمنة، والفحص لا يكشف المضيف أو الأسرار", async () => {
+    await Promise.all([runMigrations(), runMigrations()]);
+    const h = await dbHealth();
+    expect(h).toMatchObject({ ok: true, migrations: 26, tables: 128 });
+    const u = new URL(config.DATABASE_URL);
+    expect(JSON.stringify(h)).not.toContain(u.password);
+    expect(JSON.stringify(h)).not.toContain(u.hostname + ":");
+  });
+});
