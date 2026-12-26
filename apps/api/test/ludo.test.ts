@@ -150,11 +150,14 @@ describe("اللودو عبر الواجهة", () => {
     expect((await api("POST", `/game-sessions/${g.id}/move`, { token: u.token, body: { action: "move", token: 9 } })).status).toBe(400);
     const r = await api("POST", `/game-sessions/${g.id}/move`, { token: u.token, body: { action: "roll" } });
     expect(r.status).toBe(200);
-    const st = r.body.session.state;
+    let st = r.body.session.state;
     expect(st.dice).toBeGreaterThanOrEqual(1);
-    if (st.phase === "move") {
-      expect(st.legal.length).toBeGreaterThan(0);
-      expect((await api("POST", `/game-sessions/${g.id}/move`, { token: u.token, body: { action: "move", token: st.legal[0] } })).status).toBe(200);
+    // الستة تعطي رمية إضافية ويبقى الدور لنا: نكمل دورنا حتى ينتقل
+    while (st.turn === 0) {
+      if (st.phase === "move") expect(st.legal.length).toBeGreaterThan(0);
+      const m = await api("POST", `/game-sessions/${g.id}/move`, { token: u.token, body: st.phase === "move" ? { action: "move", token: st.legal[0] } : { action: "roll" } });
+      expect(m.status).toBe(200);
+      st = m.body.session.state;
     }
     // الذكاء الاصطناعي يلعب أدواره بنفسه حتى يعود الدور إلينا
     const deadline = Date.now() + 15000;
