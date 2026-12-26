@@ -14,6 +14,7 @@ import { activeOtp, consumeOtp, issueOtp } from "../lib/otp.js";
 import { audit, securityEvent } from "../lib/audit.js";
 import { encrypt, decrypt, randomToken, sha256 } from "../lib/crypto.js";
 import { sendMail } from "../lib/mailer.js";
+import { checkAccountDelete, eraseAccountData } from "../lib/account-hooks.js";
 import { reserveAttempt } from "../lib/login-guard.js";
 import { GENDERS, detectCountry, pickAvatar } from "../lib/identity.js";
 import { matchNewPhone } from "./discovery.js";
@@ -418,6 +419,7 @@ export default async function authRoutes(app: FastifyInstance) {
     const b = parse(z.object({ code: z.string().length(6), password: z.string().optional() }), req.body);
     const [u] = await db.select().from(U).where(eq(U.id, me(req).id));
     if (u.passwordHash && !(await verifyPassword(u.passwordHash, b.password ?? ""))) throw unauthorized("invalid_credentials");
+    await db.transaction((tx) => checkAccountDelete(tx, u.id)); // قبل استهلاك الرمز
     await consumeOtp((u.email ?? u.phone)!, "delete_account", b.code);
     await deleteAccount(u.id);
     await securityEvent(u.id, "account_deleted", req.ip);
@@ -428,6 +430,8 @@ export default async function authRoutes(app: FastifyInstance) {
 /** حذف/إخفاء هوية الحساب: نحذف البيانات الشخصية ونحتفظ بالسجلات المالية المطلوبة قانونياً */
 export async function deleteAccount(userId: string) {
   await db.transaction(async (tx) => {
+    await checkAccountDelete(tx, userId);
+    await eraseAccountData(tx, userId);
     await tx.update(U).set({
       status: "deleted", email: null, phone: null, passwordHash: null, googleSub: null, totpSecretEnc: null,
       totpEnabled: false, recoveryCodesHash: null, username: `deleted_${userId.slice(0, 8)}`, displayName: "Deleted user",

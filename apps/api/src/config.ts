@@ -9,6 +9,8 @@ const schema = z.object({
   PUBLIC_API_URL: z.string().default(process.env.RENDER_EXTERNAL_URL ?? "http://localhost:4000"),
   /** عناوين الوسطاء الموثوقين (CIDR مفصولة بفواصل). الافتراضي: الشبكات الداخلية وCloudflare. لا تضبطه دون سبب */
   TRUSTED_PROXIES: z.string().optional(),
+  /** WHSTO STORE: معطّل افتراضياً. يحتاج أيضاً تشغيل store:migrate up يدوياً */
+  STORE_ENABLED: z.enum(["true", "false"]).default("false"),
   WEB_ORIGINS: z.string().default("http://localhost:5173,http://localhost:5174,http://localhost:5175"),
   DATABASE_URL: z.string().default("postgres://whsto:whsto_dev@localhost:5432/whsto"),
   REDIS_URL: z.string().optional(),

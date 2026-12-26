@@ -80,5 +80,6 @@ export async function buildApp(opts: { logger?: boolean } = {}): Promise<Fastify
     setHeaders: (res, file) => { if (file.endsWith(".svga")) res.raw.setHeader("Content-Type", "application/octet-stream"); },
   });
   for (const m of modules) await app.register(m, { prefix: "/v1" });
+  if (config.STORE_ENABLED === "true") await app.register((await import("./store/index.js")).storeModule, { prefix: "/v1/store" });
   return app;
 }

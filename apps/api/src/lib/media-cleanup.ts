@@ -51,8 +51,11 @@ export async function purgeMedia(ids: string[] | null, reason: string): Promise<
     WHERE m.id IN (SELECT m.id FROM media m WHERE ${which} AND ${FK_UNUSED} ORDER BY m.created_at LIMIT 200) AND ${URL_UNUSED}`)).rows as Array<{ id: string; key: string }>;
   let n = 0;
   for (const r of rows) {
-    const del = await db.execute(sql`DELETE FROM media m WHERE m.id = ${r.id} AND ${UNUSED} RETURNING m.id`);
-    if (!del.rows.length) continue;
+    const del = await db.execute(sql`DELETE FROM media m WHERE m.id = ${r.id} AND ${UNUSED} RETURNING m.id`).catch((e) => {
+      if (!["23001", "23503"].includes((e as { cause?: { code?: string } }).cause?.code ?? "")) throw e; // ما زال مستخدماً في جدول آخر (صورة منتج في المتجر)
+      return null;
+    });
+    if (!del?.rows.length) continue;
     n++;
     await removeMediaFiles(r.key).catch((e) => console.error(`[media] ${r.id} file removal failed: ${storageErrorCode(e)}`));
   }

@@ -62,7 +62,7 @@ export default async function mediaRoutes(app: FastifyInstance) {
   app.post("/media", { preHandler: requireVerified, config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (req) => {
     const q = parse(z.object({
       private: z.enum(["true", "false"]).default("false"),
-      purpose: z.enum(["post", "reel", "message", "story", "avatar", "verification", "love", "ad", "community", "sticker", "story_music", "avatar_anim", "profile_bg", "voice"]).default("post"),
+      purpose: z.enum(["post", "reel", "message", "story", "avatar", "verification", "love", "ad", "community", "sticker", "story_music", "avatar_anim", "profile_bg", "voice", "product"]).default("post"),
       // قص الصورة المتحركة (نسب من 0 إلى 1): مركز المربع وطول ضلعه نسبةً إلى الضلع الأقصر
       cx: z.coerce.number().min(0).max(1).optional(), cy: z.coerce.number().min(0).max(1).optional(), cs: z.coerce.number().min(0.2).max(1).optional(),
     }), req.query);
@@ -102,6 +102,7 @@ export default async function mediaRoutes(app: FastifyInstance) {
     let t = sniff(head);
     const allowDocs = q.purpose === "verification" || q.purpose === "message";
     if (!t || (t.kind === "document" && !allowDocs)) { await cleanup(); throw reject("unsupported_file_type"); }
+    if (q.purpose === "product" && t.kind !== "image") { await cleanup(); throw reject("image_required"); }
     if (q.purpose === "reel" && t.kind !== "video") { await cleanup(); throw reject("video_post_requires_one_video"); }
     // موسيقى القصة: ملف صوتي فقط
     if (q.purpose === "story_music" && t.kind !== "audio") { await cleanup(); throw reject("audio_required"); }
