@@ -3,7 +3,7 @@ export default defineConfig({
   test: {
     env: {
       NODE_ENV: "test",
-      DATABASE_URL: "postgres://whsto:whsto_dev@localhost:5432/whsto_test",
+      DATABASE_URL: process.env.TEST_DATABASE_URL ?? "postgres://whsto:whsto_dev@localhost:5432/whsto_test",
       MAIL_PROVIDER: "log",
       STORAGE_DIR: "./storage-test",
       // حد صغير في الاختبارات حتى نجرّب رفض الملف الكبير (413) دون ملفات ضخمة

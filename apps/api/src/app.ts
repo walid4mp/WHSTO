@@ -62,13 +62,8 @@ export async function buildApp(opts: { logger?: boolean } = {}): Promise<Fastify
   app.get("/health/services", async () => {
     if (svcCache && Date.now() - svcCache.at < 30_000) return svcCache.body;
     const { rtcHealth } = await import("./lib/rtc.js");
-    const dbCheck = async () => {
-      const t0 = Date.now();
-      try { await (await import("./db/index.js")).pool.query("select 1"); return { ok: true, latencyMs: Date.now() - t0 }; }
-      catch { return { ok: false, latencyMs: Date.now() - t0 }; }
-    };
     const body = {
-      db: await dbCheck(),
+      db: await (await import("./db/health.js")).dbHealth(),
       rtc: await rtcHealth(),
       storage: await (await import("./lib/storage.js")).storageHealth(),
       mail: await (await import("./lib/mailer.js")).mailHealth(),
