@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
+import { invalidateVerificationTypes } from "../src/lib/verification.js";
 import { eq } from "drizzle-orm";
 import { api, fixture, makeUser, readyMedia } from "./helpers.js";
 import { db, schema } from "../src/db/index.js";
@@ -14,6 +15,8 @@ async function withRole(role: string) {
 const key = () => `k_${Math.random().toString(36).slice(2, 12)}`;
 
 describe("paid verification (WHSTO Verified)", () => {
+  // الشراء بالعملات متاح فقط لنوع تضع له الإدارة سعراً بالعملات
+  beforeAll(async () => { await db.update(schema.verificationTypes).set({ priceCoins: 700, benefits: { avatarFrame: true, searchBoost: true, videoLinks: true, reachBoost: true, liveExclusive: true, prioritySupport: true } }).where(eq(schema.verificationTypes.key, "premium")); invalidateVerificationTypes(); });
   it("the premium type is listed as purchasable with its price and all benefits; review types are not purchasable", async () => {
     const r = await api("GET", "/verification/types");
     const prem = r.body.items.find((t: { key: string }) => t.key === "premium");

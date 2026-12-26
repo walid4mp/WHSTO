@@ -154,6 +154,9 @@ function Poll({ post, onChange }: { post: Post; onChange: (p: Post) => void }) {
   );
 }
 
+/** عدّاد قصير لصف الأزرار (124K) حتى لا يُقص رقم ولا يخرج زر من الشاشة */
+const shortCount = (n: number, locale: Parameters<typeof fmtNum>[1]) => (n < 1000 ? fmtNum(n, locale) : n < 1e6 ? `${Math.floor(n / 1000)}K` : `${Math.floor(n / 1e6)}M`);
+
 function Action({ icon, count, on, onPress, onLongPress, label, fill, emoji, burst }: { icon: string; count?: number; on?: boolean; onPress?: () => void; onLongPress?: () => void; label: string; fill?: boolean; emoji?: string; burst?: number }) {
   const styles = useStyles();
   const { locale } = useI18n();
@@ -165,7 +168,7 @@ function Action({ icon, count, on, onPress, onLongPress, label, fill, emoji, bur
         </Pop>
         {burst !== undefined && <Burst trigger={burst} color={C.pink} />}
       </View>
-      {count !== undefined && <Text style={{ color: on ? C.violet : C.muted, fontSize: 13, fontFamily: FONT.medium }}>{fmtNum(count, locale)}</Text>}
+      {count !== undefined && <Text numberOfLines={1} style={{ color: on ? C.violet : C.muted, fontSize: 12, fontFamily: FONT.medium }}>{shortCount(count, locale)}</Text>}
     </>
   );
   // عدّاد للعرض فقط (المشاهدات) لا يتصرف كزر
@@ -266,7 +269,7 @@ function RepostCard({ post, onRemoved, onAuthorHidden, showPinned, onEdited }: C
 
 function PostBody({ post: initial, onRemoved, onAuthorHidden, showPinned, onRepostChange, onEdited }: CardProps) {
   const styles = useStyles();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { user } = useAuth();
   const toast = useToast();
   const [post, setPost] = useState<Post>(initial);
@@ -332,14 +335,14 @@ function PostBody({ post: initial, onRemoved, onAuthorHidden, showPinned, onRepo
       <Media media={post.media} onDoubleTap={post.counts && user ? likeFromMedia : undefined} />
       <PostLinkButton link={post.link} />
       {post.quoteOf && <Quoted q={post.quoteOf} />}
+      {post.counts && <View accessible accessibilityLabel={`${t("feed.views")} ${post.counts.views}`} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}><Icon name="eye" size={14} color={C.muted} /><Txt variant="faint">{fmtNum(post.counts.views, locale)}</Txt></View>}
       {post.counts && (
-        <Row style={{ justifyContent: "space-between" }}>
+        <Row gap={0.75} style={{ justifyContent: "space-between" }}>
           <Action icon="heart" emoji={reaction && reaction !== "like" ? currentEmoji : undefined} count={post.counts.likes} on={liked} fill={liked} onPress={like} onLongPress={() => { haptic.select(); setPicker(true); }} label={t("feed.like")} burst={burst} />
           <Action icon="comment" count={post.counts.comments} onPress={() => router.push(`/post/${realId}`)} label={t("feed.comment")} />
           <Action icon="repost" count={post.counts.reposts} on={post.viewer?.reposted} onPress={repost} label={t("feed.repost")} />
-          <Action icon="eye" count={post.counts.views} label={t("feed.views")} />
           <Action icon="bookmark" on={post.viewer?.bookmarked} fill={post.viewer?.bookmarked} onPress={save} label={t("feed.save")} />
-          {user && a.id && user.id !== a.id && !sp && <Action icon="gift" onPress={() => setGiftOpen(true)} label={t("gifts.send")} />}
+          {user && a.id && user.id !== a.id && !sp && post.giftable && <Action icon="gift" onPress={() => setGiftOpen(true)} label={t("gifts.send")} />}
           <Action icon="share" count={post.counts.shares || undefined} onPress={menu.openShare} label={t("common.share")} />
         </Row>
       )}
@@ -373,7 +376,7 @@ const makeStyles = () => StyleSheet.create({
   post: { backgroundColor: C.surface, borderRadius: R.lg, padding: S(2), gap: S(1.5), borderWidth: 1, borderColor: C.border, ...glow(C.purple, 14, 0.12) },
   mediaBox: { width: "100%", borderRadius: R.md, overflow: "hidden", backgroundColor: C.surface2, alignItems: "center", justifyContent: "center" },
   pollOpt: { minHeight: 44, borderRadius: R.sm, borderWidth: 1, borderColor: C.border, paddingHorizontal: S(1.5), flexDirection: "row", alignItems: "center", overflow: "hidden" },
-  act: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 44, minWidth: 44, justifyContent: "center" },
+  act: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 44, flexShrink: 1, justifyContent: "center" },
 });
 /** الأنماط تُبنى من لوحة الألوان الحالية وتُعاد عند تبديل الوضع الفاتح/الداكن */
 let styles = makeStyles();

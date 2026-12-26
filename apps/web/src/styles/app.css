@@ -821,7 +821,11 @@ a.shared-post:hover { border-color: var(--violet); }
 .composer { position: relative; }
 
 /* خلفيات المحادثة */
-.thread-body.has-bg { background-attachment: local; }
+.thread-body.has-bg { background-repeat: no-repeat; }
+/* صورة الخلفية في طبقة خلف المحادثة كلها، والشريطان العلوي والسفلي معتمان فوقها */
+.thread.has-media-bg { position: relative; isolation: isolate; overflow: hidden; }
+.thread-bg { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+.thread.has-media-bg > :not(.thread-body):not(.thread-bg) { background-color: var(--bg-elevated); }
 .thread-body.has-bg .bubble.theirs { background: color-mix(in srgb, var(--surface-2) 88%, transparent); backdrop-filter: blur(6px); }
 .thread-body.bg-light .sys-note { background: rgba(0,0,0,.55); color: #fff; }
 .thread-body.bg-light .bubble.theirs { background: rgba(255,255,255,.9); color: #1a1426; }
@@ -985,7 +989,7 @@ a.mention { color: var(--violet, #a78bfa); font-weight: 600; }
 /* السلاسل والرسائل المحفوظة ومؤشر الكتابة */
 .thread-chip { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; padding: 4px 10px; border-radius: 999px; background: color-mix(in srgb, var(--primary, #7c5cff) 14%, transparent); color: inherit; border: 0; cursor: pointer; max-width: 100%; }
 .thread-chip:hover { background: color-mix(in srgb, var(--primary, #7c5cff) 24%, transparent); }
-.thread-body { display: flex; flex-direction: column; gap: 10px; max-height: 60vh; overflow-y: auto; }
+.thread-sheet-body { display: flex; flex-direction: column; gap: 10px; max-height: 60vh; overflow-y: auto; }
 .thread-line { display: flex; gap: 10px; align-items: flex-start; }
 .thread-line.root { padding-bottom: 8px; border-bottom: 1px solid var(--border, rgba(255,255,255,.08)); }
 .thread-count { margin-top: 2px; }
@@ -1121,3 +1125,6 @@ ul.plain { list-style: none; margin: 0; padding: 0; } ul.plain > li { padding: 1
 .store-products img, .store-products .ph { width: 56px; height: 70px; object-fit: cover; border-radius: var(--r-sm); background: var(--surface-2); flex: none; }
 .store-products .linkish { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: inherit; text-align: start; cursor: pointer; } .store-products .linkish:hover { text-decoration: underline; }
 .store-search { flex: 1 1 280px; } .store-search .input { flex: 1; min-width: 0; } .table .badge { white-space: nowrap; }
+
+/* باقات التوثيق */
+.plan-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 12px; }

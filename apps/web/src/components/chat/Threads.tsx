@@ -84,7 +84,7 @@ export function ThreadSheet({ rootId, conversationId, members, me, onClose, onJu
           onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }} />
         <button className="btn btn-primary" onClick={() => void send()} disabled={!text.trim() || busy} aria-label={t("messages.send")} data-testid="thread-send"><Icon name="send" /></button>
       </div>}>
-      <div ref={list} className="thread-body" data-testid="thread-sheet">
+      <div ref={list} className="thread-sheet-body" data-testid="thread-sheet">
         {state === "loading" ? <Loading lines={3} /> : state === "error" ? <ErrorState error={err} onRetry={load} /> : root && <>
           <Line m={root} isRoot />
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => { onJump(rootId); onClose(); }} data-testid="thread-jump"><Icon name="arrow" size={14} /> {t("tools.backToMsg")}</button>

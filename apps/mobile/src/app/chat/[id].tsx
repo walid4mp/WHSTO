@@ -621,6 +621,7 @@ export default function Chat() {
     { key: "poll", icon: "poll", label: t("cmp.poll"), tone: TONES.amber, onSelect: () => setPollOpen(true) },
     ...(others.length > 0 ? [{ key: "gift", icon: "gift", label: t("cmp.gift"), tone: TONES.gold, onSelect: openGift }] : []),
     { key: "schedule", icon: "clock", label: t("cmp.schedule"), tone: TONES.teal, onSelect: () => setSched({}), badge: scheduled.length || undefined },
+    { key: "once", icon: "eye", label: t("acct.viewOnce"), tone: TONES.slate, onSelect: () => { setOpts({ ...NO_OPTS, viewLimit: 1 }); toast(t("acct.viewOnceOn")); } },
     { key: "options", icon: "lock", label: t("cmp.privacy"), tone: TONES.slate, onSelect: () => setOptsOpen(true) },
     { key: "notes", icon: "edit", label: t("cmp.notes"), tone: TONES.indigo, onSelect: () => setNotesOpen(true) },
     { key: "draft", icon: "users", label: draftSt?.active ? t("tools.draftJoin") : t("cmp.draft"), tone: TONES.cyan, onSelect: () => void openDraft(!!draftSt?.active) },

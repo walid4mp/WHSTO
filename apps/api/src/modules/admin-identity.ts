@@ -167,7 +167,7 @@ export default async function adminIdentityRoutes(app: FastifyInstance) {
     const num = (max: number) => z.object({ enabled: z.boolean(), value: z.number().int().min(0).max(max) });
     const r = parse(z.object({
       autoApprove: z.boolean(),
-      minFollowers: num(100_000_000), minViews: num(2_000_000_000), minAccountAgeDays: num(3650), minPosts: num(100_000), minRecentPosts: num(10_000),
+      minFollowers: num(100_000_000), minViews: num(2_000_000_000), minMonthlyViews: num(2_000_000_000).default(CREATOR_RULE_DEFAULTS.minMonthlyViews), minAccountAgeDays: num(3650), minPosts: num(100_000), minRecentPosts: num(10_000),
       verifiedContact: z.object({ enabled: z.boolean() }), goodStanding: z.object({ enabled: z.boolean() }),
       countries: z.object({ enabled: z.boolean(), value: z.array(z.string().length(2).transform((s) => s.toUpperCase())).max(250) }),
       extra: z.object({ enabled: z.boolean(), text: z.string().max(500) }),
@@ -242,9 +242,27 @@ export default async function adminIdentityRoutes(app: FastifyInstance) {
   });
   /** الأعضاء: تعليق/إلغاء/إعادة تفعيل العضوية */
   app.get("/admin/creator/members", { preHandler: requirePermission("creators.manage") }, async () => ({
-    items: (await db.execute(sql`SELECT cp.user_id AS "userId", cp.status, cp.category, cp.created_at AS "createdAt", cp.decided_at AS "decidedAt", cp.kyc_status AS "kycStatus",
+    items: (await db.execute(sql`SELECT cp.user_id AS "userId", cp.status, cp.category, cp.created_at AS "createdAt", cp.decided_at AS "decidedAt", cp.kyc_status AS "kycStatus", cp.payout_eligible AS "payoutEligible",
       ${userCardSql("u")} AS "user", u.follower_count AS "followerCount" FROM creator_profiles cp JOIN users u ON u.id = cp.user_id ORDER BY cp.created_at DESC LIMIT 300`)).rows,
   }));
+  /** تعيين مبدع مباشرة من الإدارة بتجاوز الشروط: بسبب مسجَّل، ويُغلق أي طلب مفتوح لنفس الحساب */
+  app.post("/admin/creator/grant", { preHandler: requirePermission("creators.manage") }, async (req) => {
+    const b = parse(z.object({ username: z.string().trim().min(1).max(64).transform((s) => s.replace(/^@/, "")), category: z.string().trim().min(2).max(40).default("general"), reason: z.string().trim().min(3).max(500) }), req.body);
+    const [u] = await db.select({ id: U.id, status: U.status }).from(U).where(sql`lower(${U.username}) = lower(${b.username})`);
+    if (!u) throw notFound("user_not_found");
+    if (u.status !== "active") throw conflict("account_not_active");
+    const cp = await db.transaction(async (tx) => {
+      const [before] = await tx.select().from(CP).where(eq(CP.userId, u.id)).for("update");
+      if (before?.status === "active") throw conflict("already_creator");
+      const set = { status: "active", category: b.category, decidedBy: me(req).id, decidedAt: new Date() };
+      const [row] = await tx.insert(CP).values({ userId: u.id, ...set }).onConflictDoUpdate({ target: CP.userId, set }).returning();
+      await tx.update(CA).set({ status: "approved", reviewerId: me(req).id, decisionReason: b.reason, decidedAt: new Date(), updatedAt: new Date() }).where(and(eq(CA.userId, u.id), inArray(CA.status, ["new", "in_review", "needs_info"])));
+      await adminAudit(req, "creator.grant", "user", u.id, { category: b.category, reason: b.reason, bypassedRules: true }, { status: before?.status ?? null }, tx);
+      return row;
+    });
+    await notify({ userId: u.id, type: "creator_application", entityType: "creator_membership", entityId: u.id, data: { status: "active" } });
+    return { membership: cp };
+  });
   app.post("/admin/creator/members/:id", { preHandler: requirePermission("creators.manage") }, async (req) => {
     const { id } = parse(idParam, req.params);
     const b = parse(z.object({ status: z.enum(["active", "suspended", "revoked"]), reason: z.string().trim().min(3).max(500) }), req.body);

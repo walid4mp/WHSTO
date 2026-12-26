@@ -19,6 +19,7 @@ export const CREATOR_RULE_DEFAULTS = {
   autoApprove: false,
   minFollowers: { enabled: true, value: 100 },
   minViews: { enabled: false, value: 1000 },
+  minMonthlyViews: { enabled: true, value: 1000 }, // مشاهدون فريدون لمنشوراته خلال آخر 30 يوماً
   minAccountAgeDays: { enabled: true, value: 30 },
   minPosts: { enabled: true, value: 5 },
   minRecentPosts: { enabled: false, value: 3 }, // نشاط الحساب: منشورات آخر 30 يوماً
@@ -39,11 +40,13 @@ export async function eligibility(uid: string, rules?: CreatorRules) {
   const [st] = (await db.execute(sql`SELECT
       (SELECT count(*)::int FROM reports WHERE target_type = 'user' AND target_id = ${uid} AND status = 'actioned' AND created_at > now() - interval '90 days') AS violations,
       (SELECT COALESCE(sum(view_count), 0)::bigint FROM posts WHERE author_id = ${uid} AND status = 'published' AND deleted_at IS NULL) AS views,
-      (SELECT count(*)::int FROM posts WHERE author_id = ${uid} AND status = 'published' AND deleted_at IS NULL AND created_at > now() - interval '30 days') AS recent`)).rows as Array<{ violations: number; views: string; recent: number }>;
+      (SELECT count(*)::int FROM posts WHERE author_id = ${uid} AND status = 'published' AND deleted_at IS NULL AND created_at > now() - interval '30 days') AS recent,
+      (SELECT count(*)::int FROM post_views v JOIN posts p ON p.id = v.post_id WHERE p.author_id = ${uid} AND v.user_id <> ${uid} AND p.status = 'published' AND p.deleted_at IS NULL AND v.created_at > now() - interval '30 days') AS monthly`)).rows as Array<{ violations: number; views: string; recent: number; monthly: number }>;
   const views = Number(st.views);
   const checks: Record<string, { value: unknown; required: unknown; ok: boolean }> = {};
   if (r.minFollowers.enabled) checks.followers = { value: u.followerCount, required: r.minFollowers.value, ok: u.followerCount >= r.minFollowers.value };
   if (r.minViews.enabled) checks.views = { value: views, required: r.minViews.value, ok: views >= r.minViews.value };
+  if (r.minMonthlyViews.enabled) checks.monthlyViews = { value: st.monthly, required: r.minMonthlyViews.value, ok: st.monthly >= r.minMonthlyViews.value };
   if (r.minAccountAgeDays.enabled) checks.accountAgeDays = { value: ageDays, required: r.minAccountAgeDays.value, ok: ageDays >= r.minAccountAgeDays.value };
   if (r.minPosts.enabled) checks.posts = { value: u.postCount, required: r.minPosts.value, ok: u.postCount >= r.minPosts.value };
   if (r.minRecentPosts.enabled) checks.recentPosts = { value: st.recent, required: r.minRecentPosts.value, ok: st.recent >= r.minRecentPosts.value };
@@ -52,9 +55,15 @@ export async function eligibility(uid: string, rules?: CreatorRules) {
   if (r.countries.enabled && r.countries.value.length) checks.country = { value: u.country, required: r.countries.value, ok: !!u.country && r.countries.value.includes(u.country) };
   return {
     eligible: Object.values(checks).every((c) => c.ok), checks,
-    stats: { followers: u.followerCount, views, posts: u.postCount, accountAgeDays: ageDays, country: u.country },
+    stats: { followers: u.followerCount, views, monthlyViews: st.monthly, posts: u.postCount, accountAgeDays: ageDays, country: u.country },
     autoApprove: r.autoApprove, extra: r.extra.enabled ? r.extra.text : null,
   };
+}
+
+/** هل الحساب مبدع معتمد وفعّال الآن */
+export async function isActiveCreator(uid: string) {
+  const [c] = await db.select({ s: CP.status }).from(CP).where(eq(CP.userId, uid));
+  return c?.s === "active";
 }
 
 const CA = schema.creatorApplications;

@@ -1,3 +1,4 @@
+import type Stripe from "stripe";
 import { officialWebLink } from "../lib/site.js";
 import { getSetting, WALLET_MOBILE_DEFAULTS } from "../lib/identity.js";
 import type { FastifyInstance } from "fastify";
@@ -10,8 +11,10 @@ import { config } from "../config.js";
 import { requireAuth, requireVerified, me } from "../lib/auth.js";
 import { parse, idParam } from "../lib/validate.js";
 import { assertSiteUrls } from "../lib/redirect.js";
-import { badRequest, forbidden, notFound } from "../lib/errors.js";
+import { conflict, badRequest, forbidden, notFound } from "../lib/errors.js";
 import { applyTx, coinsToDiamonds, creditPayment, getWallet, refundPayment } from "../lib/wallet.js";
+import { isActiveCreator } from "./creator.js";
+import { syncVerificationSubscription } from "../lib/verification-billing.js";
 import { getStripe, verifyStripeEvent, verifyGooglePurchase, verifyAppleTransaction, verifyAppleJws } from "../lib/payments.js";
 import { isBlockedEither, userCard, addXp, canViewPostSql } from "../lib/social.js";
 import { notify } from "../lib/notify.js";
@@ -100,7 +103,9 @@ export default async function economyRoutes(app: FastifyInstance) {
     // التكرار والتزامن آمنان لأن كل معالجة أدناه تقفل صف الدفعة وتفحص حالته.
     const eventId = `stripe:${event.id}`;
     if (await webhookDone(eventId)) return { received: true, duplicate: true };
-    if (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded") {
+    if (event.type.startsWith("customer.subscription.")) {
+      await syncVerificationSubscription(event.data.object as Stripe.Subscription, new Date(event.created * 1000));
+    } else if (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded") {
       const s = event.data.object as { id: string; payment_status: string; metadata?: Record<string, string>; amount_total: number | null; currency: string | null; payment_intent: string | null };
       if (s.payment_status === "paid" && s.metadata?.paymentId) {
         const [p] = await db.select().from(PAY).where(and(eq(PAY.id, s.metadata.paymentId), eq(PAY.providerRef, s.id)));
@@ -258,6 +263,8 @@ export default async function economyRoutes(app: FastifyInstance) {
       const P = schema.posts;
       const [post] = await db.select({ authorId: P.authorId }).from(P).where(and(eq(P.id, b.postId), eq(P.status, "published"), isNull(P.deletedAt), canViewPostSql(uid)));
       if (!post || post.authorId !== b.receiverId) throw badRequest("invalid_post");
+      // هدايا المنشورات والريلز لحسابات المبدعين المعتمدين فقط
+      if (!(await isActiveCreator(b.receiverId))) throw forbidden("receiver_not_creator");
     }
     if (b.liveId) {
       const [l] = await db.select().from(schema.liveStreams).where(eq(schema.liveStreams.id, b.liveId));
@@ -371,6 +378,20 @@ export default async function economyRoutes(app: FastifyInstance) {
     });
     await audit({ actorId: uid, action: "payout_requested", targetType: "payout", targetId: pr.id, after: { diamonds: b.diamonds, amountCents } });
     return { payout: pr };
+  });
+  /** إلغاء طلب ما زال قيد المراجعة: يعود الماس المحجوز كاملاً */
+  app.post("/creator/payouts/:id/cancel", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const uid = me(req).id;
+    await db.transaction(async (tx) => {
+      const [p] = await tx.select().from(schema.payoutRequests).where(and(eq(schema.payoutRequests.id, id), eq(schema.payoutRequests.userId, uid))).for("update");
+      if (!p) throw notFound();
+      if (p.status !== "requested") throw conflict("invalid_state");
+      await applyTx(tx, { userId: uid, currency: "diamonds", amount: Number(p.diamonds), type: "refund", refType: "payout", refId: p.id, idempotencyKey: `payout_cancel:${p.id}`, allowFrozen: true });
+      await tx.update(schema.payoutRequests).set({ status: "canceled", decidedAt: new Date() }).where(eq(schema.payoutRequests.id, id));
+    });
+    await audit({ actorId: uid, action: "payout_canceled", targetType: "payout", targetId: id });
+    return { ok: true };
   });
   app.get("/creator/payouts", { preHandler: requireAuth }, async (req) => ({
     items: await db.select().from(schema.payoutRequests).where(eq(schema.payoutRequests.userId, me(req).id)).orderBy(desc(schema.payoutRequests.createdAt)),

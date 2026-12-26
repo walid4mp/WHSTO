@@ -34,12 +34,13 @@ export async function benefitsOf(key: string | null | undefined): Promise<Verifi
 
 /** ما يُعرض للعامة عن نوع: بلا ملاحظات داخلية */
 export function publicType(t: VerificationType) {
-  return { key: t.key, name: t.name, description: t.description, requirements: t.requirements, color: t.color, icon: t.icon, benefits: t.benefits, requestable: t.requestable && t.active, active: t.active, defaultMonths: t.defaultMonths, priceCoins: t.priceCoins ?? null, purchasable: t.active && (t.priceCoins ?? 0) > 0 };
+  return { key: t.key, name: t.name, description: t.description, requirements: t.requirements, color: t.color, icon: t.icon, benefits: t.benefits, requestable: t.requestable && t.active, active: t.active, defaultMonths: t.defaultMonths, priceCoins: t.priceCoins ?? null, purchasable: t.active && (t.priceCoins ?? 0) > 0,
+    priceCents: t.active ? t.priceCents ?? null : null, trialDays: t.trialDays };
 }
 
 type SetArgs = {
   userId: string; typeKey: string | null; until: Date | null;
-  source: "request" | "admin" | "system" | "purchase"; requestId?: string | null; reason?: string | null; actorId?: string | null;
+  source: "request" | "admin" | "system" | "purchase" | "subscription"; requestId?: string | null; reason?: string | null; actorId?: string | null;
 };
 /**
  * يغيّر حالة توثيق حساب في معاملة واحدة ويكتب السجل. يعيد الحالة السابقة واللاحقة.

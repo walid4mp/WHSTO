@@ -11,6 +11,7 @@ import { confirmAction } from "../../lib/confirm";
 import { fmtNum, timeAgo } from "@whsto/i18n";
 import { PostCard, type Post } from "../../components/Post";
 import { ActionSheet, Avatar, Button, ErrorState, Header, IconButton, Loading, Row, Screen, Sheet, Txt, useToast, type SheetAction } from "../../components/ui";
+import { GiftPicker } from "../../components/Gifts";
 import { MentionText, type Mention } from "../../components/comments/MentionText";
 import { MentionComposer, type ComposerHandle } from "../../components/comments/MentionComposer";
 import { Icon } from "../../components/Icon";
@@ -48,6 +49,10 @@ export default function PostPage() {
   const commentsOff = (edited && edited.id === id ? edited.allowComments : post.data?.post.allowComments) === false;
   const canComment = !commentsOff || (!!user && postAuthorId === user.id);
   const isOwner = !!user && postAuthorId === user.id;
+
+  // صندوق الهدايا داخل التعليقات: لصاحب المنشور إذا كان مبدعاً
+  const [gifting, setGifting] = useState(false);
+  const pp = post.data?.post, giftTo = user && pp?.giftable && pp.author?.id && pp.author.id !== user.id ? pp.author : null;
 
   const load = useCallback(async (cursor: string | null, s = sort) => {
     setPage((p) => ({ ...p, loading: true, error: undefined }));
@@ -257,11 +262,13 @@ export default function PostPage() {
         )}
         {(canComment || editing) && <Row style={{ padding: S(1), borderTopWidth: 1, borderTopColor: C.border, backgroundColor: C.bgElevated }}>
           <MentionComposer ref={composer} testID="comment-input" onChange={(v) => setHasText(!!v.trim())} placeholder={t("feed.writeComment")} maxLength={2000} accessibilityLabel={t("feed.writeComment")} />
+          {giftTo && !editing && <IconButton testID="comment-gift" name="gift" label={t("gifts.send")} color={C.gold} onPress={() => setGifting(true)} />}
           {editing
             ? <Button small title={t("common.save")} loading={sending} disabled={!hasText || sending} onPress={send} />
             : <IconButton testID="comment-send" name="send" label={t("common.send")} color={hasText && !sending ? C.violet : C.faint} onPress={send} disabled={!hasText || sending} />}
         </Row>}
       </KeyboardAvoidingView>
+      {gifting && giftTo && <GiftPicker receiverId={giftTo.id} receiverName={giftTo.displayName} postId={id} onClose={() => setGifting(false)} />}
       <ActionSheet visible={menu?.mode === "main"} onClose={() => setMenu(null)} title={t("feed.commentOptions")} actions={menu ? actionsFor(menu.c) : []} />
       <ActionSheet visible={menu?.mode === "report"} onClose={() => setMenu(null)} title={t("report.title")} actions={menu ? REPORT_REASONS.map((r) => ({ label: t(`report.reasons.${r}`), onPress: () => report(menu.c, r) })) : []} />
       {menu?.mode === "react" && (

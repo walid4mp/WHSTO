@@ -178,7 +178,10 @@
       [
         "expo-notifications",
         {
-          "color": "#7652D6"
+          "color": "#7652D6",
+          "sounds": [
+            "./assets/sounds/call_ring.mp3"
+          ]
         }
       ],
       "expo-iap",

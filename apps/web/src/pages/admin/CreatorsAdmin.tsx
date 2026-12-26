@@ -133,7 +133,7 @@ function AppDetail({ id, onClose, onChanged }: { id: string; onClose: () => void
   );
 }
 
-type R = { autoApprove: boolean; minFollowers: { enabled: boolean; value: number }; minViews: { enabled: boolean; value: number }; minAccountAgeDays: { enabled: boolean; value: number }; minPosts: { enabled: boolean; value: number }; minRecentPosts: { enabled: boolean; value: number }; verifiedContact: { enabled: boolean }; goodStanding: { enabled: boolean }; countries: { enabled: boolean; value: string[] }; extra: { enabled: boolean; text: string } };
+type R = { autoApprove: boolean; minFollowers: { enabled: boolean; value: number }; minViews: { enabled: boolean; value: number }; minMonthlyViews: { enabled: boolean; value: number }; minAccountAgeDays: { enabled: boolean; value: number }; minPosts: { enabled: boolean; value: number }; minRecentPosts: { enabled: boolean; value: number }; verifiedContact: { enabled: boolean }; goodStanding: { enabled: boolean }; countries: { enabled: boolean; value: string[] }; extra: { enabled: boolean; text: string } };
 function Rules() {
   const { t } = useI18n();
   const toast = useToast();
@@ -146,7 +146,7 @@ function Rules() {
     const list = (countries ?? v.countries.value.join(", ")).split(/[\s,]+/).map((c) => c.trim().toUpperCase()).filter(Boolean);
     try { await api("/admin/creator/rules", { method: "PUT", body: { ...v, countries: { ...v.countries, value: list } } }); toast(t("common.saved")); setR(null); setCountries(null); s.reload(); } catch (x) { toast(errorText(x, t)); }
   };
-  const num = (k: "minFollowers" | "minViews" | "minAccountAgeDays" | "minPosts" | "minRecentPosts") => (
+  const num = (k: "minFollowers" | "minViews" | "minMonthlyViews" | "minAccountAgeDays" | "minPosts" | "minRecentPosts") => (
     <div key={k} className="row between setting-row" style={{ gap: 8 }} data-rule={k}>
       <label className="row" style={{ gap: 8 }}><input type="checkbox" className="switch" checked={v![k].enabled} onChange={(e) => setR({ ...v!, [k]: { ...v![k], enabled: e.target.checked } })} data-testid={`rule-${k}-on`} /> <span>{t(`idn.admin.${k}`)}</span></label>
       <input className="input" type="number" min={0} style={{ width: 140 }} disabled={!v![k].enabled} value={v![k].value} onChange={(e) => setR({ ...v!, [k]: { ...v![k], value: Math.max(0, Math.floor(Number(e.target.value) || 0)) } })} data-testid={`rule-${k}`} />
@@ -159,7 +159,7 @@ function Rules() {
     <Async s={s}>{() => (
       <div className="card stack" data-testid="admin-creator-rules">
         <label className="row between setting-row"><span><b>{t("idn.admin.autoApprove")}</b></span><input type="checkbox" className="switch" checked={v!.autoApprove} onChange={(e) => setR({ ...v!, autoApprove: e.target.checked })} data-testid="rule-auto" /></label>
-        {(["minFollowers", "minViews", "minAccountAgeDays", "minPosts", "minRecentPosts"] as const).map(num)}
+        {(["minFollowers", "minMonthlyViews", "minViews", "minAccountAgeDays", "minPosts", "minRecentPosts"] as const).map(num)}
         {(["verifiedContact", "goodStanding"] as const).map(flagRow)}
         <div className="stack-1">
           <label className="row" style={{ gap: 8 }}><input type="checkbox" className="switch" checked={v!.countries.enabled} onChange={(e) => setR({ ...v!, countries: { ...v!.countries, enabled: e.target.checked } })} /> <span>{t("idn.admin.countries")}</span></label>
@@ -175,7 +175,7 @@ function Rules() {
   );
 }
 
-type M = { userId: string; status: string; category: string; createdAt: string; decidedAt: string | null; kycStatus: string; user: UC; followerCount: number };
+type M = { userId: string; status: string; category: string; createdAt: string; decidedAt: string | null; kycStatus: string; payoutEligible: boolean; user: UC; followerCount: number };
 function Members() {
   const { t, locale } = useI18n();
   const toast = useToast();
@@ -186,14 +186,20 @@ function Members() {
     if (!r) return;
     try { await api(`/admin/creator/members/${m.userId}`, { body: { status, reason: r } }); toast(t("common.saved")); s.reload(); } catch (x) { toast(errorText(x, t)); }
   };
+  const payouts = async (m: M, on: boolean) => {
+    const r = await reason.ask(t(on ? "idn.admin.payoutConfirm" : "idn.admin.payoutOff"));
+    if (!r) return;
+    try { await api(`/admin/creators/${m.userId}`, { body: on ? { kycStatus: "verified", payoutEligible: true, reason: r } : { payoutEligible: false, reason: r } }); toast(t("common.saved")); s.reload(); } catch (x) { toast(errorText(x, t)); }
+  };
   return (
-    <div data-testid="admin-creator-members">
+    <div className="stack" data-testid="admin-creator-members">
+      <GrantCreator onDone={s.reload} />
       <Async s={s}>{(d) => d.items.length === 0 ? <Empty icon="star" title={t("common.empty")} /> : (
-        <div className="table-wrap"><table className="table"><thead><tr><th>{t("idn.admin.users")}</th><th>{t("idn.creator.form.category")}</th><th>{t("idn.creator.checks.followers")}</th><th>{t("common.status")}</th><th>{t("common.date")}</th><th></th></tr></thead>
+        <div className="table-wrap"><table className="table"><thead><tr><th>{t("idn.admin.users")}</th><th>{t("idn.creator.form.category")}</th><th>{t("idn.creator.checks.followers")}</th><th>{t("common.status")}</th><th>{t("idn.admin.payoutState")}</th><th>{t("common.date")}</th><th></th></tr></thead>
           <tbody>{d.items.map((m) => (
             <tr key={m.userId}>
               <td><UserLine u={m.user} size={32} /></td><td className="small">{m.category}</td><td>{fmtNum(m.followerCount, locale)}</td>
-              <td><span className={`badge ${badge(m.status)}`}>{m.status}</span></td><td className="small">{fmtDate(m.decidedAt ?? m.createdAt, locale)}</td>
+              <td><span className={`badge ${badge(m.status)}`}>{m.status}</span></td><td>{m.status === "active" && <button className="btn btn-ghost btn-sm" data-testid="creator-payouts" onClick={() => payouts(m, !m.payoutEligible)}>{t(m.payoutEligible ? "idn.admin.payoutOff" : "idn.admin.payoutOn")}</button>}</td><td className="small">{fmtDate(m.decidedAt ?? m.createdAt, locale)}</td>
               <td className="row" style={{ gap: 4 }}>
                 {m.status !== "active" && <button className="btn btn-ghost btn-sm" onClick={() => set(m, "active")}>{t("idn.admin.reactivate")}</button>}
                 {m.status === "active" && <button className="btn btn-ghost btn-sm" onClick={() => set(m, "suspended")}>{t("idn.admin.suspend")}</button>}
@@ -204,5 +210,27 @@ function Members() {
       )}</Async>
       {reason.el}
     </div>
+  );
+}
+
+/** تعيين مبدع مباشرة بتجاوز الشروط (السبب إلزامي ويُسجَّل في التدقيق) */
+function GrantCreator({ onDone }: { onDone: () => void }) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const [f, setF] = useState({ username: "", reason: "" });
+  const [busy, setBusy] = useState(false);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true);
+    try { await api("/admin/creator/grant", { body: { username: f.username.trim(), reason: f.reason.trim() } }); toast(t("common.saved")); setF({ username: "", reason: "" }); onDone(); } catch (x) { toast(errorText(x, t)); } finally { setBusy(false); }
+  };
+  return (
+    <form className="card stack-1" onSubmit={submit} data-testid="creator-grant">
+      <b>{t("idn.admin.grant")}</b><span className="xs muted">{t("idn.admin.grantHint")}</span>
+      <div className="row wrap" style={{ gap: 8 }}>
+        <input className="input" dir="ltr" style={{ flex: "1 1 160px" }} required maxLength={64} placeholder={`@${t("idn.admin.username")}`} aria-label={t("idn.admin.username")} value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} data-testid="grant-username" />
+        <input className="input" style={{ flex: "2 1 220px" }} required minLength={3} maxLength={500} placeholder={t("idn.creator.reason")} aria-label={t("idn.creator.reason")} value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} data-testid="grant-reason" />
+        <button className="btn btn-primary" disabled={busy} data-testid="grant-submit">{t("idn.admin.grant")}</button>
+      </div>
+    </form>
   );
 }

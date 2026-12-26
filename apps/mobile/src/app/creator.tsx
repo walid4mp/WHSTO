@@ -5,6 +5,7 @@ import { fmtDate, fmtMoney, fmtNum } from "@whsto/i18n";
 import { api } from "../lib/api";
 import { errorText } from "../lib/errors";
 import { useI18n } from "../lib/i18n";
+import { confirmAction } from "../lib/confirm";
 import { useAsync } from "../lib/useAsync";
 import { C, G, R, S } from "../lib/theme";
 import { Button, Card, Chip, ErrorState, Field, Gradient, Header, Loading, Notice, Row, Screen, Sheet, Txt, useToast } from "../components/ui";
@@ -18,9 +19,9 @@ type Dash = {
   subscriptions: { active: number; total: number };
   topPosts: { id: string; body: string | null; views: number; likes: number; comments: number; type: string }[];
   earnings: { diamonds: number; estimatedUsd: number; payoutMinimumDiamonds: number; payoutEligible: boolean };
-  payouts: { id: string; diamonds: number; amountCents: number; status: string; createdAt: string; rejectionReason?: string | null }[];
+  payouts: { id: string; diamonds: number; amountCents: number; status: string; createdAt: string; reason?: string | null }[];
 };
-const PSTATUS = ["requested", "approved", "paid", "rejected"];
+const PSTATUS = ["requested", "approved", "paid", "rejected", "canceled"];
 
 function Stat({ label, value, sub, width }: { label: string; value: string; sub?: string; width: number }) {
   return (
@@ -39,6 +40,8 @@ export default function Creator() {
   const [days, setDays] = useState(28);
   const dash = useAsync(() => api<Dash>("/creator/dashboard", { query: { days: String(days) } }), [days]);
   const [payout, setPayout] = useState(false);
+  const toast = useToast();
+  const cancel = async (id: string) => { if (!(await confirmAction(t("creator.cancelPayout"), t("creator.cancelPayoutConfirm"), t("common.confirm"), t("common.cancel")))) return; try { await api(`/creator/payouts/${id}/cancel`, { method: "POST", body: {} }); dash.reload(); } catch (x) { toast(errorText(x, t)); } };
   const w = (width - S(2) * 2 - S(1.5)) / 2;
   const d = dash.data;
   return (
@@ -94,7 +97,8 @@ export default function Creator() {
                     <Txt variant="label" style={{ color: p.status === "paid" ? C.success : p.status === "rejected" ? C.danger : C.muted }}>{PSTATUS.includes(p.status) ? t(`creator.pstatus.${p.status}`) : p.status}</Txt>
                   </Row>
                   <Txt variant="faint">{fmtDate(p.createdAt, locale)}</Txt>
-                  {p.status === "rejected" && p.rejectionReason && <Txt variant="faint" style={{ color: C.danger }}>{p.rejectionReason}</Txt>}
+                  {p.status === "requested" && <Button small kind="ghost" title={t("creator.cancelPayout")} onPress={() => cancel(p.id)} style={{ alignSelf: "flex-start" }} />}
+                  {p.status === "rejected" && p.reason && <Txt variant="faint" style={{ color: C.danger }}>{p.reason}</Txt>}
                 </View>
               ))}
             </Card>

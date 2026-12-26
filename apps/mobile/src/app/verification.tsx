@@ -9,6 +9,7 @@ import { errorText } from "../lib/errors";
 import { useAsync } from "../lib/useAsync";
 import { Button, Card, Chip, ErrorState, Field, Header, Loading, Notice, Row, Screen, Txt, Verified } from "../components/ui";
 import { BENEFIT_KEYS, loadVerificationTypes, purchaseKey, txt, typeOf, useVerificationTypes, type VerificationType } from "../lib/verification";
+import { PlansCard } from "../components/Plans";
 import { confirmAction } from "../lib/confirm";
 import { Icon } from "../components/Icon";
 import { C } from "../lib/theme";
@@ -57,6 +58,7 @@ export default function VerificationScreen() {
       <Header title={t("settings.verification")} onBack={() => router.back()} />
       <ScrollView contentContainerStyle={{ padding: S(2), gap: S(1.5), paddingBottom: S(6) }} keyboardShouldPersistTaps="handled">
         <Notice kind="info" text={t("settings.verificationNote")} />
+        {d && <PlansCard verified={!!d.current} onChanged={() => void s.reload()} />}
         {paid.map((p) => <PremiumCard key={p.key} type={p} current={s.data?.current ?? null} onDone={() => { void s.reload(); void loadVerificationTypes(true); }} />)}
         <SupportCard />
         {s.loading && !d ? <Loading /> : s.error && !d ? <ErrorState error={s.error} onRetry={s.reload} /> : d && <>

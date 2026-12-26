@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { NOTIF_PREFS } from "@whsto/i18n";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
+import { PlansCard } from "../components/Plans";
 import { api, upload } from "../lib/api";
 import { CountryCard, FeedScopeCard, GenderCard, type FeedScope } from "../components/Identity";
 import { useAuth } from "../lib/auth";
@@ -54,7 +55,10 @@ function StatusCard({ v, onSaved }: { v: S; onSaved: (x: Partial<S>) => void }) 
 
 export default function Settings() {
   const { t } = useI18n();
-  const [tab, setTab] = useState<"account" | "security" | "privacy" | "notifications" | "verification" | "danger">("account");
+  const TABS = ["account", "security", "privacy", "notifications", "verification", "danger"] as const;
+  const { tab: param } = useParams();
+  const [tab, setTab] = useState<(typeof TABS)[number]>(TABS.find((x) => x === param) ?? "account");
+  useEffect(() => { const x = TABS.find((k) => k === param); if (x) setTab(x); }, [param]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <main className="page">
       <div className="page-head"><h1 className="h2">{t("settings.title")}</h1></div>
@@ -114,8 +118,61 @@ function Account() {
       <Toggle label={t("settings.privateAccount")} checked={!!user?.isPrivate} onChange={setPrivate} />
       <button className="btn btn-ghost" style={{ justifySelf: "start" }} onClick={exportData}>{t("settings.exportData")}</button>
     </div>
+    <ContactCard />
     <GenderCard />
     <CountryCard />
+    </div>
+  );
+}
+
+/** تغيير البريد أو الهاتف: رمز تأكيد يُرسل إلى الوسيلة الجديدة */
+function ContactCard() {
+  const { t } = useI18n();
+  const { user, reload } = useAuth();
+  const toast = useToast();
+  const [kind, setKind] = useState<"email" | "phone" | null>(null);
+  const [value, setValue] = useState("");
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [sent, setSent] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const open = (k: "email" | "phone" | null) => { setKind(k); setValue(""); setPassword(""); setCode(""); setSent(false); setErr(null); };
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault(); if (!kind) return;
+    setErr(null); setBusy(true);
+    try {
+      if (!sent) { await api("/auth/contact/change", { body: { [kind]: value.trim(), password } }); setSent(true); }
+      else { await api("/auth/contact/confirm", { body: { [kind]: value.trim(), code } }); toast(t("acct.changed")); open(null); await reload(); }
+    } catch (x) { setErr(errorText(x, t)); } finally { setBusy(false); }
+  };
+  return (
+    <form className="card stack" onSubmit={submit} data-testid="contact-card">
+      <h2 className="h3" style={{ margin: 0 }}>{t("acct.contact")}</h2>
+      <div className="row wrap" style={{ gap: 8 }}>
+        <button type="button" className={`btn btn-sm ${kind === "email" ? "btn-primary" : "btn-ghost"}`} data-testid="contact-email" onClick={() => open(kind === "email" ? null : "email")}>{t("acct.changeEmail")}</button>
+        <button type="button" className={`btn btn-sm ${kind === "phone" ? "btn-primary" : "btn-ghost"}`} onClick={() => open(kind === "phone" ? null : "phone")}>{t("acct.changePhone")}</button>
+      </div>
+      {kind && <>
+        <Field label={t(kind === "email" ? "acct.newEmail" : "acct.newPhone")}><input className="input" dir="ltr" required disabled={sent} type={kind === "email" ? "email" : "tel"} placeholder={kind === "phone" ? "+213…" : undefined} value={value} onChange={(e) => setValue(e.target.value)} data-testid="contact-value" /></Field>
+        {user?.hasPassword && !sent && <Field label={t("settings.currentPassword")}><input className="input" type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} data-testid="contact-password" /></Field>}
+        {sent && <Field label={t("auth.code")} hint={t("acct.codeSent", { target: value.trim() })}><input className="input" dir="ltr" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} data-testid="contact-code" /></Field>}
+        {err && <div className="alert alert-error small">{err}</div>}
+        <button className="btn btn-primary" style={{ justifySelf: "start" }} disabled={busy || (sent && code.length !== 6)}>{busy ? t("common.loading") : t(sent ? "common.confirm" : "acct.sendCode")}</button>
+      </>}
+    </form>
+  );
+}
+
+function BlockedCard() {
+  const { t } = useI18n();
+  const toast = useToast();
+  const s = useAsync(() => api<{ items: Array<{ id: string; username: string; displayName: string; avatarUrl: string | null }> }>("/me/blocks"), []);
+  const unblock = async (id: string) => { try { await api(`/users/${id}/block`, { method: "DELETE" }); s.reload(); } catch (x) { toast(errorText(x, t)); } };
+  return (
+    <div className="card stack-1" data-testid="blocked-card">
+      <b>{t("acct.blocked")}</b>
+      <Async s={s}>{(d) => d.items.length === 0 ? <span className="small muted">{t("acct.noBlocked")}</span> : <>{d.items.map((u) => <div key={u.id} className="row between small setting-row"><span className="ellipsis">{u.displayName} <span className="faint" dir="ltr">@{u.username}</span></span><button type="button" className="btn btn-ghost btn-sm" onClick={() => unblock(u.id)}>{t("acct.unblock")}</button></div>)}</>}</Async>
     </div>
   );
 }
@@ -225,6 +282,7 @@ function Prefs({ section }: { section: "privacy" | "notifications" }) {
       </div>
     </div>
     <div className="card"><ChatLockSettings /></div>
+    <BlockedCard />
     </div>
   ) : (
     <div className="stack">
@@ -305,6 +363,7 @@ function Verification() {
   return (
     <div className="stack">
       <div className="alert alert-info">{t("settings.verificationNote")}</div>
+      {s.data && <PlansCard verified={!!s.data.current} />}
       {paid.map((p) => <PremiumCard key={p.key} type={p} current={s.data?.current ?? null} onDone={() => { s.reload(); void loadVerificationTypes(true); }} />)}
       <SupportCard />
       <Async s={s}>{(d) => <>

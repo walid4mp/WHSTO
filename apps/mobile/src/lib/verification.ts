@@ -9,7 +9,7 @@ export type I18nText = { ar?: string; en?: string; fr?: string };
 export type VerificationType = {
   key: string; name: I18nText; description: I18nText; requirements: I18nText; color: string; icon: string;
   benefits: { avatarFrame?: boolean; animatedAvatar?: boolean; backgroundKinds?: string[]; searchBoost?: boolean; reachBoost?: boolean; videoLinks?: boolean; liveExclusive?: boolean; prioritySupport?: boolean };
-  requestable: boolean; active: boolean; defaultMonths: number | null; priceCoins?: number | null; purchasable?: boolean;
+  requestable: boolean; active: boolean; defaultMonths: number | null; priceCoins?: number | null; purchasable?: boolean; priceCents?: number | null; trialDays?: number;
 };
 let types: VerificationType[] | null = null;
 let pending: Promise<VerificationType[]> | null = null;

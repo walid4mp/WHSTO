@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
 import { errorText } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
-import { fmtDate } from "../../lib/format";
+import { fmtDate, fmtMoney } from "../../lib/format";
 import { Async, Empty, Field, Modal, Verified, useAsync, useToast } from "../../components/ui";
 import { loadVerificationTypes, txt, type I18nText } from "../../lib/verification";
 import { Head, useReason, type Perm } from "./shared";
@@ -11,7 +11,7 @@ import { Head, useReason, type Perm } from "./shared";
 type AdminType = {
   key: string; name: I18nText; description: I18nText; requirements: I18nText; color: string; icon: string;
   benefits: { avatarFrame?: boolean; animatedAvatar?: boolean; backgroundKinds?: string[]; searchBoost?: boolean; reachBoost?: boolean; videoLinks?: boolean; liveExclusive?: boolean; prioritySupport?: boolean };
-  defaultMonths: number | null; priceCoins?: number | null; requestable: boolean; active: boolean; sortOrder: number; users: number;
+  defaultMonths: number | null; priceCoins?: number | null; priceCents?: number | null; trialDays?: number; requestable: boolean; active: boolean; sortOrder: number; users: number;
 };
 type TypesRes = { items: AdminType[]; icons: string[]; backgroundKinds: string[] };
 const LOCALES = ["ar", "en", "fr"] as const;
@@ -40,6 +40,7 @@ export function VerificationTypesAdmin({ can }: { can: (p: Perm) => boolean }) {
                   {x.benefits.animatedAvatar && <span className="badge">{t("verif.b.animatedAvatar")}</span>}
                   {(x.benefits.backgroundKinds ?? []).map((k) => <span key={k} className="badge">{t(`decor.kinds.${k}`)}</span>)}
                   {(["searchBoost", "reachBoost", "videoLinks", "liveExclusive", "prioritySupport"] as const).filter((b) => x.benefits[b]).map((b) => <span key={b} className="badge">{t(`verif.b.${b}`)}</span>)}
+                  {!!x.priceCents && <span className="badge badge-gold" data-testid={`vtype-usd-${x.key}`}>{t("plan.perMonth", { p: fmtMoney(x.priceCents, "USD", locale) })}{!!x.trialDays && ` · ${t("plan.trial", { n: x.trialDays })}`}</span>}
                   {!!x.priceCoins && <span className="badge badge-gold" data-testid={`vtype-price-${x.key}`}>{t("verif.buy.perMonth", { n: x.priceCoins })}</span>}
                   {!x.requestable && <span className="badge badge-purple">{t("verif.adminOnly")}</span>}
                   {!x.active && <span className="badge badge-danger">{t("verif.inactive")}</span>}
@@ -64,7 +65,7 @@ function TypeForm({ init, meta, onClose }: { init: AdminType | null; meta: Types
   const [f, setF] = useState(() => ({
     key: init?.key ?? "", name: { ar: "", en: "", fr: "", ...init?.name }, description: { ar: "", en: "", fr: "", ...init?.description }, requirements: { ar: "", en: "", fr: "", ...init?.requirements },
     color: init?.color ?? "#3B82F6", icon: init?.icon ?? "check", benefits: { avatarFrame: false, animatedAvatar: false, searchBoost: false, reachBoost: false, videoLinks: false, liveExclusive: false, prioritySupport: false, backgroundKinds: [] as string[], ...init?.benefits },
-    priceCoins: init?.priceCoins ?? null as number | null,
+    priceCoins: init?.priceCoins ?? null as number | null, usd: init?.priceCents ? String(init.priceCents / 100) : "", trialDays: init?.trialDays ?? 0,
     defaultMonths: init?.defaultMonths ?? null as number | null, requestable: init?.requestable ?? true, active: init?.active ?? true, sortOrder: init?.sortOrder ?? 100,
   }));
   const [busy, setBusy] = useState(false);
@@ -72,7 +73,7 @@ function TypeForm({ init, meta, onClose }: { init: AdminType | null; meta: Types
   const save = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true);
     const clean = (o: I18nText) => Object.fromEntries(Object.entries(o).filter(([, v]) => v && v.trim()));
-    const body = { name: clean(f.name), description: clean(f.description), requirements: clean(f.requirements), color: f.color, icon: f.icon, benefits: f.benefits, defaultMonths: f.defaultMonths, priceCoins: f.priceCoins, requestable: f.requestable, active: f.active, sortOrder: f.sortOrder };
+    const body = { name: clean(f.name), description: clean(f.description), requirements: clean(f.requirements), color: f.color, icon: f.icon, benefits: f.benefits, defaultMonths: f.defaultMonths, priceCoins: f.priceCoins, priceCents: f.usd ? Math.round(Number(f.usd) * 100) : null, trialDays: f.trialDays, requestable: f.requestable, active: f.active, sortOrder: f.sortOrder };
     try {
       if (init) await api(`/admin/verification-types/${init.key}`, { method: "PATCH", body });
       else await api("/admin/verification-types", { body: { ...body, key: f.key.trim() } });
@@ -93,6 +94,8 @@ function TypeForm({ init, meta, onClose }: { init: AdminType | null; meta: Types
           <Field label={t("verif.f.color")}><input type="color" value={f.color} onChange={(e) => setF({ ...f, color: e.target.value })} data-testid="vtype-color" /></Field>
           <Field label={t("verif.f.icon")}><select className="input" value={f.icon} onChange={(e) => setF({ ...f, icon: e.target.value })} data-testid="vtype-icon">{meta.icons.map((i) => <option key={i} value={i}>{t(`verif.icon.${i}`)}</option>)}</select></Field>
           <Field label={t("verif.f.defaultMonths")} hint={t("verif.emptyPermanent")}><input className="input" type="number" min={1} max={60} value={f.defaultMonths ?? ""} onChange={(e) => setF({ ...f, defaultMonths: e.target.value ? Number(e.target.value) : null })} /></Field>
+          <Field label={t("verif.f.priceCents")} hint={t("verif.priceCentsHint")}><input className="input" dir="ltr" type="number" min={0.99} max={1000} step={0.01} data-testid="vtype-usd" value={f.usd} onChange={(e) => setF({ ...f, usd: e.target.value })} /></Field>
+          <Field label={t("verif.f.trialDays")}><input className="input" type="number" min={0} max={30} data-testid="vtype-trial" value={f.trialDays} onChange={(e) => setF({ ...f, trialDays: Number(e.target.value) || 0 })} /></Field>
           <Field label={t("verif.f.priceCoins")} hint={t("verif.priceHint")}><input className="input" type="number" min={1} max={1000000} data-testid="vtype-price" value={f.priceCoins ?? ""} onChange={(e) => setF({ ...f, priceCoins: e.target.value ? Number(e.target.value) : null })} /></Field>
         </div>
         <b className="small">{t("verif.f.benefits")}</b>

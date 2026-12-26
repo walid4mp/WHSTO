@@ -47,6 +47,10 @@ const LABELS: Record<string, Record<Loc, string>> = {
   game_invite: L("دعاك إلى مباراة", "challenged you to a game", "vous a défié à un jeu"),
   recharge: L("تمت إضافة الرصيد إلى محفظتك", "Coins were added to your wallet", "Des pièces ont été ajoutées à votre portefeuille"),
   verification: L("تحديث على طلب التوثيق", "Update on your verification request", "Mise à jour de votre demande de vérification"),
+  friend_suggestion: L("قد تعرفه — اضغط لعرض ملفه", "is someone you may know", "est peut-être une connaissance"),
+  contact_joined: L("من جهات اتصالك انضم إلى WHSTO", "from your contacts joined WHSTO", "de vos contacts a rejoint WHSTO"),
+  payout: L("تحديث على طلب السحب", "Update on your payout request", "Mise à jour de votre demande de retrait"),
+  support_reply: L("ردّ فريق الدعم على طلبك", "Support replied to your request", "Le support a répondu à votre demande"),
   security: L("تنبيه أمني على حسابك", "Security alert on your account", "Alerte de sécurité sur votre compte"),
   test: L("إشعار تجريبي: الإشعارات تعمل على هذا الجهاز", "Test notification: push works on this device", "Notification de test : les notifications fonctionnent sur cet appareil"),
   other: L("لديك إشعار جديد", "You have a new notification", "Vous avez une nouvelle notification"),
@@ -64,7 +68,7 @@ export function androidChannel(type: string): "calls" | "messages" | "social" | 
   if (type === "call_incoming") return "calls";
   if (type === "message" || type === "story_reply" || type === "call_missed") return "messages";
   if (["follow", "follow_request", "like", "comment_like", "repost", "comment", "reply", "mention", "friend_request", "friend_accept", "gift_received", "story_reaction",
-    "relationship", "live_started", "live_invite", "live_guest_invite", "live_battle", "room_invite", "game_invite"].includes(type)) return "social";
+    "relationship", "live_started", "live_invite", "live_guest_invite", "live_battle", "room_invite", "game_invite", "friend_suggestion", "contact_joined"].includes(type)) return "social";
   return "default";
 }
 
@@ -73,24 +77,25 @@ type PushInput = { id?: string; type: string; actorId?: string | null; entityTyp
  * رسالة FCM لجهاز Android. tag يجمع إشعارات المحادثة الواحدة/المكالمة الواحدة في إشعار واحد يُستبدل
  * بدل تكديس نسخ مكررة، وTTL قصير للمكالمة (لا معنى لرنين يصل بعد دقائق).
  */
-export function buildAndroidMessage(token: string, n: PushInput, content: { title: string; body: string }, data: Record<string, string>): Message {
+export function buildAndroidMessage(token: string, n: PushInput, content: { title: string; body: string }, data: Record<string, string>, callChannel?: string | null): Message {
   const call = n.type === "call_incoming";
-  const tag = call ? `call:${n.entityId}` : n.type === "message" && n.entityId ? `conv:${n.entityId}` : n.id ? `n:${n.id}` : undefined;
+  // المكالمة الفائتة تستبدل إشعار الرنين نفسه فيتوقف الصوت فور إلغاء المكالمة
+  const tag = call || (n.type === "call_missed" && n.entityId) ? `call:${n.entityId}` : n.type === "message" && n.entityId ? `conv:${n.entityId}` : n.id ? `n:${n.id}` : undefined;
   return {
     token, notification: content, data,
     android: {
       priority: "high",
       ttl: call ? 30_000 : 2 * 86400_000,
       ...(tag ? { collapseKey: tag.slice(0, 64) } : {}),
-      notification: { channelId: androidChannel(n.type), color: "#7652D6", sound: "default", defaultVibrateTimings: true, visibility: "private", ...(tag ? { tag } : {}) },
+      notification: { channelId: call && callChannel ? callChannel : androidChannel(n.type), color: "#7652D6", sound: call && callChannel ? "call_ring" : "default", defaultVibrateTimings: true, visibility: "private", ...(tag ? { tag } : {}) },
     },
   };
 }
 
 /** نفس محتوى رسالة FCM لكن بصيغة Expo Push (القناة، الأولوية، ومدة الصلاحية بالثواني) */
-export function buildExpoMessage(token: string, n: PushInput, content: { title: string; body: string }, data: Record<string, string>): ExpoMessage {
+export function buildExpoMessage(token: string, n: PushInput, content: { title: string; body: string }, data: Record<string, string>, callChannel?: string | null): ExpoMessage {
   const call = n.type === "call_incoming";
-  return { to: token, title: content.title, body: content.body, data, sound: "default", priority: "high", channelId: androidChannel(n.type), ttl: call ? 30 : 2 * 86400 };
+  return { to: token, title: content.title, body: content.body, data, sound: "default", priority: "high", channelId: call && callChannel ? callChannel : androidChannel(n.type), ttl: call ? 30 : 2 * 86400 };
 }
 
 /** أخطاء تعني أن الرمز نفسه لم يعد صالحاً (التطبيق أُزيل أو الرمز تغيّر) — عندها يُحذف */
@@ -150,7 +155,7 @@ export async function sendPush(userId: string, n: PushInput, opts: { fetchImpl?:
   // ── Expo Push Token (أي منصة) ──
   const expo = all.filter((t) => isExpoToken(t.token));
   if (expo.length) {
-    const r: ExpoResult[] = await sendExpo(expo.map((t) => ({ tokenId: t.id, msg: buildExpoMessage(t.token, n, content, data) })), opts);
+    const r: ExpoResult[] = await sendExpo(expo.map((t) => ({ tokenId: t.id, msg: buildExpoMessage(t.token, n, content, data, t.callChannel) })), opts);
     r.forEach((x) => report.push({ ...x, via: "expo" }));
   }
   const tokens = all.filter((t) => !isExpoToken(t.token));
@@ -160,7 +165,7 @@ export async function sendPush(userId: string, n: PushInput, opts: { fetchImpl?:
   const fcm = android.length ? messaging() : null;
   if (android.length && !fcm) android.forEach((t) => report.push({ tokenId: t.id, via: "fcm", ok: false, error: "fcm_not_configured" }));
   if (fcm) {
-    const res = await fcm.sendEach(android.map((t) => buildAndroidMessage(t.token, n, content, data)));
+    const res = await fcm.sendEach(android.map((t) => buildAndroidMessage(t.token, n, content, data, t.callChannel)));
     res.responses.forEach((r, i) => {
       report.push({ tokenId: android[i].id, via: "fcm", ok: r.success, ...(r.success ? {} : { error: r.error?.code ?? "unknown" }) });
       if (r.success) return;

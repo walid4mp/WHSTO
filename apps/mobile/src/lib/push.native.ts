@@ -21,16 +21,21 @@ Notifications.setNotificationHandler({
   // المكالمة الواردة والتطبيق مفتوح: شاشة الرنين داخل التطبيق تكفي، ويبقى صوت الإشعار
   handleNotification: async (n) => {
     const call = n.request.content.data?.type === "call_incoming";
-    return { shouldShowBanner: !call, shouldShowList: !call, shouldPlaySound: true, shouldSetBadge: false };
+    return { shouldShowBanner: !call, shouldShowList: !call, shouldPlaySound: !call, shouldSetBadge: false };
   },
 });
 
 const K = "whsto.pushToken";
+/**
+ * قناة المكالمات بنغمة رنين كاملة (28 ثانية). المعرّف جديد لأن Android يثبّت صوت القناة عند إنشائها أول مرة،
+ * والخادم يستخدمها فقط للأجهزة التي أعلنت وجودها عند التسجيل (الإصدارات القديمة تبقى على calls).
+ */
+const CALL_CHANNEL = "calls_ring";
 /** الرمز المسجّل في الخادم خلال هذه الجلسة: لا نعيد إرساله إن لم يتغير */
 let registered: string | null = null;
 async function register(token: string) {
   if (registered === token) return;
-  await api("/me/push-tokens", { body: { token, platform: Platform.OS === "ios" ? "ios" : "android" } });
+  await api("/me/push-tokens", { body: { token, platform: Platform.OS === "ios" ? "ios" : "android", ...(Platform.OS === "android" ? { callChannel: CALL_CHANNEL } : {}) } });
   registered = token;
   const old = await store.get(K);
   if (old && old !== token) await api("/me/push-tokens", { method: "DELETE", body: { token: old } }).catch(() => {});
@@ -99,8 +104,9 @@ function openResponse(r: Notifications.NotificationResponse) {
 async function ensureChannels(name: (k: string) => string) {
   if (Platform.OS !== "android") return;
   const N = Notifications;
-  await N.setNotificationChannelAsync("calls", {
-    name: name("calls"), importance: N.AndroidImportance.MAX, sound: "default", enableVibrate: true, vibrationPattern: [0, 600, 400, 600, 400, 600],
+  await N.deleteNotificationChannelAsync("calls").catch(() => {});
+  await N.setNotificationChannelAsync(CALL_CHANNEL, {
+    name: name("calls"), importance: N.AndroidImportance.MAX, sound: "call_ring.mp3", enableVibrate: true, vibrationPattern: [0, 600, 400, 600, 400, 600],
     lockscreenVisibility: N.AndroidNotificationVisibility.PUBLIC, lightColor: "#7652D6",
     audioAttributes: { usage: N.AndroidAudioUsage.NOTIFICATION_RINGTONE, contentType: N.AndroidAudioContentType.SONIFICATION },
   });

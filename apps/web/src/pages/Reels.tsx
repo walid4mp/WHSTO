@@ -8,6 +8,7 @@ import { errorText } from "../lib/errors";
 import { fmtNum } from "../lib/format";
 import { isReduced } from "../lib/motion";
 import Composer from "../components/Composer";
+import GiftPicker from "../components/Gifts";
 import { RichText, type Post } from "../components/Post";
 import { usePostMenu } from "../components/PostMenu";
 import { Avatar, Empty, ErrorState, Modal, Spinner, Verified, useToast } from "../components/ui";
@@ -78,6 +79,7 @@ const Reel = memo(function Reel({ post, index, active, near, muted, visible, onT
   const mine = !!user && user.id === a.id;
   const [paused, setPaused] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [gifting, setGifting] = useState(false);
   const [burst, setBurst] = useState(0);
   const [hearts, setHearts] = useState<number[]>([]);
   const [pops, setPops] = useState<Record<string, { k: number; on: boolean }>>({});
@@ -231,11 +233,13 @@ const Reel = memo(function Reel({ post, index, active, near, muted, visible, onT
             {side("share", "share", t("common.share"), menu.openShare, { count: post.counts?.shares ?? 0, popup: "dialog" })}
             {side("repost", "repost", t("feed.repost"), repost, { count: post.counts?.reposts, on: !!post.viewer?.reposted, tone: "green" })}
             {side("save", "bookmark", t("feed.save"), save, { on: !!post.viewer?.bookmarked, fill: !!post.viewer?.bookmarked, tone: "gold" })}
+            {user && !mine && a.id && post.giftable && side("gift", "gift", t("gifts.send"), () => setGifting(true), { tone: "gold", popup: "dialog" })}
             {user && side("more", "more", t("postMenu.options"), menu.openMenu, { popup: "menu" })}
           </div>
         </div>
       </div>
       {menu.node}
+      {gifting && a.id && <GiftPicker receiverId={a.id} receiverName={a.displayName} postId={realId} onClose={() => setGifting(false)} />}
       {stickers.sheet}
     </section>
   );

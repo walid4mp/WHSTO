@@ -9,6 +9,7 @@ import { Avatar, Loading } from "./ui";
 import { CallProvider } from "./Calls";
 import { FxProvider } from "./motion";
 import { loadTonePrefs, playMessageTone, type MessageTone } from "../lib/tones";
+import { TrialPrompt } from "./Plans";
 import { AvatarOpenHost } from "./stories/AvatarOpenHost";
 import { pub } from "../lib/base";
 
@@ -85,6 +86,7 @@ export default function Layout() {
         </header>
         <Suspense fallback={<main className="page"><Loading lines={2} /></main>}><Outlet /></Suspense>
         <AvatarOpenHost />
+        <TrialPrompt />
         <nav className="bottomnav" aria-label="mobile">
           {[["/home", "home", t("nav.home")], ["/explore", "search", t("nav.explore")], ["/reels", "reels", t("nav.reels")], ["/messages", "chat", t("nav.messages")]].map(([to, icon, label]) => (
             <NavLink key={icon} to={to} className={({ isActive }) => (isActive ? "active" : "")} aria-label={label} data-testid={`bottomnav-${icon}`} onClick={() => setMore(false)}>

@@ -229,7 +229,7 @@ describe("إعدادات انتشار المحتوى", () => {
 
 describe("استوديو المبدعين", () => {
   const RULES_OPEN = {
-    autoApprove: false, minFollowers: { enabled: false, value: 0 }, minViews: { enabled: false, value: 0 }, minAccountAgeDays: { enabled: false, value: 0 },
+    autoApprove: false, minFollowers: { enabled: false, value: 0 }, minViews: { enabled: false, value: 0 }, minMonthlyViews: { enabled: false, value: 0 }, minAccountAgeDays: { enabled: false, value: 0 },
     minPosts: { enabled: false, value: 0 }, minRecentPosts: { enabled: false, value: 0 }, verifiedContact: { enabled: true }, goodStanding: { enabled: true },
     countries: { enabled: false, value: [] }, extra: { enabled: false, text: "" },
   };

@@ -7,6 +7,7 @@ import { errorText } from "../lib/errors";
 import { timeAgo } from "../lib/format";
 import { PostCard, RichText, type Mention, type Post } from "../components/Post";
 import { Async, Empty, UserLine, useAsync, useToast } from "../components/ui";
+import GiftPicker from "../components/Gifts";
 import { MentionInput } from "../components/MentionInput";
 import { Icon } from "../components/Icon";
 
@@ -64,6 +65,9 @@ export default function PostPage() {
       setReplies((x) => { const old = more ? x[c.id]?.items ?? [] : []; return { ...x, [c.id]: { items: [...old, ...r.items.filter((i) => !old.some((o) => o.id === i.id))], next: r.nextCursor, loading: false } }; });
     } catch (e) { setReplies((x) => { const n = { ...x }; delete n[c.id]; return n; }); toast(errorText(e, t)); }
   };
+  // صندوق الهدايا داخل التعليقات: لصاحب المنشور إذا كان مبدعاً
+  const [gifting, setGifting] = useState(false);
+  const pp = post.data?.post, giftTo = user && pp?.giftable && pp.author?.id && pp.author.id !== user.id ? pp.author : null;
   const send = async () => {
     if (!body.trim() || busy) return;
     setBusy(true);
@@ -185,9 +189,11 @@ export default function PostPage() {
         {replyTo && <div className="row between small muted" style={{ marginBottom: 8 }}>{t("feed.replyingTo", { name: replyTo.author.displayName })}<button className="btn btn-sm" onClick={() => { setReplyTo(null); setBody(""); }}>{t("common.cancel")}</button></div>}
         <div className="row" style={{ alignItems: "flex-end" }}>
           <MentionInput testId="comment-input" value={body} onChange={setBody} onSubmit={send} placeholder={t("feed.writeComment")} autoFocus={!!replyTo} />
+          {giftTo && <button type="button" className="icon-btn" data-testid="comment-gift" aria-label={t("gifts.send")} title={t("gifts.send")} onClick={() => setGifting(true)}><Icon name="gift" /></button>}
           <button className="btn btn-primary" data-testid="comment-send" disabled={!body.trim() || busy} onClick={send}>{t("common.send")}</button>
         </div>
       </div>}
+      {gifting && giftTo && <GiftPicker receiverId={giftTo.id} receiverName={giftTo.displayName} postId={id} onClose={() => setGifting(false)} />}
       {page.pinned && <div style={{ marginBottom: 12 }}>{renderComment(page.pinned, true)}</div>}
       {page.loading && !page.items.length ? <div className="muted">{t("common.loading")}</div>
         : page.error ? <div className="alert">{errorText(page.error, t)} <button className="btn btn-sm" onClick={() => load(null)}>{t("common.retry")}</button></div>
