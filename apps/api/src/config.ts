@@ -7,6 +7,8 @@ const schema = z.object({
   HOST: z.string().default("0.0.0.0"),
   // على Render يُضبط RENDER_EXTERNAL_URL تلقائياً، فتكون روابط الوسائط صحيحة دون إعداد يدوي
   PUBLIC_API_URL: z.string().default(process.env.RENDER_EXTERNAL_URL ?? "http://localhost:4000"),
+  /** عناوين الوسطاء الموثوقين (CIDR مفصولة بفواصل). الافتراضي: الشبكات الداخلية وCloudflare. لا تضبطه دون سبب */
+  TRUSTED_PROXIES: z.string().optional(),
   WEB_ORIGINS: z.string().default("http://localhost:5173,http://localhost:5174,http://localhost:5175"),
   DATABASE_URL: z.string().default("postgres://whsto:whsto_dev@localhost:5432/whsto"),
   REDIS_URL: z.string().optional(),

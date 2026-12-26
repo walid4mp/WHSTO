@@ -8,13 +8,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Redis } from "ioredis";
 import { config } from "./config.js";
+import { TRUSTED_PROXIES } from "./lib/trusted-proxies.js";
 import { AppError } from "./lib/errors.js";
 import { modules } from "./modules/index.js";
 
 export async function buildApp(opts: { logger?: boolean } = {}): Promise<FastifyInstance> {
   const app = Fastify({
     logger: opts.logger ?? (config.NODE_ENV === "development" ? { transport: { target: "pino-pretty" } } : config.NODE_ENV === "production"),
-    trustProxy: true,
+    trustProxy: TRUSTED_PROXIES,
     bodyLimit: 2 * 1024 * 1024,
   });
   await app.register(helmet, { crossOriginResourcePolicy: { policy: "cross-origin" } });

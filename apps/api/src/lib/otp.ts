@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull, ne, sql, desc } from "drizzle-orm";
+import { and, eq, gt, isNull, lt, ne, sql, desc } from "drizzle-orm";
 import { db, schema, type DBOrTx } from "../db/index.js";
 import { randomCode, sha256, safeEqual } from "./crypto.js";
 import { AppError, badRequest, tooMany } from "./errors.js";
@@ -74,11 +74,13 @@ export async function consumeOtp(targetRaw: string, purpose: Purpose, code: stri
     .where(and(eq(schema.otpCodes.target, target), eq(schema.otpCodes.purpose, purpose), isNull(schema.otpCodes.consumedAt)))
     .orderBy(desc(schema.otpCodes.createdAt)).limit(1);
   if (!row || row.expiresAt < new Date()) throw badRequest("otp_expired");
-  if (row.attempts >= MAX_ATTEMPTS) throw tooMany("otp_too_many_attempts");
-  if (!safeEqual(row.codeHash, sha256(`${target}:${code}`))) {
-    await db.update(schema.otpCodes).set({ attempts: row.attempts + 1 }).where(eq(schema.otpCodes.id, row.id));
-    throw badRequest("otp_invalid");
-  }
-  await db.update(schema.otpCodes).set({ consumedAt: new Date() }).where(eq(schema.otpCodes.id, row.id));
+  const C = schema.otpCodes;
+  // تُحجز المحاولة في القاعدة قبل المقارنة: الطلبات المتزامنة لا تتجاوز الحد
+  const reserved = await db.update(C).set({ attempts: sql`${C.attempts} + 1` })
+    .where(and(eq(C.id, row.id), isNull(C.consumedAt), lt(C.attempts, MAX_ATTEMPTS))).returning({ id: C.id });
+  if (!reserved.length) throw tooMany("otp_too_many_attempts");
+  if (!safeEqual(row.codeHash, sha256(`${target}:${code}`))) throw badRequest("otp_invalid");
+  const used = await db.update(C).set({ consumedAt: new Date() }).where(and(eq(C.id, row.id), isNull(C.consumedAt))).returning({ id: C.id });
+  if (!used.length) throw badRequest("otp_expired"); // استُخدم الرمز نفسه في طلب متزامن
   return row;
 }
