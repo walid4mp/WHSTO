@@ -11,6 +11,8 @@ const schema = z.object({
   TRUSTED_PROXIES: z.string().optional(),
   /** WHSTO STORE: معطّل افتراضياً. يحتاج أيضاً تشغيل store:migrate up يدوياً */
   STORE_ENABLED: z.enum(["true", "false"]).default("false"),
+  /** عنوان موقع المتجر كما يفتحه الناس: لروابط المعاينة وخريطة الموقع */
+  STORE_WEB_URL: z.url().default("https://store.whsto.com"),
   WEB_ORIGINS: z.string().default("http://localhost:5173,http://localhost:5174,http://localhost:5175"),
   DATABASE_URL: z.string().default("postgres://whsto:whsto_dev@localhost:5432/whsto"),
   REDIS_URL: z.string().optional(),

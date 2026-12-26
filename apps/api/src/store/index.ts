@@ -7,6 +7,7 @@ import { pendingMigrations } from "./migrate.js";
 import { enterStore } from "./context.js";
 import * as T from "./schema.js";
 import publicRoutes from "./routes/public.js";
+import previewRoutes from "./routes/preview.js";
 import shopperRoutes from "./routes/shopper.js";
 import merchantRoutes from "./routes/merchant.js";
 import catalogRoutes from "./routes/catalog.js";
@@ -51,5 +52,5 @@ export async function storeModule(app: FastifyInstance) {
       }
     },
   });
-  for (const r of [publicRoutes, shopperRoutes, merchantRoutes, catalogRoutes, orderRoutes, adminRoutes]) await app.register(r);
+  for (const r of [publicRoutes, previewRoutes, shopperRoutes, merchantRoutes, catalogRoutes, orderRoutes, adminRoutes]) await app.register(r);
 }
