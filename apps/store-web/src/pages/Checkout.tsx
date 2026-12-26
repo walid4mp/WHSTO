@@ -17,9 +17,9 @@ export default function Checkout() {
 function Steps({ list, reload }: { list: Address[]; reload(): Promise<void> }) {
   const { t, lang } = useT(), nav = useNavigate(), toast = useToast(), { setCount } = useCart();
   const [addressId, setAddress] = useState(list[0].id), [adding, setAdding] = useState(false), [rate, setRate] = useState<Record<string, string>>({}), [note, setNote] = useState<Record<string, string>>({});
-  const a = list.find((x) => x.id === addressId) ?? list[0], l = useLoad(`co${a.country}`, () => store.call(E.cart, { query: { country: a.country } }));
+  const a = list.find((x) => x.id === addressId) ?? list[0], l = useLoad(`co${a.country}${a.commune}${a.id}`, () => store.call(E.cart, { query: { country: a.country, commune: a.commune ?? undefined } }));
   const key = useRef(crypto.randomUUID()); // لكل شراء: إعادة المحاولة بعد انقطاع لا تكرر الطلب
-  const stores = l.data?.cart.stores.map((s) => { const r = s.rates?.find((x) => x.id === rate[s.store.id]) ?? s.rates?.[0]; return { ...s, rate: r, ok: !!r && s.items.every((i) => i.state === "ok") }; }) ?? [];
+  const stores = l.data?.cart.stores.map((s) => { const r = s.rates?.find((x) => x.id === rate[s.store.id]) ?? s.rates?.find((x) => x.kind !== "pickup") ?? s.rates?.[0]; return { ...s, rate: r, ok: !!r && s.items.every((i) => i.state === "ok") }; }) ?? [];
   const ready = stores.filter((s) => s.ok), sums = new Map<string, number>();
   for (const s of ready) sums.set(s.subtotal.currency, (sums.get(s.subtotal.currency) ?? 0) + s.subtotal.amount + s.rate!.price.amount);
   const go = useAction(async () => {
@@ -31,13 +31,13 @@ function Steps({ list, reload }: { list: Address[]; reload(): Promise<void> }) {
   });
   return <form className="checkout" onSubmit={onSubmit(go.run)}>
     <h2>{t("checkout.address")}</h2>
-    <fieldset className="choices"><legend className="sr">{t("checkout.address")}</legend>{list.map((x) => <label key={x.id}><input type="radio" name="address" checked={x.id === a.id} onChange={() => setAddress(x.id)} /><span><b>{x.label ?? x.recipient}</b><small>{join([x.label && x.recipient, x.line1, x.city, countryName(x.country, lang)], lang)}</small></span></label>)}</fieldset>
+    <fieldset className="choices"><legend className="sr">{t("checkout.address")}</legend>{list.map((x) => <label key={x.id}><input type="radio" name="address" checked={x.id === a.id} onChange={() => setAddress(x.id)} /><span><b>{x.label ?? x.recipient}</b><small>{join([x.label && x.recipient, x.line1, x.city, x.region, x.country !== "DZ" && countryName(x.country, lang)], lang)}</small></span></label>)}</fieldset>
     <button type="button" className="link" onClick={() => setAdding(true)}>{t("account.add_address")}</button>
     <Load of={l}>{() => stores.length ? <>{stores.map((s) => <section key={s.store.id} className="parcel"><h2>{s.store.name}</h2>
       <ul className="brief">{s.items.map((i) => <li key={i.variantId} className={i.state === "ok" ? "" : "out"}><span>{join([pick(i.title, lang), options(i.options)], lang)} <bdi dir="ltr">× {i.qty}</bdi></span><span>{i.state === "ok" ? formatMoney({ ...i.price, amount: i.price.amount * i.qty }, lang) : i.state === "gone" ? t("cart.gone") : t("cart.short", { n: i.available ?? 0 })}</span></li>)}</ul>
       {s.items.some((i) => i.state !== "ok") ? <p className="note bad">{t("checkout.skipped_changed")} <Link to="/cart">{t("cart.view")}</Link></p>
-        : !s.rate ? <p className="note bad">{t("checkout.no_rate", { store: s.store.name, country: countryName(a.country, lang) })}</p>
-        : <><fieldset className="choices"><legend>{t("checkout.delivery")}</legend>{s.rates!.map((r) => <label key={r.id}><input type="radio" name={s.store.id} checked={r.id === s.rate!.id} onChange={() => setRate({ ...rate, [s.store.id]: r.id })} /><span><b>{r.name}</b>{days(t, r) && <small>{days(t, r)}</small>}</span><span>{r.price.amount ? formatMoney(r.price, lang) : t("cart.free")}</span></label>)}</fieldset>
+        : !s.rate ? <p className="note bad">{t("checkout.no_rate", { store: s.store.name, country: a.commune ? a.city : countryName(a.country, lang) })}</p>
+        : <><fieldset className="choices"><legend>{t("checkout.delivery")}</legend>{s.rates!.map((r) => <label key={r.id}><input type="radio" name={s.store.id} checked={r.id === s.rate!.id} onChange={() => setRate({ ...rate, [s.store.id]: r.id })} /><span><b>{r.name}</b><small>{join([r.name !== t(`ship.kind.${r.kind}`) && t(`ship.kind.${r.kind}`), days(t, r)], lang)}</small></span><span>{r.price.amount ? formatMoney(r.price, lang) : t("cart.free")}</span></label>)}</fieldset>
           <Input label={t("checkout.note")} optional maxLength={500} value={note[s.store.id] ?? ""} onText={(v) => setNote({ ...note, [s.store.id]: v })} />
           <dl className="sums"><dt>{t("cart.total")}</dt><dd><b>{formatMoney({ ...s.subtotal, amount: s.subtotal.amount + s.rate.price.amount }, lang)}</b></dd></dl></>}</section>)}
       <h2>{t("order.payment")}</h2><p>{t("checkout.cod")}</p>

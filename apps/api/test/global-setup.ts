@@ -6,7 +6,7 @@ export default async function () {
   if (!/test/.test(new URL(url).pathname)) throw new Error("TEST_DATABASE_URL must point to a database whose name contains \"test\"");
   const c = new pg.Client(poolOptions(directUrl(url)));
   await c.connect();
-  await c.query("DROP SCHEMA IF EXISTS public CASCADE; DROP SCHEMA IF EXISTS drizzle CASCADE; CREATE SCHEMA public;");
+  await c.query("DROP SCHEMA IF EXISTS store CASCADE; DROP SCHEMA IF EXISTS public CASCADE; DROP SCHEMA IF EXISTS drizzle CASCADE; CREATE SCHEMA public;");
   await c.end();
   process.env.DATABASE_URL = url;
   process.env.NODE_ENV = "test";

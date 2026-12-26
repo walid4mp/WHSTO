@@ -1,8 +1,10 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type pg from "pg";
+import pg from "pg";
+import { config } from "../config.js";
 import { pool } from "../db/index.js";
+import { directUrl, poolOptions } from "../db/url.js";
 import { STORE_ROLE } from "./context.js";
 import { sha256 } from "../lib/crypto.js";
 
@@ -17,16 +19,19 @@ const files = async () => Promise.all((await fs.readdir(DIR)).filter((f) => f.en
   const id = f.slice(0, -".up.sql".length), up = await fs.readFile(path.join(DIR, f), "utf8");
   return { id, up, down: await fs.readFile(path.join(DIR, `${id}.down.sql`), "utf8"), checksum: sha256(up) };
 }));
-async function applied(c: pg.PoolClient) {
+async function applied(c: pg.ClientBase) {
   if (!(await c.query("SELECT to_regclass('public.__store_migrations') AS t")).rows[0].t) return [];
   return (await c.query<{ id: string; checksum: string }>("SELECT id, checksum FROM public.__store_migrations ORDER BY id")).rows;
 }
-async function locked<T>(fn: (c: pg.PoolClient) => Promise<T>) {
-  const c = await pool.connect();
+/** اتصال مباشر واحد كهجرات SOCIAL، لا عبر المجمّع: PgBouncer يرفض إعدادات الاتصال مثل lock_timeout */
+async function locked<T>(fn: (c: pg.ClientBase) => Promise<T>) {
+  const c = new pg.Client(poolOptions(config.DATABASE_URL_DIRECT ?? directUrl(config.DATABASE_URL)));
+  c.on("error", () => {});
   try {
+    await c.connect();
     await c.query("BEGIN"); await c.query("SELECT pg_advisory_xact_lock($1)", [LOCK]);
     const r = await fn(c); await c.query("COMMIT"); return r;
-  } catch (e) { await c.query("ROLLBACK").catch(() => {}); throw e; } finally { c.release(); }
+  } catch (e) { await c.query("ROLLBACK").catch(() => {}); throw e; } finally { await c.end().catch(() => {}); }
 }
 
 export const migrateUp = () => locked(async (c) => {
@@ -45,7 +50,7 @@ export const migrateUp = () => locked(async (c) => {
 });
 
 /** دور بلا تسجيل دخول يخضع للعزل، يُنشأ فقط إن كان دور الاتصال يتجاوز RLS (مثل دور Neon الافتراضي) */
-async function grantStoreRole(c: pg.PoolClient) {
+async function grantStoreRole(c: pg.ClientBase) {
   if (!(await c.query("SELECT 1 FROM pg_roles WHERE rolname = current_user AND (rolsuper OR rolbypassrls)")).rowCount) return;
   await c.query(`DO $$ BEGIN CREATE ROLE ${STORE_ROLE} NOLOGIN NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$`);
   if (!(await c.query("SELECT 1 FROM pg_roles WHERE rolname = $1 AND NOT rolsuper AND NOT rolbypassrls", [STORE_ROLE])).rowCount) throw new Error(`الدور ${STORE_ROLE} موجود لكنه يتجاوز العزل`);

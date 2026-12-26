@@ -1,11 +1,11 @@
 import { randomInt } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
-import { can, customerCanCancel, endpoints as E, MAX_CART_LINES, MAX_QTY, ORDER_NEXT, type Cart, type Order, type OrderStatus } from "@whsto/store-api";
+import { can, customerCanCancel, endpoints as E, MAX_CART_LINES, MAX_QTY, ORDER_NEXT, ratesFor, type Cart, type Order, type OrderStatus, type RateKind } from "@whsto/store-api";
 import { schema, type Tx } from "../../db/index.js";
 import { badRequest, conflict, forbidden, notFound } from "../../lib/errors.js";
 import { enterStore, leaveStore, log, notifyStoreUser, withStore, withUser, type Scope, type StoreScope } from "../context.js";
-import { assertClean, assertCountry, before, imageUrl, matches, normalize, paged, pgCode, route } from "../lib.js";
+import { assertClean, assertCountry, before, cleanZones, destination, imageUrl, matches, normalize, paged, pgCode, publicRate, route } from "../lib.js";
 import * as T from "../schema.js";
 import { customer } from "./shopper.js";
 
@@ -17,8 +17,6 @@ const newNumber = () => `WS-${Array.from({ length: 8 }, () => ALPHABET[randomInt
 const cartCount = async (tx: Tx, userId: string) => (await tx.select({ n: count() }).from(K).where(eq(K.userId, userId)))[0].n;
 
 // ── السلة ──
-/** طرق متجر تصل إلى دولة: ما خُصّ بها يفوز على الطرق العامة */
-const ratesFor = (rows: Rate[], country: string) => { const own = rows.filter((r) => r.countries.includes(country)); return own.length ? own : rows.filter((r) => !r.countries.length); };
 const ratePrice = (r: Rate, subtotal: number) => (r.freeOverMinor !== null && subtotal >= r.freeOverMinor ? 0 : r.priceMinor);
 /** أصناف السلة من متجر واحد بأسعارها وتوفرها الآن. lock: عند الشراء يُقفل المتجر والأصناف حتى نهاية المعاملة */
 async function cartStore(tx: Tx, userId: string, storeId: string, lock = false) {
@@ -56,12 +54,12 @@ async function orderHeads(tx: Tx, rows: OrderRow[]) {
   });
 }
 export { orderHeads };
-const addressOf = (o: OrderRow) => ("recipient" in o.address ? o.address as T.OrderAddress : null);
+const addressOf = (o: OrderRow) => { if (!("recipient" in o.address)) return null; const a = o.address as T.OrderAddress; return { ...a, commune: a.commune ?? null }; };
 async function fullOrder(tx: Tx, id: string): Promise<Order> {
   const [o] = await tx.select().from(O).where(eq(O.id, id)), EV = T.orderEvents;
   const events = await tx.select().from(EV).where(eq(EV.orderId, id)).orderBy(asc(EV.createdAt), asc(EV.id));
   return {
-    ...(await orderHeads(tx, [o]))[0], subtotal: money(o.subtotalMinor, o.currency), shippingPrice: money(o.shippingMinor, o.currency), shipping: o.shipping, address: addressOf(o), note: o.note, tracking: o.tracking,
+    ...(await orderHeads(tx, [o]))[0], subtotal: money(o.subtotalMinor, o.currency), shippingPrice: money(o.shippingMinor, o.currency), shipping: { ...o.shipping, kind: o.shipping.kind ?? "home" }, address: addressOf(o), note: o.note, tracking: o.tracking,
     events: events.map((e) => ({ id: e.id, type: e.type, by: e.by, note: e.note, createdAt: e.createdAt.toISOString() })),
   };
 }
@@ -99,6 +97,7 @@ async function lockOrder(tx: Tx, id: string, storeId: string) {
 export default async function orderRoutes(app: FastifyInstance) {
   // ───── الزبون ─────
   route(app, E.cart, async ({ userId, query: q }) => withUser(userId, async ({ tx }) => {
+    const to = q.country ? destination(q.country, q.commune) : null;
     const ids = await tx.select({ id: K.storeId, at: sql<string>`min(${K.createdAt})` }).from(K).where(eq(K.userId, userId)).groupBy(K.storeId).orderBy(sql`min(${K.createdAt})`, K.storeId);
     const stores: Cart["stores"] = []; let n = 0;
     for (const { id } of ids) {
@@ -108,7 +107,7 @@ export default async function orderRoutes(app: FastifyInstance) {
       stores.push({
         store: { id, slug: c.store.slug, name: c.store.name }, subtotal: money(c.subtotal, cur),
         items: c.lines.map((l) => ({ variantId: l.v.id, productId: l.p.id, title: l.p.title, options: l.v.options, image: imageUrl(l.mediaId), price: money(l.v.priceMinor, cur), qty: l.qty, state: l.state, available: l.state === "short" ? l.left : null })),
-        rates: q.country ? ratesFor(c.rates, q.country).map((r) => ({ id: r.id, name: r.name, price: money(ratePrice(r, c.subtotal), cur), minDays: r.minDays, maxDays: r.maxDays })) : null,
+        rates: to ? ratesFor(c.rates, to).map((r) => ({ id: r.id, name: r.name, kind: r.kind, price: money(ratePrice(r, c.subtotal), cur), minDays: r.minDays, maxDays: r.maxDays })) : null,
       });
     }
     return { cart: { count: n, stores } };
@@ -141,18 +140,18 @@ export default async function orderRoutes(app: FastifyInstance) {
       if (done.length) return { orders: done };
       const [a] = await tx.select().from(T.addresses).where(and(eq(T.addresses.id, body.addressId), eq(T.addresses.userId, userId)));
       if (!a) throw notFound("address_not_found");
-      const address: T.OrderAddress = { recipient: a.recipient, phone: a.phone, country: a.country, region: a.region, city: a.city, postalCode: a.postalCode, line1: a.line1, line2: a.line2 };
+      const address: T.OrderAddress = { recipient: a.recipient, phone: a.phone, country: a.country, region: a.region, city: a.city, postalCode: a.postalCode, line1: a.line1, line2: a.line2, commune: a.commune }, to = destination(a.country, a.commune);
       const out: Array<{ id: string; number: string; storeName: string }> = [];
       for (const x of [...body.stores].sort((m, n) => (m.storeId < n.storeId ? -1 : 1))) { // ترتيب ثابت للأقفال بين عمليات الشراء
         const c = await cartStore(tx, userId, x.storeId, true), changed = () => conflict("cart_changed", undefined, { storeId: x.storeId });
-        const rate = c && ratesFor(c.rates, a.country).find((r) => r.id === x.rateId);
+        const rate = c && ratesFor(c.rates, to).find((r) => r.id === x.rateId);
         if (!c || !rate || c.lines.some((l) => l.state !== "ok")) throw changed();
         const shipping = ratePrice(rate, c.subtotal), total = c.subtotal + shipping;
         if (total !== x.total) throw changed(); // تغيّر سعر: يراه الزبون ويؤكد من جديد
         const number = newNumber();
         const [o] = await tx.insert(O).values({
           number, checkoutId: body.checkoutId, userId, storeId: x.storeId, storeName: c.store.name, currency: c.store.currency, subtotalMinor: c.subtotal, shippingMinor: shipping, totalMinor: total,
-          shipping: { name: rate.name, minDays: rate.minDays, maxDays: rate.maxDays }, address, note: x.note || null, searchText: normalize([number, a.recipient, a.phone, a.city].join(" ")),
+          shipping: { name: rate.name, kind: rate.kind, minDays: rate.minDays, maxDays: rate.maxDays }, address, note: x.note || null, searchText: normalize([number, a.recipient, a.phone, a.city, a.region ?? ""].join(" ")),
         }).returning({ id: O.id });
         await tx.insert(L).values(c.lines.map((l, position) => ({
           storeId: x.storeId, orderId: o.id, productId: l.p.id, variantId: l.v.id, title: l.p.title, options: l.v.options, sku: l.v.sku, mediaId: l.mediaId, priceMinor: l.v.priceMinor, qty: l.qty, stockTaken: l.v.trackStock, position,
@@ -210,15 +209,16 @@ export default async function orderRoutes(app: FastifyInstance) {
   }), { perHour: 20 });
 
   // ───── البائع: التوصيل ─────
-  const rateView = (r: Rate, c: string) => ({ id: r.id, name: r.name, countries: r.countries, price: money(r.priceMinor, c), freeOver: r.freeOverMinor === null ? null : money(r.freeOverMinor, c), minDays: r.minDays, maxDays: r.maxDays, active: r.active });
-  const rateRow = (b: { name: string; countries: string[]; price: number; freeOver: number | null; minDays: number | null; maxDays: number | null; active: boolean }) =>
-    ({ name: b.name, countries: [...new Set(b.countries)], priceMinor: b.price, freeOverMinor: b.freeOver, minDays: b.minDays, maxDays: b.maxDays, active: b.active });
+  const rateView = (r: Rate, c: string) => ({ ...publicRate(r, c), active: r.active });
+  const rateRow = (b: { name: string; kind: RateKind; countries: string[]; zones: number[]; price: number; freeOver: number | null; minDays: number | null; maxDays: number | null; active: boolean }) =>
+    ({ name: b.name, kind: b.kind, countries: [...new Set(b.countries)], zones: cleanZones(b.zones), priceMinor: b.price, freeOverMinor: b.freeOver, minDays: b.minDays, maxDays: b.maxDays, active: b.active });
   route(app, E.shippingRates, async ({ userId, params }) => withStore(userId, params.storeId, "store.read", async (s) => ({
     items: (await s.tx.select().from(R).where(eq(R.storeId, s.store.id)).orderBy(asc(R.createdAt), asc(R.id))).map((r) => rateView(r, s.store.currency)),
   })));
   route(app, E.createRate, async ({ userId, params, body }) => {
     body.countries.forEach(assertCountry); await assertClean(body.name);
     return withStore(userId, params.storeId, "store.update", async (s) => {
+      if (body.kind === "pickup" && s.store.lat === null) throw conflict("location_required"); // أين يستلم الزبون؟
       if ((await s.tx.select({ id: R.id }).from(R).where(eq(R.storeId, s.store.id))).length >= 50) throw conflict("rate_limit_reached");
       const [r] = await s.tx.insert(R).values({ storeId: s.store.id, ...rateRow(body) }).returning();
       await log(s, s.store.id, "shipping.created", r.id);
@@ -228,6 +228,7 @@ export default async function orderRoutes(app: FastifyInstance) {
   route(app, E.updateRate, async ({ userId, params, body }) => {
     body.countries.forEach(assertCountry); await assertClean(body.name);
     return withStore(userId, params.storeId, "store.update", async (s) => {
+      if (body.kind === "pickup" && s.store.lat === null) throw conflict("location_required"); // أين يستلم الزبون؟
       const [r] = await s.tx.update(R).set(rateRow(body)).where(and(eq(R.id, params.rateId), eq(R.storeId, s.store.id))).returning();
       if (!r) throw notFound("rate_not_found");
       await log(s, s.store.id, "shipping.updated", r.id);

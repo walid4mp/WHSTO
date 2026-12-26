@@ -3,7 +3,7 @@ import pg from "pg";
 import { config } from "../src/config.js";
 import { pool } from "../src/db/index.js";
 import { dbHealth } from "../src/db/health.js";
-import { describeDatabase, directUrl, poolOptions } from "../src/db/url.js";
+import { describeDatabase, directUrl, pooledUrl, poolOptions } from "../src/db/url.js";
 import { runMigrations } from "../src/db/migrate.js";
 import { runJobsOnce } from "../src/jobs.js";
 
@@ -19,6 +19,14 @@ describe("الاتصال بالقاعدة", () => {
     for (const u of [NEON, NEON.replace("sslmode=require", "sslmode=disable")]) {
       expect((new pg.Client(poolOptions(u)) as unknown as { ssl: unknown }).ssl).toEqual({ rejectUnauthorized: true });
     }
+  });
+
+  it("الخادم يمر عبر مجمّع Neon ولو كان الرابط مباشراً، ويمكن إيقافه، ولا يمس غير Neon", () => {
+    const direct = directUrl(NEON), other = "postgres://u:p@db.example.com:5432/w?x=1";
+    expect(pooledUrl(direct, true)).toBe(NEON); // المستخدم وكلمة السر والقاعدة كما هي
+    expect(pooledUrl(NEON, true)).toBe(NEON);
+    expect(pooledUrl(direct, false)).toBe(direct);
+    for (const u of [other, "postgres://u:p@x.neon.tech.evil.com/w"]) expect(pooledUrl(u, true)).toBe(u);
   });
 
   it("انقطاع الاتصالات الخاملة (سكون Neon) لا يُسقط الخادم، والطلب التالي ينجح", async () => {

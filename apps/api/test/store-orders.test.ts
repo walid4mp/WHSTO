@@ -28,7 +28,7 @@ async function shop(over: { stock?: number; price?: number; currency?: string; n
   return { o, s, p, v: p.variants[0].id, r, params };
 }
 type Shop = Awaited<ReturnType<typeof shop>>;
-const buyer = async () => { const u = await user(); const a = (await u.c.call(E.createAddress, { body: { recipient: "سارة", phone: "+213555000111", country: "DZ", city: "وهران", line1: "شارع 1" } })).address; return { ...u, a }; };
+const buyer = async () => { const u = await user(); const a = (await u.c.call(E.createAddress, { body: { recipient: "سارة", phone: "+213555000111", country: "DZ", commune: 3101, line1: "شارع 1" } })).address; return { ...u, a }; };
 type Buyer = Awaited<ReturnType<typeof buyer>>;
 const add = (b: Buyer, x: Shop, qty = 1) => b.c.call(E.addToCart, { body: { variantId: x.v, qty } });
 const cart = async (b: Buyer, country?: string) => (await b.c.call(E.cart, { query: { country } })).cart;

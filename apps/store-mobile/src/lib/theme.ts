@@ -6,3 +6,5 @@ export type Colors = typeof light;
 export const useC = (): Colors => (useColorScheme() === "dark" ? dark : light);
 export const FONT = { 400: "IBMPlexSansArabic_400Regular", 500: "IBMPlexSansArabic_500Medium", 700: "IBMPlexSansArabic_700Bold", sign: "Lalezar_400Regular" } as const;
 export const PAD = 16;
+/** الشارع الليلي: ثابت في الوضعين الفاتح والداكن */
+export const NIGHT = { bg: "#140b29", mid: "#2a1a4d", low: "#3a2560", ink: "#f3effc", dim: "#d9cff0", lamp: "#ffe2a3" } as const;

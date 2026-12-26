@@ -26,13 +26,14 @@ export async function eraseStoreAccount(tx: Tx, userId: string) {
   await tx.delete(T.customers).where(eq(T.customers.userId, userId)); // والعناوين والسلة معها
   // الطلبات تبقى للبائع سجلاً بلا اسم ولا عنوان
   await tx.update(T.orders).set({ address: {}, note: null, searchText: sql`lower(${T.orders.number})` }).where(eq(T.orders.userId, userId));
+  await tx.delete(T.chats).where(eq(T.chats.userId, userId)); // ورسائلها معها
   await tx.delete(T.cases).where(eq(T.cases.userId, userId));
   await tx.delete(T.notifications).where(eq(T.notifications.userId, userId));
   await tx.delete(T.members).where(and(eq(T.members.userId, userId), ne(T.members.role, "owner")));
   // متاجره تبقى مغلقة للسجل بلا بيانات تواصل شخصية
   for (const o of await tx.select({ id: T.members.storeId }).from(T.members).where(eq(T.members.userId, userId))) {
     await enterStore(tx, o.id);
-    await tx.update(T.stores).set({ status: "closed", contactEmail: null, contactPhone: null }).where(eq(T.stores.id, o.id));
+    await tx.update(T.stores).set({ status: "closed", contactEmail: null, contactPhone: null, commune: null, lat: null, lng: null, pinned: false, placeNote: null }).where(eq(T.stores.id, o.id));
     await asUser(tx, userId);
   }
   await leaveRole(tx);

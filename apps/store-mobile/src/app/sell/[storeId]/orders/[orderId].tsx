@@ -1,15 +1,16 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import { can, endpoints as E, formatMoney, ORDER_NEXT, StoreApiError, type MerchantStore, type Order, type OrderStatus } from "@whsto/store-api";
-import { isGone } from "@whsto/store-shared";
+import { CARRIERS, isGone } from "@whsto/store-shared";
 import { Gate, OrderBody, StatusTag } from "../../../../components/shop";
-import { Btn, Check, Empty, ErrorNote, Field, Load, Screen, Sheet, Txt, useToast } from "../../../../components/ui";
+import { Btn, Check, Empty, ErrorNote, Field, Load, Row, Screen, Sheet, Txt, useToast } from "../../../../components/ui";
 import { store } from "../../../../lib/api";
 import { useAuth } from "../../../../lib/auth";
 import { confirm } from "../../../../lib/confirm";
 import { useAction, useLoad } from "../../../../lib/hooks";
 import { useT } from "../../../../lib/i18n";
+import { useC } from "../../../../lib/theme";
 
 type Next = Exclude<OrderStatus, "placed">;
 type Extra = { note?: string; tracking?: { carrier: string; number: string; url: string | null }; restock?: boolean };
@@ -32,9 +33,9 @@ function View_({ s, o, set, reload }: { s: MerchantStore; o: Order; set(o: Order
     <OrderBody o={o} open={(i) => router.push(`/sell/${s.id}/products/${i.productId}`)} />{ask && <Ask to={ask} busy={move.busy} error={move.error} close={() => { setAsk(undefined); move.setError(undefined); }} go={(x) => void move.run(ask, x)} />}</>;
 }
 function Ask({ to, busy, error, close, go }: { to: Next; busy: boolean; error: unknown; close(): void; go(x: Extra): void }) {
-  const { t } = useT(), [note, setNote] = useState(""), [restock, setRestock] = useState(true), [k, setK] = useState({ carrier: "", number: "", url: "" }), url = k.url.trim(), track = !!(k.carrier.trim() || k.number.trim() || url), cancel = to === "cancelled";
+  const { t } = useT(), c = useC(), [note, setNote] = useState(""), [restock, setRestock] = useState(true), [k, setK] = useState({ carrier: "", number: "", url: "" }), url = k.url.trim(), track = !!(k.carrier.trim() || k.number.trim() || url), cancel = to === "cancelled";
   const on = (n: keyof typeof k) => ({ value: k[n], onChangeText: (v: string) => setK((p) => ({ ...p, [n]: v })) }), ok = cancel ? !!note.trim() : to !== "shipped" || !track || (!!k.carrier.trim() && !!k.number.trim() && (!url || /^https:\/\/\S+$/.test(url)));
-  return <Sheet title={t(`so.do.${to}`)} close={close}>{to === "shipped" && <><Txt dim>{t("so.track_lead")}</Txt><Field label={t("so.carrier")} optional={!track} maxLength={60} {...on("carrier")} /><Field label={t("so.track_no")} optional={!track} ltr autoCapitalize="characters" maxLength={80} {...on("number")} /><Field label={t("so.track_url")} optional ltr keyboardType="url" autoCapitalize="none" placeholder="https://" maxLength={500} {...on("url")} /></>}
+  return <Sheet title={t(`so.do.${to}`)} close={close}>{to === "shipped" && <><Txt dim>{t("so.track_lead")}</Txt><Field label={t("so.carrier")} optional={!track} maxLength={60} {...on("carrier")} />{!k.carrier.trim() && <Row style={{ gap: 6 }}>{CARRIERS.map((x) => <Pressable key={x} accessibilityRole="button" onPress={() => setK((p) => ({ ...p, carrier: x }))} style={{ minHeight: 36, justifyContent: "center", paddingHorizontal: 12, borderWidth: 1.5, borderColor: c.line, borderRadius: 18 }}><Txt size={14}>{x}</Txt></Pressable>)}</Row>}<Field label={t("so.track_no")} optional={!track} ltr autoCapitalize="characters" maxLength={80} {...on("number")} /><Field label={t("so.track_url")} optional ltr keyboardType="url" autoCapitalize="none" placeholder="https://" maxLength={500} {...on("url")} /></>}
     <Field label={t(cancel ? "so.cancel_reason" : "stock.note")} hint={t("so.buyer_sees")} optional={!cancel} multiline maxLength={500} value={note} onChangeText={setNote} />{to === "returned" && <Check label={t("so.restock")} checked={restock} onChange={setRestock} />}<ErrorNote error={error} />
     <Btn kind={to === "shipped" ? "main" : "risk"} title={t(`so.do.${to}`)} busy={busy} disabled={!ok} onPress={() => go({ note: note.trim() || undefined, restock, ...(to === "shipped" && track ? { tracking: { carrier: k.carrier, number: k.number, url: url || null } } : {}) })} /></Sheet>;
 }

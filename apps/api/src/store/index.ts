@@ -10,6 +10,7 @@ import shopperRoutes from "./routes/shopper.js";
 import merchantRoutes from "./routes/merchant.js";
 import catalogRoutes from "./routes/catalog.js";
 import orderRoutes from "./routes/orders.js";
+import chatRoutes from "./routes/chat.js";
 import adminRoutes from "./routes/admin.js";
 
 /** WHSTO STORE داخل خادم WHSTO. يُحمَّل فقط مع STORE_ENABLED=true، ولا يُسجّل شيئاً إن لم تُطبَّق هجراته */
@@ -24,5 +25,5 @@ export async function storeModule(app: FastifyInstance) {
   if (bypass !== false) { app.log.error("store: disabled — database role bypasses row level security"); return; }
 
   onAccountDelete("store", checkStoreAccount);
-  for (const r of [publicRoutes, previewRoutes, shopperRoutes, merchantRoutes, catalogRoutes, orderRoutes, adminRoutes]) await app.register(r);
+  for (const r of [publicRoutes, previewRoutes, shopperRoutes, merchantRoutes, catalogRoutes, orderRoutes, chatRoutes, adminRoutes]) await app.register(r);
 }

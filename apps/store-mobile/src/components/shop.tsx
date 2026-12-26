@@ -2,12 +2,14 @@ import { router, usePathname } from "expo-router";
 import { useState, type ReactNode } from "react";
 import { Linking, Pressable, View } from "react-native";
 import { endpoints as E, formatMoney, MAX_QTY, REPORT_REASONS, type Address, type Order, type OrderStatus, type PublicProduct } from "@whsto/store-api";
-import { dateTime, days, join, options, orderTone, pick } from "@whsto/store-shared";
+import { dateTime, days, distanceText, join, kmBetween, options, orderTone, phoneOf, pick } from "@whsto/store-shared";
 import { store } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useAction } from "../lib/hooks";
 import { countries, countryName, useT } from "../lib/i18n";
+import { usePlace } from "../lib/place";
 import { useC } from "../lib/theme";
+import { CommunePick } from "./places";
 import { Btn, Check, Empty, ErrorNote, Field, H, Icon, Img, Line, LinkTxt, Load, Note, Row, Select, Sheet, Sum, Tag, Txt, useOptions, useToast } from "./ui";
 
 /** ما يحتاج حساباً. من خرج يرى زر الدخول، ومن لم يصل حسابه بعد يرى إعادة المحاولة */
@@ -18,14 +20,14 @@ export function Gate({ children }: { children: ReactNode }) {
   return <Empty text={t("auth.needed")} action={t("auth.login")} onAction={() => router.push({ pathname: "/login", params: { next: path } })} />;
 }
 
-export function ProductGrid({ items, showStore }: { items: PublicProduct[]; showStore?: boolean }) {
+export function ProductGrid({ items, showStore, from }: { items: PublicProduct[]; showStore?: boolean; from?: { lat: number; lng: number } | null }) {
   const { t, lang } = useT(), c = useC();
   return <View style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -6, rowGap: 20 }}>{items.map((p) => {
     const pool = p.variants.some((v) => v.inStock) ? p.variants.filter((v) => v.inStock) : p.variants, low = pool.reduce((a, b) => (b.price.amount < a.price.amount ? b : a), pool[0]), varies = pool.some((v) => v.price.amount !== low?.price.amount);
     return <Pressable key={p.id} accessibilityRole="link" onPress={() => router.push(`/p/${p.id}`)} style={({ pressed }) => ({ width: "50%", paddingHorizontal: 6, opacity: pressed ? 0.8 : 1 })}>
       <Img url={p.images[0]?.url} style={{ width: "100%", aspectRatio: 0.8 }} /><Txt w={500} numberOfLines={2} style={{ marginTop: 6 }}>{pick(p.title, lang)}</Txt>
       {low && <Txt w={700}>{varies ? t("product.from", { price: formatMoney(low.price, lang) }) : formatMoney(low.price, lang)}{!varies && low.compareAt && <Txt size={14} dim style={{ textDecorationLine: "line-through" }}>  {formatMoney(low.compareAt, lang)}</Txt>}</Txt>}
-      {!p.variants.some((v) => v.inStock) && <Txt size={14} color={c.bad}>{t("product.out")}</Txt>}{showStore && <Txt size={14} dim numberOfLines={1}>{p.store.name}</Txt>}</Pressable>;
+      {!p.variants.some((v) => v.inStock) && <Txt size={14} color={c.bad}>{t("product.out")}</Txt>}{showStore && <Txt size={14} dim numberOfLines={1}>{join([p.store.name, from && p.store.location && distanceText(t, kmBetween(from, p.store.location))], lang)}</Txt>}</Pressable>;
   })}</View>;
 }
 
@@ -46,18 +48,18 @@ function ReportForm({ label, what, close }: { label: string; what: { storeId: st
 }
 
 export function AddressForm({ a, close, done }: { a?: Address; close(): void; done(id: string): Promise<void> }) {
-  const { t, lang } = useT(), toast = useToast(), [f, set] = useState({ label: a?.label ?? "", recipient: a?.recipient ?? "", phone: a?.phone ?? "+", country: a?.country ?? "", region: a?.region ?? "", city: a?.city ?? "", postalCode: a?.postalCode ?? "", line1: a?.line1 ?? "", line2: a?.line2 ?? "" }), [def, setDef] = useState(a?.isDefault ?? false);
-  const on = (k: keyof typeof f) => ({ value: f[k], onChangeText: (v: string) => set((p) => ({ ...p, [k]: v })) }), nul = (s: string) => s.trim() || null, phone = f.phone.replace(/[\s()-]/g, "").replace(/^00/, "+");
+  const { t, lang } = useT(), toast = useToast(), [f, set] = useState({ label: a?.label ?? "", recipient: a?.recipient ?? "", phone: a?.phone ?? "", country: a?.country ?? "DZ", region: a?.region ?? "", city: a?.city ?? "", postalCode: a?.postalCode ?? "", line1: a?.line1 ?? "", line2: a?.line2 ?? "" }), [def, setDef] = useState(a?.isDefault ?? false), { place } = usePlace(), [commune, setCommune] = useState(a ? a.commune : place?.commune ?? null), dz = f.country === "DZ";
+  const on = (k: keyof typeof f) => ({ value: f[k], onChangeText: (v: string) => set((p) => ({ ...p, [k]: v })) }), nul = (s: string) => s.trim() || null, phone = phoneOf(f.country, f.phone);
   const go = useAction(async () => {
-    const body = { ...f, phone, label: nul(f.label), region: nul(f.region), postalCode: nul(f.postalCode), line2: nul(f.line2), isDefault: def };
+    const body = { ...f, phone, label: nul(f.label), ...(dz ? { commune, city: null, region: null } : { commune: null, city: nul(f.city), region: nul(f.region) }), postalCode: nul(f.postalCode), line2: nul(f.line2), isDefault: def };
     const id = a ? a.id : (await store.call(E.createAddress, { body })).address.id; if (a) await store.call(E.updateAddress, { params: { id }, body });
     toast(t("c.saved")); await done(id); close();
   });
-  const list = useOptions(() => countries(lang), lang), ok = f.recipient.trim() && /^\+[1-9]\d{6,14}$/.test(phone) && f.country && f.city.trim() && f.line1.trim();
+  const list = useOptions(() => countries(lang), lang), ok = f.recipient.trim() && /^\+[1-9]\d{6,14}$/.test(phone) && f.country && (dz ? commune : f.city.trim()) && f.line1.trim();
   return <Sheet title={t(a ? "account.edit_address" : "account.add_address")} close={close}>
-    <Field label={t("addr.recipient")} autoComplete="name" maxLength={100} {...on("recipient")} /><Field label={t("addr.phone")} ltr keyboardType="phone-pad" autoComplete="tel" maxLength={24} {...on("phone")} />
+    <Field label={t("addr.recipient")} autoComplete="name" maxLength={100} {...on("recipient")} /><Field label={t("addr.phone")} hint={t("addr.phone_hint")} ltr keyboardType="phone-pad" autoComplete="tel" maxLength={24} {...on("phone")} />
     <Select label={t("addr.country")} value={f.country} onChange={(country) => set((p) => ({ ...p, country }))} options={list} />
-    <Field label={t("addr.city")} maxLength={100} {...on("city")} /><Field label={t("addr.region")} optional maxLength={100} {...on("region")} /><Field label={t("addr.line1")} autoComplete="address-line1" maxLength={200} {...on("line1")} /><Field label={t("addr.line2")} optional maxLength={200} {...on("line2")} />
+    {dz ? <CommunePick value={commune} onPick={(p) => setCommune(p?.commune ?? null)} /> : <><Field label={t("addr.city")} maxLength={100} {...on("city")} /><Field label={t("addr.region")} optional maxLength={100} {...on("region")} /></>}<Field label={t("addr.line1")} autoComplete="address-line1" maxLength={200} {...on("line1")} /><Field label={t("addr.line2")} optional maxLength={200} {...on("line2")} />
     <Field label={t("addr.postal")} optional ltr maxLength={20} {...on("postalCode")} /><Field label={t("addr.label")} hint={t("addr.label_hint")} optional maxLength={40} {...on("label")} />
     {!a?.isDefault && <Check label={t("account.make_default")} checked={def} onChange={setDef} />}<ErrorNote error={go.error} /><Btn kind="main" title={t(a ? "c.save" : "account.add_address")} busy={go.busy} disabled={!ok} onPress={() => void go.run()} /></Sheet>;
 }

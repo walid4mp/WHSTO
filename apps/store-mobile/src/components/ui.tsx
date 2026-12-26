@@ -6,12 +6,13 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import { useT, type Opt } from "../lib/i18n";
 import type { Loaded } from "../lib/hooks";
-import { FONT, PAD, useC } from "../lib/theme";
+import { FONT, NIGHT, PAD, useC } from "../lib/theme";
 
 const PATHS = {
   search: "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Zm4.8-1.7L20 20", bell: "M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15L6 16Zm4 4.5h4", user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7.5 8a7.5 7.5 0 0 1 15 0",
   cart: "M3 4h2.5l2.3 11h10L20.5 7.5H6.3M9 19.5h.01M17 19.5h.01", box: "M4 8l8-4 8 4v8l-8 4-8-4V8Zm0 0 8 4 8-4M12 12v8",
   shop: "M4 9.5 5.5 4h13L20 9.5M4 9.5a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0 2.7 2.7 0 0 0 5.3 0M5.5 12.5V20h13v-7.5M10 20v-4.5h4V20", street: "M3 11 12 4l9 7M6 9.5V20h12V9.5M10 20v-5h4v5",
+  pin: "M12 21s7-6.2 7-11.5a7 7 0 1 0-14 0C5 14.8 12 21 12 21Zm0-9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5", target: "M12 18a6 6 0 1 0 0-12 6 6 0 0 0 0 12ZM12 2.5v3.5M12 18v3.5M2.5 12H6M18 12h3.5", chat: "M4 5h16v11.5H10.5L6 20.5v-4H4z", share: "M12 15V3.5M8 7l4-3.5L16 7M5 12v8.5h14V12", image: "M4 5h16v14H4zM4 16l5-5 4 4 2.5-2.5L20 17M15.5 9.5h.01",
   x: "m6 6 12 12M18 6 6 18", plus: "M12 5v14M5 12h14", minus: "M5 12h14", back: "M15 5l-7 7 7 7", down: "M6 9.5l6 6 6-6", check: "M5 12.5l4.5 4.5L19 7.5",
 } as const;
 export type IconName = keyof typeof PATHS;
@@ -37,9 +38,9 @@ export function Btn({ title, onPress, kind = "plain", busy, disabled, icon, styl
   return <Pressable accessibilityRole="button" accessibilityState={{ disabled: !!off, busy: !!busy }} disabled={off} onPress={onPress} style={({ pressed }) => [{ minHeight: 48, borderRadius: 8, borderWidth: 1.5, borderColor: kind === "main" ? c.main : c.line, backgroundColor: kind === "main" ? c.main : pressed ? c.soft : "transparent", paddingHorizontal: 18, flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center", opacity: off ? 0.5 : pressed ? 0.85 : 1 }, style]}>
     {busy ? <ActivityIndicator color={fg} /> : icon && <Icon name={icon} size={20} color={fg} />}<Txt w={500} color={fg} center>{title}</Txt></Pressable>;
 }
-export function IconBtn({ name, label, onPress, badge, flip }: { name: IconName; label: string; onPress(): void; badge?: number; flip?: boolean }) {
+export function IconBtn({ name, label, onPress, badge, flip, color }: { color?: string; name: IconName; label: string; onPress(): void; badge?: number; flip?: boolean }) {
   const c = useC();
-  return <Pressable accessibilityRole="button" accessibilityLabel={badge ? `${label} (${badge})` : label} onPress={onPress} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}><Icon name={name} flip={flip} />
+  return <Pressable accessibilityRole="button" accessibilityLabel={badge ? `${label} (${badge})` : label} onPress={onPress} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}><Icon name={name} flip={flip} color={color} />
     {!!badge && <View style={{ position: "absolute", top: 3, end: 1, minWidth: 18, height: 18, borderRadius: 9, backgroundColor: c.gold, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 }}><Text style={{ fontFamily: FONT[700], fontSize: 11, lineHeight: 16, color: "#1b1033" }}>{badge > 99 ? "99+" : badge}</Text></View>}</Pressable>;
 }
 
@@ -85,13 +86,13 @@ export function Sheet({ title, close, children, list }: { title: string; close()
 }
 
 /** شاشة بترويسة. of: السحب للأسفل يعيد تحميلها. foot: شريط ثابت أسفلها */
-export function Screen({ title, right, back = true, of, foot, children, flush, top }: { title?: string; right?: ReactNode; back?: boolean; of?: { reload(): Promise<unknown> }; foot?: ReactNode; children: ReactNode; /** بلا هوامش */ flush?: boolean; /** محتوى يحل محل العنوان */ top?: ReactNode }) {
+export function Screen({ title, right, back = true, of, foot, children, flush, top, raw, night }: { /** محتوى يمرّر نفسه، كالمحادثة */ raw?: boolean; /** ترويسة الشارع الليلي */ night?: boolean; title?: string; right?: ReactNode; back?: boolean; of?: { reload(): Promise<unknown> }; foot?: ReactNode; children: ReactNode; /** بلا هوامش */ flush?: boolean; /** محتوى يحل محل العنوان */ top?: ReactNode }) {
   const { t, rtl } = useT(), c = useC(), ins = useSafeAreaInsets(), [pull, setPull] = useState(false);
   return <View style={{ flex: 1, backgroundColor: c.paper, direction: rtl ? "rtl" : "ltr" }}><KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-    <View style={{ paddingTop: ins.top + 4, paddingHorizontal: back ? 6 : PAD, paddingBottom: 4, flexDirection: "row", alignItems: "center", gap: 4, minHeight: ins.top + 52 }}>
+    <View style={{ paddingTop: ins.top + 4, paddingHorizontal: back ? 6 : PAD, paddingBottom: 4, flexDirection: "row", alignItems: "center", gap: 4, minHeight: ins.top + 52, backgroundColor: night ? NIGHT.bg : undefined }}>
       {back && <IconBtn name="back" flip={rtl} label={t("c.back")} onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))} />}{top ?? <H numberOfLines={1} style={{ flex: 1 }}>{title}</H>}{right}</View>
-    <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: flush ? 0 : PAD, paddingTop: flush ? 0 : 8, paddingBottom: 40, gap: 16, width: "100%", maxWidth: 760, alignSelf: "center" }}
-      refreshControl={of && <RefreshControl refreshing={pull} onRefresh={() => { setPull(true); void of.reload().finally(() => setPull(false)); }} tintColor={c.main} colors={[c.main]} />}>{children}</ScrollView>
+    {raw ? <View style={{ flex: 1, width: "100%", maxWidth: 760, alignSelf: "center", paddingBottom: ins.bottom }}>{children}</View> : <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: flush ? 0 : PAD, paddingTop: flush ? 0 : 8, paddingBottom: 40, gap: 16, width: "100%", maxWidth: 760, alignSelf: "center" }}
+      refreshControl={of && <RefreshControl refreshing={pull} onRefresh={() => { setPull(true); void of.reload().finally(() => setPull(false)); }} tintColor={c.main} colors={[c.main]} />}>{children}</ScrollView>}
     {foot && <View style={{ borderTopWidth: 1, borderColor: c.line, padding: 12, paddingHorizontal: PAD, paddingBottom: 12 + (back ? ins.bottom : 0), gap: 8 }}>{foot}</View>}</KeyboardAvoidingView></View>;
 }
 

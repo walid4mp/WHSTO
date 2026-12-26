@@ -222,11 +222,11 @@ describe("العزل", () => {
     updateStore: { name: "مخترق" }, setStoreStatus: { status: "closed" }, inviteMember: { username: "someone", role: "analyst" }, updateMember: { role: "analyst" },
     createProduct: { title: { ar: "x" }, variants: [{ price: 1 }] }, updateProduct: { status: "archived" }, createVariant: { price: 1 }, updateVariant: { price: 1 }, adjustStock: { delta: 1, reason: "restock" },
     createStore: { slug: "valid-slug", name: "NN", country: "DZ", currency: "DZD" }, updateShopper: {}, readNotifications: {},
-    createAddress: { recipient: "x", phone: "+213555000111", country: "DZ", city: "x", line1: "x" }, updateAddress: { recipient: "x", phone: "+213555000111", country: "DZ", city: "x", line1: "x" },
+    createAddress: { recipient: "x", phone: "+213555000111", country: "DZ", commune: 3101, line1: "x" }, updateAddress: { recipient: "x", phone: "+213555000111", country: "DZ", commune: 3101, line1: "x" },
     adminModerateStore: { moderation: "suspended", reason: "reason" }, adminReviewMarketplace: { decision: "approved", reason: "reason" }, adminModerateProduct: { moderation: "removed", reason: "reason" },
     adminCreateCategory: { slug: "abc", name: { ar: "x" } }, adminUpdateCategory: {}, adminUpdateSettings: {}, adminResolveCase: { status: "accepted", reply: "تم التحقق" },
     addToCart: { variantId: uuid() }, setCartItem: { qty: 1 }, checkout: { checkoutId: uuid(), addressId: uuid(), stores: [{ storeId: uuid(), rateId: uuid(), total: 1 }] }, report: { storeId: uuid(), reason: "other", details: "تفاصيل كافية" },
-    createRate: { name: "x", countries: [], price: 1 }, updateRate: { name: "x", countries: [], price: 1 }, moveOrder: { status: "confirmed" }, recordPayment: { status: "paid" }, appeal: { details: "تفاصيل كافية" },
+    sendChat: { body: "x" }, replyChat: { body: "x" }, blockChat: { blocked: true }, createRate: { name: "x", countries: [], price: 1 }, updateRate: { name: "x", countries: [], price: 1 }, moveOrder: { status: "confirmed" }, recordPayment: { status: "paid" }, appeal: { details: "تفاصيل كافية" },
   };
   const hit = (name: keyof typeof E, ids: Record<string, string>, token?: string) => {
     const e = E[name] as Endpoint;
@@ -249,7 +249,7 @@ describe("العزل", () => {
     const a = await user(), b = await user(), s = await newStore(a), p = await newProduct(a, s.id), mine = await newStore(b);
     await publish(a, s.id, p.id); // حتى لو كان منشوراً للعموم
     const ids = { storeId: mine.id, productId: p.id, variantId: p.variants[0].id, userId: a.id };
-    for (const n of ["merchantProduct", "updateProduct", "createVariant", "updateVariant", "adjustStock", "stockMovements", "updateMember", "removeMember", "updateRate", "deleteRate", "merchantOrder", "moveOrder", "recordPayment"] as const) expect([n, (await hit(n, ids, b.token)).status]).toEqual([n, 404]);
+    for (const n of ["merchantProduct", "updateProduct", "createVariant", "updateVariant", "adjustStock", "stockMovements", "updateMember", "removeMember", "updateRate", "deleteRate", "merchantOrder", "moveOrder", "recordPayment", "merchantChat", "replyChat", "readMerchantChat", "blockChat"] as const) expect([n, (await hit(n, ids, b.token)).status]).toEqual([n, 404]);
     expect((await b.c.call(E.merchantProducts, { params: { storeId: mine.id } })).items).toEqual([]);
   });
   it("بلا حساب 401، وبلا صلاحية إدارية 403 لكل مسار", async () => {
@@ -261,7 +261,7 @@ describe("العزل", () => {
   });
   it("RLS: الاستعلام المباشر بلا سياق أو بسياق آخر لا يرى ولا يكتب", async () => {
     const a = await user(), b = await user(), s = await newStore(a), p = await newProduct(a, s.id), v = p.variants[0].id, sb = await newStore(b);
-    await a.c.call(E.createAddress, { body: { recipient: "سر", phone: "+213555000111", country: "DZ", city: "الجزائر", line1: "شارع" } });
+    await a.c.call(E.createAddress, { body: { recipient: "سر", phone: "+213555000111", country: "DZ", commune: 1621, line1: "شارع" } });
     for (const t of ["stores", "store_slugs", "members", "products", "product_variants", "inventory_movements", "activity", "customers", "addresses", "notifications"]) {
       const id = ["customers", "addresses", "notifications"].includes(t) ? a.id : s.id;
       const { rows } = await withoutContext((tx) => tx.execute(sql`SELECT count(*)::int n FROM store.${sql.identifier(t)} t WHERE to_jsonb(t)::text LIKE '%' || ${id} || '%'`));
@@ -297,7 +297,7 @@ describe("العزل", () => {
 });
 
 describe("المتسوق", () => {
-  const addr = { recipient: "سارة", phone: "+213555000111", country: "DZ", city: "وهران", line1: "شارع 1" };
+  const addr = { recipient: "سارة", phone: "+213555000111", country: "DZ", commune: 3101, line1: "شارع 1" };
   it("ملفه وعناوينه له وحده، وعنوان افتراضي واحد دائماً", async () => {
     const a = await user(), b = await user();
     expect((await a.c.call(E.shopper, {})).shopper.country).toBeNull();
@@ -414,17 +414,18 @@ describe("الهجرات", () => {
     const before = await snap();
     await expect(migrateDown()).rejects.toThrow(/--with-data/);
     expect(await pendingMigrations()).toEqual([]);
+    expect(await migrateDown(true)).toBe("0003_places_chat");
     expect(await migrateDown(true)).toBe("0002_orders");
     // التراجع عن الطلبات وحدها يُبقي المتاجر وعزلها
     expect((await pool.query("SELECT to_regclass('store.orders') o, (SELECT relforcerowsecurity FROM pg_class WHERE oid = 'store.stores'::regclass) f")).rows[0]).toEqual({ o: null, f: true });
-    expect(await pendingMigrations()).toEqual(["0002_orders"]);
+    expect(await pendingMigrations()).toEqual(["0002_orders", "0003_places_chat"]);
     expect(await migrateDown(true)).toBe("0001_foundation");
     expect((await pool.query("SELECT to_regnamespace('store') s, to_regclass('public.__store_migrations') t")).rows[0]).toEqual({ s: null, t: null });
     expect(await snap()).toEqual(before);
-    expect(await pendingMigrations()).toEqual(["0001_foundation", "0002_orders"]);
-    expect(await migrateUp()).toEqual(["0001_foundation", "0002_orders"]);
+    expect(await pendingMigrations()).toEqual(["0001_foundation", "0002_orders", "0003_places_chat"]);
+    expect(await migrateUp()).toEqual(["0001_foundation", "0002_orders", "0003_places_chat"]);
     expect(await migrateUp()).toEqual([]);
-    expect([await migrateDown(), await migrateDown()]).toEqual(["0002_orders", "0001_foundation"]); // فارغ: مسموح
+    expect([await migrateDown(), await migrateDown(), await migrateDown()]).toEqual(["0003_places_chat", "0002_orders", "0001_foundation"]); // فارغ: مسموح
     await db.execute(sql`SELECT 1`);
   });
 });

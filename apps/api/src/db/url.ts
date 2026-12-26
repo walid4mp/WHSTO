@@ -16,6 +16,17 @@ export function directUrl(url: string) {
   return u.toString();
 }
 
+/**
+ * الخادم يعمل دائماً عبر مجمّع Neon (PgBouncer) ولو كان الرابط المحفوظ مباشراً: اتصالات أقل، وتحمّل أكبر عند الازدحام.
+ * DATABASE_POOLER=off يعيد الاتصال المباشر دون نشر جديد.
+ */
+export function pooledUrl(url: string, on = process.env.DATABASE_POOLER !== "off") {
+  const u = new URL(url), [first, ...rest] = u.hostname.split(".");
+  if (!on || !u.hostname.endsWith(".neon.tech") || first.endsWith("-pooler")) return url;
+  u.hostname = [`${first}-pooler`, ...rest].join(".");
+  return u.toString();
+}
+
 export function poolOptions(url: string): PoolConfig {
   const u = new URL(url);
   const neon = u.hostname.endsWith(".neon.tech");

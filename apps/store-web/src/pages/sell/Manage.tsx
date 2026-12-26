@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import { can, endpoints as E, type MerchantStore } from "@whsto/store-api";
 import { store } from "../../lib/api";
@@ -7,6 +8,7 @@ import { frontStyle } from "../../Shopfront";
 import { ErrorNote, Load, useTitle, useToast } from "../../ui";
 import Activity from "./Activity";
 import { Appeal } from "./Appeal";
+import SellerChats from "./Chats";
 import Orders, { SellerOrder } from "./Orders";
 import ProductEditor from "./ProductEditor";
 import Products from "./Products";
@@ -31,17 +33,22 @@ function Inner({ s, set }: { s: MerchantStore; set(s: MerchantStore): void }) {
     <ErrorNote error={status.error ?? leave.error} />
     {s.moderation !== "ok" && <p className="note bad">{t(`sell.${s.moderation}`, { reason: s.moderationReason ?? "" })}{can(s.role, "store.update") && <Appeal storeId={s.id} />}</p>}
     {s.status === "active" && !locked && can(s.role, "store.update") && <NoShipping id={s.id} />}
-    <nav className="tabs"><NavLink to={`/sell/${s.id}/products`}>{t("sell.tab.products")}</NavLink>{can(s.role, "orders.read") && <NavLink to={`/sell/${s.id}/orders`}>{t("sell.tab.orders")}</NavLink>}<NavLink to={`/sell/${s.id}/shipping`}>{t("sell.tab.shipping")}</NavLink>{can(s.role, "store.update") && <NavLink to={`/sell/${s.id}/settings`}>{t("sell.tab.settings")}</NavLink>}{can(s.role, "members.read") && <NavLink to={`/sell/${s.id}/team`}>{t("sell.tab.team")}</NavLink>}{can(s.role, "activity.read") && <NavLink to={`/sell/${s.id}/activity`}>{t("sell.tab.activity")}</NavLink>}</nav>
+    <nav className="tabs"><NavLink to={`/sell/${s.id}/products`}>{t("sell.tab.products")}</NavLink>{can(s.role, "orders.read") && <NavLink to={`/sell/${s.id}/orders`}>{t("sell.tab.orders")}</NavLink>}{can(s.role, "orders.read") && <ChatTab id={s.id} />}<NavLink to={`/sell/${s.id}/shipping`}>{t("sell.tab.shipping")}</NavLink>{can(s.role, "store.update") && <NavLink to={`/sell/${s.id}/settings`}>{t("sell.tab.settings")}</NavLink>}{can(s.role, "members.read") && <NavLink to={`/sell/${s.id}/team`}>{t("sell.tab.team")}</NavLink>}{can(s.role, "activity.read") && <NavLink to={`/sell/${s.id}/activity`}>{t("sell.tab.activity")}</NavLink>}</nav>
     <Routes>
       <Route index element={<Navigate to="products" replace />} />
       <Route path="products" element={<Products {...p} />} />
       <Route path="products/new" element={<ProductEditor key="new" {...p} />} />
       <Route path="products/:productId" element={<ProductEditor {...p} />} />
-      <Route path="orders" element={<Orders {...p} />} /><Route path="orders/:orderId" element={<SellerOrder {...p} />} /><Route path="shipping" element={<Shipping {...p} />} />
+      <Route path="orders" element={<Orders {...p} />} /><Route path="orders/:orderId" element={<SellerOrder {...p} />} /><Route path="chats" element={<SellerChats {...p} />} /><Route path="chats/:chatId" element={<SellerChats {...p} />} /><Route path="shipping" element={<Shipping {...p} />} />
       <Route path="settings" element={<Settings {...p} />} /><Route path="team" element={<Team {...p} />} /><Route path="activity" element={<Activity {...p} />} />
       <Route path="*" element={<Navigate to={`/sell/${s.id}/products`} replace />} />
     </Routes>
   </div>;
+}
+function ChatTab({ id }: { id: string }) {
+  const { t } = useT(), { pathname } = useLocation(), l = useLoad(`${id}${pathname}`, () => store.call(E.merchantChats, { params: { storeId: id }, query: { limit: 1 } }));
+  useEffect(() => { const f = () => void l.reload(); window.addEventListener("store:chat-read", f); return () => window.removeEventListener("store:chat-read", f); }, [l.reload]);
+  return <NavLink to={`/sell/${id}/chats`}>{t("sell.tab.chats")}{!!l.data?.unread && <i>{l.data.unread}</i>}</NavLink>;
 }
 /** متجر منشور بلا طريقة توصيل لا يستقبل طلبات، والبائع قد لا يلاحظ */
 function NoShipping({ id }: { id: string }) {

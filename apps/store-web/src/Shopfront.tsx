@@ -9,7 +9,7 @@ export const frontStyle = (s: Pick<Front, "slug" | "theme">) => { const a = acce
  * واجهة المتجر: العنصر الذي يميّز WHSTO STORE. المظلة واللافتة بلون التاجر وقالبه، وتظهر كما هي
  * في السوق وصفحة المتجر ومعاينة الإعدادات.
  */
-export function Shopfront({ store: s, to, place }: { store: Front; to?: string; place?: string }) {
+export function Shopfront({ store: s, to, place, shut }: { store: Front; to?: string; place?: string; /** محل مغلق في الشارع: زينة لا متجر */ shut?: boolean }) {
   const body = <>
     <span className="sign">{s.name}</span>
     <span className="awning" aria-hidden="true" />
@@ -20,6 +20,6 @@ export function Shopfront({ store: s, to, place }: { store: Front; to?: string; 
     </span>
     {place && <span className="place">{place}</span>}
   </>;
-  const p = { className: `front ${s.theme.template}`, style: frontStyle(s) };
+  const p = { className: `front ${s.theme.template}${shut ? " shut" : ""}`, style: frontStyle(s) };
   return to ? <Link to={to} {...p}>{body}</Link> : <div {...p}>{body}</div>;
 }
