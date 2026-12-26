@@ -273,7 +273,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
 /* ── لوحة الإدارة ── */
 .admin-shell { display: grid; grid-template-columns: 248px 1fr; min-height: 100vh; }
 .admin-nav { position: sticky; top: 0; height: 100vh; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: var(--s3) var(--s2); border-inline-end: 1px solid var(--border); background: var(--surface); }
-.admin-main { padding: var(--s3) var(--s4); max-width: 1200px; width: 100%; }
+.admin-main { min-width: 0; padding: var(--s3) var(--s4); max-width: 1200px; width: 100%; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; height: auto; padding: var(--s2); }
 @media (max-width: 900px) { .admin-shell { grid-template-columns: 1fr; } .admin-nav { position: static; height: auto; flex-direction: row; flex-wrap: wrap; } .admin-main { padding: var(--s2); } }
 :is(.grid-2, .grid-3, .stack, .stack-1, .row, .row-2) > .card + .card { margin-top: 0; }
@@ -1080,3 +1080,12 @@ html[dir="rtl"] .cmp-field .textarea { padding-left: 44px; padding-right: 16px; 
 html[dir="ltr"] .cmp-field .cmp-emoji { inset-inline-end: auto; right: 6px; left: auto; }
 html[dir="ltr"] .cmp-field .textarea { padding-right: 44px; padding-left: 16px; }
 .msg-menu { max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; }
+
+/* قسم المتجر في لوحة الإدارة */
+.store-facts { display: grid; grid-template-columns: auto 1fr; gap: 6px var(--s2); margin: 0; }
+.store-facts dt { color: var(--text-3); } .store-facts dd { margin: 0; overflow-wrap: anywhere; }
+ul.plain { list-style: none; margin: 0; padding: 0; } ul.plain > li { padding: 10px 0; border-bottom: 1px solid var(--border); } ul.plain > li:last-child { border-bottom: 0; }
+.store-products > li { display: flex; gap: 12px; align-items: flex-start; }
+.store-products img, .store-products .ph { width: 56px; height: 70px; object-fit: cover; border-radius: var(--r-sm); background: var(--surface-2); flex: none; }
+.store-products .linkish { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: inherit; text-align: start; cursor: pointer; } .store-products .linkish:hover { text-decoration: underline; }
+.store-search { flex: 1 1 280px; } .store-search .input { flex: 1; min-width: 0; } .table .badge { white-space: nowrap; }

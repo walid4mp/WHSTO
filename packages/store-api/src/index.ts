@@ -126,6 +126,14 @@ export const zStoreSettings = z.object({
 });
 export type StoreSettings = z.infer<typeof zStoreSettings>;
 const zAdminStore = zMerchantStore.omit({ role: true, permissions: true }).extend({ ownerId: zId });
+export type AdminStore = z.infer<typeof zAdminStore>;
+const zAdminStoreDetail = zAdminStore.extend({
+  owner: z.object({ id: zId, username: z.string(), displayName: z.string(), avatarUrl: z.string().nullable(), verifiedType: z.string().nullable() }),
+  products: z.number().int(), members: z.number().int(), activity: z.array(zActivity.omit({ actorId: true })),
+});
+const zAdminProduct = zMerchantProduct.extend({ store: z.object({ id: zId, slug: z.string(), name: z.string(), ownerId: zId }) });
+export type AdminProduct = z.infer<typeof zAdminProduct>;
+export type Category = z.infer<typeof zCategory>;
 
 // ───────────────────────── المدخلات ─────────────────────────
 const storeFields = {
@@ -227,6 +235,10 @@ export const endpoints = {
 
   // لوحة الإدارة
   adminStores: ep({ method: "GET", path: "/admin/stores", access: "admin", query: z.object({ ...page, q, moderation: z.enum(["ok", "restricted", "suspended"]).optional(), marketplaceStatus: z.enum(["none", "pending", "approved", "rejected"]).optional() }), response: list(zAdminStore) }),
+  adminStore: ep({ method: "GET", path: "/admin/stores/:storeId", access: "admin", params: S, response: z.object({ store: zAdminStoreDetail }) }),
+  adminProducts: ep({ method: "GET", path: "/admin/products", access: "admin", query: z.object({ ...page, q, storeId: zId.optional(), status: z.enum(["draft", "active", "archived"]).optional(), moderation: z.enum(["ok", "removed"]).optional() }), response: list(zAdminProduct) }),
+  /** كل التصنيفات، والمخفية منها أيضاً */
+  adminCategories: ep({ method: "GET", path: "/admin/categories", access: "admin", response: z.object({ items: z.array(zCategory) }) }),
   adminModerateStore: ep({ method: "POST", path: "/admin/stores/:storeId/moderation", access: "admin", params: S, body: z.object({ moderation: z.enum(["ok", "restricted", "suspended"]), reason: zReason }).strict(), response: z.object({ store: zAdminStore }) }),
   adminReviewMarketplace: ep({ method: "POST", path: "/admin/stores/:storeId/marketplace", access: "admin", params: S, body: z.object({ decision: z.enum(["approved", "rejected"]), reason: zReason }).strict(), response: z.object({ store: zAdminStore }) }),
   adminModerateProduct: ep({ method: "POST", path: "/admin/products/:id/moderation", access: "admin", params: ID, body: z.object({ moderation: z.enum(["ok", "removed"]), reason: zReason }).strict(), response: zOk }),

@@ -371,6 +371,32 @@ describe("السوق والإدارة", () => {
     await mod.c.call(E.adminUpdateCategory, { params: { id: category.id }, body: { active: false } });
     await fails(newProduct(mod, s.id, { categoryId: category.id }), 400, "invalid_category");
   });
+  it("الإدارة ترى ما تقرر بشأنه: تفاصيل المتجر ومنتجاته بعملته والتصنيفات المخفية", async () => {
+    const o = await user(), sup = await admin("support"), root = await admin("super_admin");
+    const s = await newStore(o, { country: "TN", currency: "TND" }), s2 = await newStore(o), p = await newProduct(o, s.id), p2 = await newProduct(o, s2.id);
+    await join(o, s.id, "catalog");
+    const { store } = await sup.c.call(E.adminStore, { params: { storeId: s.id } });
+    expect(store).toMatchObject({ id: s.id, products: 1, members: 2, owner: { id: o.id, username: o.username } });
+    expect(store.activity.map((a) => a.action)).toContain("store.created");
+    expect(JSON.stringify(store.activity)).not.toContain("actorId");
+    await fails(sup.c.call(E.adminStore, { params: { storeId: p.id } }), 404, "store_not_found");
+    const list = (query: object) => sup.c.call(E.adminProducts, { query: { limit: 50, ...query } });
+    expect((await list({ storeId: s.id })).items).toMatchObject([{ id: p.id, status: "draft", store: { id: s.id, ownerId: o.id }, variants: [{ price: { currency: "TND" } }] }]);
+    const both = (await list({})).items;
+    expect([p.id, p2.id].map((id) => both.find((x) => x.id === id)!.variants[0].price.currency)).toEqual(["TND", "DZD"]);
+    await root.c.call(E.adminModerateProduct, { params: { id: p.id }, body: { moderation: "removed", reason: "صورة مضللة" } });
+    expect((await list({ storeId: s.id, moderation: "removed" })).items).toHaveLength(1);
+    expect((await list({ storeId: s.id, moderation: "ok" })).items).toHaveLength(0);
+    // ترقيم بلا تكرار
+    const one = await list({ limit: 1 }), two = await list({ limit: 1, cursor: one.nextCursor! });
+    expect(two.items[0].id).not.toBe(one.items[0].id);
+    const { category } = await root.c.call(E.adminCreateCategory, { body: { slug: `h-${uniq()}`, name: { ar: "مخفي" } } });
+    await root.c.call(E.adminUpdateCategory, { params: { id: category.id }, body: { active: false } });
+    expect((await root.c.call(E.adminCategories, {})).items.find((c) => c.id === category.id)?.active).toBe(false);
+    await fails(sup.c.call(E.adminCategories, {}), 403);
+    await fails(root.c.call(E.adminCreateCategory, { body: { slug: `x-${uniq()}`, name: { ar: "x" }, parentId: s.id } }), 404, "category_not_found");
+    expect((await api("GET", "/admin/me", { token: sup.token })).body.permissions).toContain("store.view");
+  });
   it("العميل: يجدد الجلسة مرة عند 401", async () => {
     const u = await user(); let n = 0;
     const c = createStoreClient({ baseUrl: base, getToken: () => "expired", onUnauthorized: async () => { n++; return u.token; } });

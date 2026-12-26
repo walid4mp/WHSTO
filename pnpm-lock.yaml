@@ -355,6 +355,9 @@ importers:
       '@whsto/icons':
         specifier: workspace:*
         version: link:../../packages/icons
+      '@whsto/store-api':
+        specifier: workspace:*
+        version: link:../../packages/store-api
       '@whsto/svga':
         specifier: workspace:*
         version: link:../../packages/svga

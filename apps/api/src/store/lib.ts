@@ -103,16 +103,16 @@ async function related(tx: Tx, rows: ProductRow[]) {
 const money = (amount: number, currency: string) => ({ amount, currency });
 const images = (m: Array<typeof T.productMedia.$inferSelect>, id: string) => m.filter((x) => x.productId === id).map((x) => ({ mediaId: x.mediaId, url: imageUrl(x.mediaId)! }));
 
-export async function merchantProducts(tx: Tx, rows: ProductRow[], currency: string): Promise<MerchantProduct[]> {
+export async function merchantProducts(tx: Tx, rows: ProductRow[], currencyOf: string | ((p: ProductRow) => string)): Promise<MerchantProduct[]> {
   const r = await related(tx, rows);
-  return rows.map((p) => ({
+  return rows.map((p) => { const currency = typeof currencyOf === "string" ? currencyOf : currencyOf(p); return {
     id: p.id, status: p.status, moderation: p.moderation, moderationReason: p.moderationReason, type: p.productType, title: p.title, description: p.description,
     categoryId: p.categoryId, images: images(r.media, p.id), createdAt: p.createdAt.toISOString(), updatedAt: p.updatedAt.toISOString(),
     variants: r.variants.filter((v) => v.productId === p.id).map((v) => ({
       id: v.id, sku: v.sku, options: v.options, price: money(v.priceMinor, currency), compareAt: v.compareAtMinor === null ? null : money(v.compareAtMinor, currency),
       stock: v.stock, trackStock: v.trackStock, weightG: v.weightG, active: v.active,
     })),
-  }));
+  }; });
 }
 /** للعموم: لا كمية ولا SKU، بل «متوفر» فقط */
 export async function publicProducts(tx: Tx, rows: Array<{ p: ProductRow; s: { id: string; slug: string; name: string; currency: string } }>): Promise<PublicProduct[]> {

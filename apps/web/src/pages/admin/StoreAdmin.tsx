@@ -1,0 +1,261 @@
+/** قسم WHSTO STORE في لوحة الإدارة: طلبات السوق، المتاجر، المنتجات، التصنيفات، الإعدادات */
+import { useEffect, useState } from "react";
+import { endpoints as E, formatMoney, STORE_PREFIX, type AdminProduct, type AdminStore, type CallArgs, type Category, type Endpoint, type Result, type StoreSettings } from "@whsto/store-api";
+import { api } from "../../lib/api";
+import { useAuth } from "../../lib/auth";
+import { errorText } from "../../lib/errors";
+import { fmtDate, fmtNum } from "../../lib/format";
+import { useI18n, useLocalized } from "../../lib/i18n";
+import { Async, Empty, Field, Loading, Modal, Tabs, UserLine, useAsync, useToast } from "../../components/ui";
+import { Head, useReason, type Perm } from "./shared";
+
+/** يستدعي مساراً من عقد المتجر بجلسة WHSTO نفسها */
+const call = <T extends Endpoint>(e: T, a: CallArgs<T>) => {
+  const o = a as { params?: Record<string, string>; query?: Record<string, string | undefined>; body?: unknown };
+  return api<Result<T>>(STORE_PREFIX.replace("/v1", "") + e.path.replace(/:(\w+)/g, (_, k) => encodeURIComponent(o.params![k])), { method: e.method, query: o.query, body: o.body });
+};
+
+type Can = (p: Perm) => boolean;
+const REASON_MIN = 5; // كما في العقد
+const TONE: Record<string, string> = { active: "badge-success", ok: "badge-success", approved: "badge-success", pending: "badge-warning", restricted: "badge-warning", paused: "badge-warning", suspended: "badge-danger", removed: "badge-danger", rejected: "badge-danger" };
+function Tag({ group, value }: { group: "status" | "moderation" | "market" | "pstatus" | "pmoderation"; value: string }) {
+  const { t } = useI18n();
+  return <span className={`badge ${TONE[value] ?? ""}`}>{t(`storeAdmin.${group}.${value}`)}</span>;
+}
+const useCountry = () => { const { locale } = useI18n(); return (c: string) => new Intl.DisplayNames([locale], { type: "region" }).of(c) ?? c; };
+
+/** قائمة بصفحات: تعود للأولى عند تغيّر التصفية، وتتجاهل رداً متأخراً لتصفية سابقة */
+function usePages<T>(load: (cursor?: string) => Promise<{ items: T[]; nextCursor: string | null }>, deps: unknown[]) {
+  const first = useAsync(() => load(), deps);
+  const [more, setMore] = useState<{ of: unknown; items: T[]; next: string | null } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const extra = more && more.of === first.data ? more : null;
+  const next = extra ? extra.next : first.data?.nextCursor ?? null;
+  const loadMore = async () => {
+    const of = first.data; if (!next || busy) return;
+    setBusy(true);
+    try { const r = await load(next); setMore({ of, items: [...(extra?.items ?? []), ...r.items], next: r.nextCursor }); } finally { setBusy(false); }
+  };
+  return { s: first, items: [...(first.data?.items ?? []), ...(extra?.items ?? [])], next, busy, loadMore, reload: first.reload };
+}
+function More({ p }: { p: { next: string | null; busy: boolean; loadMore(): Promise<void> } }) {
+  const { t } = useI18n(), toast = useToast();
+  return p.next ? <button className="btn btn-ghost" style={{ marginTop: 16 }} disabled={p.busy} onClick={() => p.loadMore().catch((x) => toast(errorText(x, t)))}>{t("common.loadMore")}</button> : null;
+}
+function Search({ onSearch, label }: { onSearch(q: string): void; label: string }) {
+  const { t } = useI18n(), [q, setQ] = useState("");
+  return <form className="row store-search" onSubmit={(e) => { e.preventDefault(); onSearch(q.trim()); }}><input className="input grow" type="search" maxLength={100} value={q} onChange={(e) => { setQ(e.target.value); if (!e.target.value) onSearch(""); }} placeholder={label} aria-label={label} /><button className="btn btn-ghost">{t("common.search")}</button></form>;
+}
+function Filter({ label, value, onChange, group, values }: { label: string; value: string; onChange(v: string): void; group: string; values: readonly string[] }) {
+  const { t } = useI18n();
+  return <select className="input" style={{ width: "auto" }} aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}><option value="">{label}: {t("common.all")}</option>{values.map((v) => <option key={v} value={v}>{t(`storeAdmin.${group}.${v}`)}</option>)}</select>;
+}
+
+type Tab = "requests" | "stores" | "products" | "categories" | "settings";
+export default function StoreAdmin({ can }: { can: Can }) {
+  const { t } = useI18n();
+  const [tab, setTab] = useState<Tab>("requests");
+  const tabs = (["requests", "stores", "products", "categories", "settings"] as const).filter((k) => (k !== "categories" || can("store.categories")) && (k !== "settings" || can("store.settings")));
+  return (
+    <>
+      <Head title={t("admin.store")} />
+      <Tabs value={tab} onChange={setTab} items={tabs.map((k) => [k, t(`storeAdmin.tabs.${k}`)])} />
+      {tab === "requests" && <Stores key="requests" can={can} requests />}
+      {tab === "stores" && <Stores key="stores" can={can} />}
+      {tab === "products" && <Products can={can} />}
+      {tab === "categories" && <Categories />}
+      {tab === "settings" && <Settings />}
+    </>
+  );
+}
+
+function Stores({ can, requests = false }: { can: Can; requests?: boolean }) {
+  const { t, locale } = useI18n(), country = useCountry();
+  const [q, setQ] = useState(""), [moderation, setModeration] = useState(""), [market, setMarket] = useState(""), [open, setOpen] = useState<string | null>(null);
+  const p = usePages((cursor) => call(E.adminStores, { query: { q: q || undefined, cursor, moderation: (moderation || undefined) as AdminStore["moderation"] | undefined, marketplaceStatus: requests ? "pending" : (market || undefined) as AdminStore["marketplaceStatus"] | undefined } }), [q, moderation, market, requests]);
+  return (
+    <>
+      {requests ? <p className="small muted" style={{ marginBottom: 16 }}>{t("storeAdmin.requestsHint")}</p> : (
+        <div className="row wrap" style={{ marginBottom: 16 }}>
+          <Search onSearch={setQ} label={t("storeAdmin.searchStores")} />
+          <Filter label={t("storeAdmin.decision")} value={moderation} onChange={setModeration} group="moderation" values={["ok", "restricted", "suspended"]} />
+          <Filter label={t("storeAdmin.marketCol")} value={market} onChange={setMarket} group="market" values={["none", "pending", "approved", "rejected"]} />
+        </div>
+      )}
+      <Async s={p.s}>{() => p.items.length === 0 ? <Empty icon="store" title={t(requests ? "storeAdmin.noRequests" : "storeAdmin.noStores")} /> : (
+        <div className="table-wrap"><table className="table"><thead><tr><th>{t("storeAdmin.storeCol")}</th><th aria-label={t("common.actions")} /><th>{t("storeAdmin.countryCol")}</th><th>{t("common.status")}</th><th>{t("storeAdmin.decision")}</th><th>{t("storeAdmin.marketCol")}</th><th>{t("common.date")}</th></tr></thead>
+          <tbody>{p.items.map((s) => <tr key={s.id}>
+            <td><b>{s.name}</b> <bdi className="xs faint" dir="ltr">/{s.slug}</bdi></td><td><button className="btn btn-ghost btn-sm" onClick={() => setOpen(s.id)} aria-label={`${t("storeAdmin.review")}: ${s.name}`}>{t("storeAdmin.review")}</button></td><td className="small">{country(s.country)}</td>
+            <td><Tag group="status" value={s.status} /></td><td><Tag group="moderation" value={s.moderation} /></td><td><Tag group="market" value={s.marketplaceStatus} /></td>
+            <td className="small">{fmtDate(s.createdAt, locale)}</td></tr>)}</tbody></table></div>
+      )}</Async>
+      <More p={p} />
+      {open && <StoreDetail id={open} can={can} onClose={() => setOpen(null)} onChanged={p.reload} />}
+    </>
+  );
+}
+
+function StoreDetail({ id, can, onClose, onChanged }: { id: string; can: Can; onClose(): void; onChanged(): void }) {
+  const { t, locale } = useI18n(), loc = useLocalized(), toast = useToast(), country = useCountry(), { user } = useAuth(), { ask, el } = useReason();
+  const s = useAsync(() => call(E.adminStore, { params: { storeId: id } }), [id]);
+  const [busy, setBusy] = useState(false);
+  const decide = async (title: string, send: (reason: string) => Promise<unknown>, initial?: string) => {
+    const reason = await ask(title, { min: REASON_MIN, max: 500, hint: t("storeAdmin.reasonHint"), initial }); if (!reason) return;
+    setBusy(true);
+    try { await send(reason); toast(t("common.saved")); } catch (x) { toast(errorText(x, t)); } finally { setBusy(false); s.reload(); onChanged(); }
+  };
+  const moderate = (m: AdminStore["moderation"]) => decide(t(`storeAdmin.do.${m}`), (reason) => call(E.adminModerateStore, { params: { storeId: id }, body: { moderation: m, reason } }));
+  const market = (d: "approved" | "rejected") => decide(t(`storeAdmin.do.${d}`), (reason) => call(E.adminReviewMarketplace, { params: { storeId: id }, body: { decision: d, reason } }), d === "approved" ? t("storeAdmin.approveNote") : undefined);
+  return (
+    <Modal title={s.data?.store.name ?? t("storeAdmin.storeCol")} onClose={onClose}>
+      <Async s={s}>{({ store: x }) => {
+        const mine = x.ownerId === user?.id, act = can("store.moderate") && !mine, B = (p: { k: string; tone: string; on(): void }) => <button className={`btn btn-sm ${p.tone}`} disabled={busy} onClick={p.on}>{t(`storeAdmin.do.${p.k}`)}</button>;
+        return (
+          <div className="stack">
+            {x.coverUrl && <img src={x.coverUrl} alt="" style={{ width: "100%", aspectRatio: "3 / 1", objectFit: "cover", borderRadius: "var(--r-md)" }} />}
+            <div className="row wrap"><Tag group="status" value={x.status} /><Tag group="moderation" value={x.moderation} /><Tag group="market" value={x.marketplaceStatus} /></div>
+            <UserLine u={x.owner} sub={<>{t("storeAdmin.owner")} · <bdi dir="ltr">@{x.owner.username}</bdi></>} />
+            {loc(x.description) && <p className="small" dir="auto" style={{ whiteSpace: "pre-line" }}>{loc(x.description)}</p>}
+            <dl className="store-facts small">
+              <dt>{t("storeAdmin.link")}</dt><dd><bdi dir="ltr">/s/{x.slug}</bdi></dd>
+              <dt>{t("storeAdmin.country")}</dt><dd>{country(x.country)} (<bdi dir="ltr">{x.currency}</bdi>)</dd>
+              <dt>{t("storeAdmin.team")}</dt><dd>{fmtNum(x.members, locale)}</dd>
+              {x.contactEmail && <><dt>{t("auth.email")}</dt><dd><bdi dir="ltr">{x.contactEmail}</bdi></dd></>}
+              {x.contactPhone && <><dt>{t("storeAdmin.phone")}</dt><dd><bdi dir="ltr">{x.contactPhone}</bdi></dd></>}
+              {x.moderationReason && <><dt>{t("common.reason")}</dt><dd dir="auto">{x.moderationReason}</dd></>}
+            </dl>
+            {mine && can("store.moderate") && <p className="small muted">{t("storeAdmin.ownStore")}</p>}
+            {act && x.marketplaceStatus !== "none" && <div className="stack-1"><b className="small">{t("storeAdmin.marketCol")}</b><div className="row wrap">
+              {x.marketplaceStatus !== "approved" && B({ k: "approved", tone: "btn-primary", on: () => market("approved") })}
+              {x.marketplaceStatus !== "rejected" && B({ k: "rejected", tone: "btn-ghost", on: () => market("rejected") })}
+            </div></div>}
+            {act && <div className="stack-1"><b className="small">{t("storeAdmin.decision")}</b><div className="row wrap">
+              {x.moderation !== "ok" && B({ k: "ok", tone: "btn-primary", on: () => moderate("ok") })}
+              {x.moderation !== "restricted" && B({ k: "restricted", tone: "btn-ghost", on: () => moderate("restricted") })}
+              {x.moderation !== "suspended" && B({ k: "suspended", tone: "btn-danger", on: () => moderate("suspended") })}
+            </div><span className="field-hint">{t("storeAdmin.decisionHint")}</span></div>}
+            <div className="stack-1"><b className="small">{t("storeAdmin.tabs.products")} ({fmtNum(x.products, locale)})</b><ProductList storeId={id} can={can} /></div>
+            <details><summary className="small bold">{t("storeAdmin.activity")}</summary><ul className="plain small">{x.activity.map((a) => <li key={a.id} className="row between"><span>{t(`storeAdmin.act.${a.action.replaceAll(".", "_")}`)}{typeof a.meta.reason === "string" && <span className="muted" dir="auto">: {a.meta.reason}</span>}</span><span className="xs faint">{fmtDate(a.createdAt, locale)}</span></li>)}</ul></details>
+          </div>
+        );
+      }}</Async>
+      {el}
+    </Modal>
+  );
+}
+
+function Products({ can }: { can: Can }) {
+  const { t } = useI18n(), [q, setQ] = useState(""), [status, setStatus] = useState(""), [moderation, setModeration] = useState("");
+  return <>
+    <div className="row wrap" style={{ marginBottom: 16 }}>
+      <Search onSearch={setQ} label={t("storeAdmin.searchProducts")} />
+      <Filter label={t("common.status")} value={status} onChange={setStatus} group="pstatus" values={["active", "draft", "archived"]} />
+      <Filter label={t("storeAdmin.decision")} value={moderation} onChange={setModeration} group="pmoderation" values={["ok", "removed"]} />
+    </div>
+    <ProductList can={can} q={q} status={status} moderation={moderation} showStore />
+  </>;
+}
+function ProductList({ can, storeId, q, status, moderation, showStore }: { can: Can; storeId?: string; q?: string; status?: string; moderation?: string; showStore?: boolean }) {
+  const { t, locale } = useI18n(), loc = useLocalized(), toast = useToast(), { user } = useAuth(), { ask, el } = useReason();
+  const p = usePages((cursor) => call(E.adminProducts, { query: { cursor, storeId, q: q || undefined, status: (status || undefined) as AdminProduct["status"] | undefined, moderation: (moderation || undefined) as AdminProduct["moderation"] | undefined } }), [storeId, q, status, moderation]);
+  const [open, setOpen] = useState<string | null>(null), [busy, setBusy] = useState(false);
+  const decide = async (x: AdminProduct) => {
+    const to = x.moderation === "ok" ? "removed" as const : "ok" as const;
+    const reason = await ask(t(`storeAdmin.do.product_${to}`), { min: REASON_MIN, max: 500, hint: t("storeAdmin.reasonHint") }); if (!reason) return;
+    setBusy(true);
+    try { await call(E.adminModerateProduct, { params: { id: x.id }, body: { moderation: to, reason } }); toast(t("common.saved")); } catch (e) { toast(errorText(e, t)); } finally { setBusy(false); p.reload(); }
+  };
+  const price = (x: AdminProduct) => { const v = x.variants.filter((i) => i.active).map((i) => i.price).sort((a, b) => a.amount - b.amount); return v.length ? (v[0].amount === v.at(-1)!.amount ? "" : `${t("storeAdmin.from")} `) + formatMoney(v[0], locale) : "—"; };
+  return <>
+    <Async s={p.s}>{() => p.items.length === 0 ? <p className="small muted">{t("storeAdmin.noProducts")}</p> : (
+      <ul className="plain store-products">{p.items.map((x) => <li key={x.id}>
+        {x.images[0] ? <img src={x.images[0].url} alt="" loading="lazy" /> : <span className="ph" />}
+        <div className="grow">
+          <button className="linkish" aria-expanded={open === x.id} onClick={() => setOpen(open === x.id ? null : x.id)}>{loc(x.title)}</button>
+          <div className="xs muted">{price(x)}{showStore && <> · {x.store.name}</>}</div>
+          <div className="row wrap" style={{ marginTop: 4 }}><Tag group="pstatus" value={x.status} />{x.moderation === "removed" && <Tag group="pmoderation" value="removed" />}</div>
+          {open === x.id && <div className="stack-1" style={{ marginTop: 8 }}>
+            {x.moderationReason && <p className="small"><b>{t("common.reason")}:</b> <span dir="auto">{x.moderationReason}</span></p>}
+            <p className="small" dir="auto" style={{ whiteSpace: "pre-line" }}>{loc(x.description) || t("storeAdmin.noDescription")}</p>
+            {x.images.length > 1 && <div className="row wrap">{x.images.map((i) => <img key={i.mediaId} src={i.url} alt="" loading="lazy" />)}</div>}
+          </div>}
+        </div>
+        {can("store.moderate") && x.store.ownerId !== user?.id && <button className="btn btn-ghost btn-sm" disabled={busy} aria-label={`${t(`storeAdmin.do.product_${x.moderation === "ok" ? "removed" : "ok"}`)}: ${loc(x.title)}`} onClick={() => decide(x)}>{t(x.moderation === "ok" ? "storeAdmin.remove" : "storeAdmin.restore")}</button>}
+      </li>)}</ul>
+    )}</Async>
+    <More p={p} />{el}
+  </>;
+}
+
+function Categories() {
+  const { t, locale } = useI18n(), loc = useLocalized();
+  const s = useAsync(() => call(E.adminCategories, {}), []);
+  const [edit, setEdit] = useState<Category | "new" | null>(null);
+  return <>
+    <div className="row between" style={{ marginBottom: 16 }}><p className="small muted">{t("storeAdmin.categoriesHint")}</p><button className="btn btn-primary btn-sm" onClick={() => setEdit("new")}>{t("storeAdmin.newCategory")}</button></div>
+    <Async s={s}>{({ items }) => items.length === 0 ? <Empty icon="store" title={t("storeAdmin.noCategories")} /> : (
+      <div className="table-wrap"><table className="table"><thead><tr><th>{t("storeAdmin.name")}</th><th>{t("storeAdmin.parent")}</th><th>{t("admin.sortOrder")}</th><th>{t("common.status")}</th><th /></tr></thead>
+        <tbody>{items.map((c) => { const up = items.find((x) => x.id === c.parentId); return <tr key={c.id}>
+          <td><b>{loc(c.name)}</b> <bdi className="xs faint" dir="ltr">{c.slug}</bdi></td><td className="small">{up ? loc(up.name) : "—"}</td><td className="small">{fmtNum(c.sort, locale)}</td>
+          <td><span className={`badge ${c.active ? "badge-success" : ""}`}>{t(c.active ? "storeAdmin.shown" : "storeAdmin.hidden")}</span></td>
+          <td><button className="btn btn-ghost btn-sm" aria-label={`${t("common.edit")}: ${loc(c.name)}`} onClick={() => setEdit(c)}>{t("common.edit")}</button></td></tr>; })}</tbody></table></div>
+    )}</Async>
+    {edit && <CategoryForm init={edit === "new" ? null : edit} all={s.data?.items ?? []} onClose={(saved) => { setEdit(null); if (saved) s.reload(); }} />}
+  </>;
+}
+const LANGS = [["ar", "العربية"], ["en", "English"], ["fr", "Français"]] as const;
+function CategoryForm({ init, all, onClose }: { init: Category | null; all: Category[]; onClose(saved: boolean): void }) {
+  const { t } = useI18n(), loc = useLocalized(), toast = useToast();
+  const [f, setF] = useState({ slug: init?.slug ?? "", name: { ar: "", en: "", fr: "", ...init?.name }, parentId: init?.parentId ?? "", sort: String(init?.sort ?? 0), active: init?.active ?? true });
+  const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
+  const name = Object.fromEntries(Object.entries(f.name).map(([k, v]) => [k, v.trim()]).filter(([, v]) => v));
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault(); if (!Object.keys(name).length) return setError(t("storeAdmin.nameRequired"));
+    setBusy(true); setError(null);
+    try {
+      if (init) await call(E.adminUpdateCategory, { params: { id: init.id }, body: { name, sort: Number(f.sort), active: f.active } });
+      else await call(E.adminCreateCategory, { body: { slug: f.slug, name, sort: Number(f.sort), parentId: f.parentId || null } });
+      toast(t("common.saved")); onClose(true);
+    } catch (x) { setError(errorText(x, t)); setBusy(false); }
+  };
+  return (
+    <Modal title={t(init ? "storeAdmin.editCategory" : "storeAdmin.newCategory")} onClose={() => onClose(false)}>
+      <form className="stack" onSubmit={save}>
+        {LANGS.map(([l, label]) => <Field key={l} label={`${t("storeAdmin.name")} (${label})`}><input className="input" dir={l === "ar" ? "rtl" : "ltr"} maxLength={80} value={f.name[l]} onChange={(e) => setF({ ...f, name: { ...f.name, [l]: e.target.value } })} /></Field>)}
+        {!init && <>
+          <Field label={t("storeAdmin.slug")} hint={t("storeAdmin.slugHint")}><input className="input" dir="ltr" required minLength={3} maxLength={48} pattern="[a-z0-9]+(-[a-z0-9]+)*" value={f.slug} onChange={(e) => setF({ ...f, slug: e.target.value.toLowerCase() })} /></Field>
+          <Field label={t("storeAdmin.parent")}><select className="input" value={f.parentId} onChange={(e) => setF({ ...f, parentId: e.target.value })}><option value="">{t("storeAdmin.noParent")}</option>{all.filter((c) => !c.parentId).map((c) => <option key={c.id} value={c.id}>{loc(c.name)}</option>)}</select></Field>
+        </>}
+        <Field label={t("admin.sortOrder")} hint={t("storeAdmin.sortHint")}><input className="input" type="number" required min={0} max={10000} value={f.sort} onChange={(e) => setF({ ...f, sort: e.target.value })} /></Field>
+        {init && <label className="row between small"><span>{t("storeAdmin.showCategory")}</span><input type="checkbox" className="switch" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /></label>}
+        {error && <p className="field-error" role="alert">{error}</p>}
+        <button className="btn btn-primary btn-block" disabled={busy}>{t("common.save")}</button>
+      </form>
+    </Modal>
+  );
+}
+
+const LIMITS = [["maxStoresPerOwner", 0, 100], ["maxProductsPerStore", 0, 1_000_000], ["maxVariantsPerProduct", 1, 200], ["maxImagesPerProduct", 0, 30]] as const;
+function Settings() {
+  const { t } = useI18n(), toast = useToast();
+  const s = useAsync(() => call(E.adminSettings, {}), []);
+  const [f, setF] = useState<(Record<(typeof LIMITS)[number][0], string> & Pick<StoreSettings, "openRegistration" | "marketplaceRequiresReview">) | null>(null), [busy, setBusy] = useState(false);
+  const from = (x: StoreSettings) => ({ ...x, ...(Object.fromEntries(LIMITS.map(([k]) => [k, String(x[k])])) as Record<(typeof LIMITS)[number][0], string>) });
+  useEffect(() => { if (s.data) setF(from(s.data.settings)); }, [s.data]);
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault(); if (!f || !s.data) return;
+    const all: StoreSettings = { ...s.data.settings, openRegistration: f.openRegistration, marketplaceRequiresReview: f.marketplaceRequiresReview, ...(Object.fromEntries(LIMITS.map(([k]) => [k, Number(f[k])])) as Pick<StoreSettings, (typeof LIMITS)[number][0]>) };
+    // نرسل ما تغيّر فقط حتى لا نلغي تعديل مدير آخر
+    const body = Object.fromEntries(Object.entries(all).filter(([k, v]) => s.data!.settings[k as keyof StoreSettings] !== v)) as Partial<StoreSettings>;
+    setBusy(true);
+    try { s.setData(await call(E.adminUpdateSettings, { body })); toast(t("common.saved")); } catch (x) { toast(errorText(x, t)); } finally { setBusy(false); }
+  };
+  return <Async s={s}>{() => !f ? <Loading /> : (
+    <form className="stack" style={{ maxWidth: 560 }} onSubmit={save}>
+      {(["openRegistration", "marketplaceRequiresReview"] as const).map((k) => <label key={k} className="row between"><span><b className="small">{t(`storeAdmin.set.${k}`)}</b><span className="field-hint" style={{ display: "block" }}>{t(`storeAdmin.set.${k}Hint`)}</span></span><input type="checkbox" className="switch" checked={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.checked })} /></label>)}
+      {LIMITS.map(([k, min, max]) => <Field key={k} label={t(`storeAdmin.set.${k}`)}><input className="input" type="number" required min={min} max={max} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></Field>)}
+      <p className="field-hint">{t("storeAdmin.set.limitsHint")}</p>
+      <button className="btn btn-primary" style={{ justifySelf: "start" }} disabled={busy}>{t("common.save")}</button>
+    </form>
+  )}</Async>;
+}
