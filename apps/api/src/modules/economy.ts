@@ -26,6 +26,7 @@ export const giftFx = (g: typeof G.$inferSelect) => ({
 });
 
 const webhookDone = async (id: string) => (await db.select({ id: schema.webhookEvents.id }).from(schema.webhookEvents).where(eq(schema.webhookEvents.id, id))).length > 0;
+const earlyRefund = (paymentIntent: string) => `stripe-refund:${paymentIntent}`;
 const markWebhookDone = (id: string, provider: string, type: string) => db.insert(schema.webhookEvents).values({ id, provider, type }).onConflictDoNothing();
 
 export default async function economyRoutes(app: FastifyInstance) {
@@ -104,14 +105,22 @@ export default async function economyRoutes(app: FastifyInstance) {
         const [p] = await db.select().from(PAY).where(and(eq(PAY.id, s.metadata.paymentId), eq(PAY.providerRef, s.id)));
         if (p && p.campaignId && s.amount_total === p.amountCents && s.currency?.toUpperCase() === p.currency) {
           const { fundCampaignPayment } = await import("./ads.js");
-          await fundCampaignPayment(p.id, { sessionId: s.id, paymentIntent: s.payment_intent });
+          if (s.payment_intent && await webhookDone(earlyRefund(s.payment_intent))) {
+            req.log.error({ paymentId: p.id, event: event.id }, "stripe: campaign payment already refunded — not funded, manual review");
+          } else await fundCampaignPayment(p.id, { sessionId: s.id, paymentIntent: s.payment_intent });
         } else if (p && s.amount_total === p.amountCents && s.currency?.toUpperCase() === p.currency) {
+          // الاسترداد قد يسبق حدث الدفع (تأخر أو إعادة إرسال): نضيف ثم نسترد فوراً، فلا يبقى رصيد لدفعة أُعيدت
           const r = await creditPayment(p.id, { sessionId: s.id, paymentIntent: s.payment_intent }).catch((e) => {
             // دفعة أُغلقت سابقاً (failed/refunded): إعادة الإرسال لن تغيّر شيئاً، فتُسجَّل للمراجعة اليدوية بدل تكرارها أياماً
             if ((e as { code?: string }).code !== "payment_not_pending") throw e;
             req.log.error({ paymentId: p.id, event: event.id }, "stripe: paid event for a closed payment — manual review");
             return null;
           });
+          if (s.payment_intent && await webhookDone(earlyRefund(s.payment_intent))) {
+            await refundPayment("stripe", p.providerRef, "stripe_refund");
+            await markWebhookDone(eventId, "stripe", event.type);
+            return { received: true };
+          }
           if (r && !r.replay) await notify({ userId: p.userId, type: "recharge", entityType: "payment", entityId: p.id, data: { coins: r.payment.coinsCredited } });
         }
       }
@@ -120,7 +129,10 @@ export default async function economyRoutes(app: FastifyInstance) {
       await db.update(PAY).set({ status: "failed", failureReason: event.type }).where(and(eq(PAY.provider, "stripe"), eq(PAY.providerRef, s.id), eq(PAY.status, "pending")));
     } else if (event.type === "charge.refunded") {
       const ch = event.data.object as { payment_intent: string };
-      const [p] = await db.select().from(PAY).where(and(eq(PAY.provider, "stripe"), sql`${PAY.raw}->>'paymentIntent' = ${ch.payment_intent}`));
+      const find = async () => (await db.select().from(PAY).where(and(eq(PAY.provider, "stripe"), sql`${PAY.raw}->>'paymentIntent' = ${ch.payment_intent}`)))[0];
+      let p = await find();
+      // لم تُسجَّل الدفعة بعد: نترك علامة ثم نعيد البحث، فأي ترتيب متزامن للحدثين ينتهي بالاسترداد
+      if (!p && ch.payment_intent) { await markWebhookDone(earlyRefund(ch.payment_intent), "stripe", "early_refund"); p = await find(); }
       if (p?.campaignId) {
         // استرداد كامل خارجي لحملة: تُلغى الحملة. الاسترداد الجزئي للميزانية غير المنفقة يصدر منا ولا يُعاد معالجته.
         const full = (event.data.object as { amount_refunded?: number }).amount_refunded === p.amountCents;

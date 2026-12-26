@@ -43,6 +43,16 @@ describe("تسجيل الدخول: حد المحاولات لكل حساب", () 
     expect(codes).toEqual([...Array(10).fill(401), 429]);
   });
 
+  it("زمن الرد لا يكشف وجود الحساب", async () => {
+    const u = await makeUser();
+    const time = async (id: string) => { const t = performance.now(); await login(id, "wrong"); return performance.now() - t; };
+    await time(`warm${uniq()}@whsto.test`);
+    const med = (a: number[]) => a.sort((x, y) => x - y)[Math.floor(a.length / 2)];
+    const real: number[] = [], ghost: number[] = [];
+    for (let i = 0; i < 9; i++) { real.push(await time(u.email)); ghost.push(await time(`g${uniq()}@whsto.test`)); }
+    expect(med(ghost)).toBeGreaterThan(med(real) * 0.5);
+  });
+
   it("النجاح يصفّر العدّاد، ولا يترك أثر محاولة فاشلة، ولا يتأثر حساب آخر", async () => {
     const u = await makeUser(), other = await makeUser();
     for (let i = 0; i < 9; i++) await login(u.email, "wrong");
@@ -192,6 +202,14 @@ describe("Webhook الدفع: لا تضيع دفعة عند فشل مؤقت", ()
     expect(await state()).toEqual({ payment: "succeeded", coins: 500, event: 1 });
     const n = await db.select().from(schema.notifications).where(and(eq(schema.notifications.userId, u.id), eq(schema.notifications.type, "recharge")));
     expect(n).toHaveLength(1);
+  });
+
+  it("استرداد وصل قبل حدث الدفع: لا يبقى رصيد", async () => {
+    const { event, state } = await setup();
+    const refund = { id: `evt_${uniq()}`, object: "event", type: "charge.refunded", data: { object: { payment_intent: event.data.object.payment_intent, amount_refunded: 499 } } };
+    expect((await send(refund)).statusCode).toBe(200);
+    expect((await send(event)).statusCode).toBe(200);
+    expect(await state()).toEqual({ payment: "refunded", coins: 0, event: 1 });
   });
 
   it("توقيع مزور لا يُسجَّل ولا يضيف رصيداً", async () => {
