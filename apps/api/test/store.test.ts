@@ -4,7 +4,7 @@ vi.hoisted(() => { process.env.STORE_ENABLED = "true"; });
 import { can, COUNTRIES, createStoreClient, currencyExponent, endpoints as E, formatMoney, parseMoney, ROLE_PERMISSIONS, STORE_ROLES, StoreApiError, type Endpoint, type StoreClient } from "@whsto/store-api";
 import { db, pool, schema } from "../src/db/index.js";
 import { migrateDown, migrateUp, pendingMigrations } from "../src/store/migrate.js";
-import { enterStore, withPlatform, withPublic, withUser } from "../src/store/context.js";
+import { enterStore, withoutContext, withPlatform, withPublic, withUser } from "../src/store/context.js";
 import { normalize } from "../src/store/lib.js";
 import * as T from "../src/store/schema.js";
 import { COUNTRY_CODES } from "../src/lib/identity.js";
@@ -263,7 +263,8 @@ describe("العزل", () => {
     const a = await user(), b = await user(), s = await newStore(a), p = await newProduct(a, s.id), v = p.variants[0].id, sb = await newStore(b);
     await a.c.call(E.createAddress, { body: { recipient: "سر", phone: "+213555000111", country: "DZ", city: "الجزائر", line1: "شارع" } });
     for (const t of ["stores", "store_slugs", "members", "products", "product_variants", "inventory_movements", "activity", "customers", "addresses", "notifications"]) {
-      const { rows } = await pool.query(`SELECT count(*)::int n FROM store.${t} WHERE to_jsonb(${t})::text LIKE '%' || $1 || '%'`, [["customers", "addresses", "notifications"].includes(t) ? a.id : s.id]);
+      const id = ["customers", "addresses", "notifications"].includes(t) ? a.id : s.id;
+      const { rows } = await withoutContext((tx) => tx.execute(sql`SELECT count(*)::int n FROM store.${sql.identifier(t)} t WHERE to_jsonb(t)::text LIKE '%' || ${id} || '%'`));
       expect([t, rows[0].n]).toEqual([t, 0]);
     }
     const inB = <R>(f: (tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) => Promise<R>) => withUser(b.id, async ({ tx }) => { await enterStore(tx, sb.id); return f(tx); });

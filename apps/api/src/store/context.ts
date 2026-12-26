@@ -11,9 +11,20 @@ import * as T from "./schema.js";
  * - withStore: متجر واحد بعد فحص العضوية والصلاحية    - withPlatform: لوحة الإدارة (بعد requirePermission)
  */
 export type Scope = { tx: Tx; userId: string | null; after: Array<() => void> };
+/**
+ * دور القاعدة الذي يخضع للعزل. على Neon يتصل الخادم بدور يملك BYPASSRLS فيتجاوز السياسات، لذا تنتقل المعاملة إلى دور
+ * مقيّد حتى نهايتها. إن كان دور الاتصال خاضعاً أصلاً فلا تغيير، وإن غاب الدور المقيّد فشلت المعاملة بدل أن تعمل بلا عزل.
+ */
+export const STORE_ROLE = "whsto_store";
+export const enterRole = (tx: Tx) => tx.execute(sql`SELECT set_config('role', ${STORE_ROLE}, true) FROM pg_roles WHERE rolname = current_user AND (rolsuper OR rolbypassrls)`);
+/** للمعاملات المشتركة مع WHSTO: يعيد دور الاتصال بعد انتهاء عمل المتجر */
+export const leaveRole = (tx: Tx) => tx.execute(sql`SELECT set_config('role', 'none', true)`);
+/** بلا أي سياق: يُثبت أن السياسات تخفي كل شيء */
+export const withoutContext = <R>(fn: (tx: Tx) => Promise<R>) => db.transaction(async (tx) => { await enterRole(tx); return fn(tx); });
 async function run<R>(ctx: { user?: string; platform?: boolean }, fn: (s: Scope) => Promise<R>): Promise<R> {
   const after: Array<() => void> = [];
   const r = await db.transaction(async (tx) => {
+    await enterRole(tx);
     await tx.execute(sql`SELECT set_config('store.user_id', ${ctx.user ?? ""}, true), set_config('store.store_id', '', true), set_config('store.platform', ${ctx.platform ? "on" : ""}, true)`);
     return fn({ tx, userId: ctx.user ?? null, after });
   });

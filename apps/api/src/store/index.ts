@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { sql } from "drizzle-orm";
 import { onAccountDelete } from "../lib/account-hooks.js";
-import { db } from "../db/index.js";
+import { withoutContext } from "./context.js";
 import { pendingMigrations } from "./migrate.js";
 import { checkStoreAccount } from "./account.js";
 import publicRoutes from "./routes/public.js";
@@ -18,8 +18,10 @@ export async function storeModule(app: FastifyInstance) {
   if (pending.length) { app.log.error({ pending }, "store: disabled — run store:migrate up"); return; }
 
   // عزل المتاجر يعتمد على RLS، ودور superuser أو BYPASSRLS يتجاوزه بصمت
-  const [role] = (await db.execute(sql`SELECT rolsuper OR rolbypassrls AS bypass FROM pg_roles WHERE rolname = current_user`)).rows as Array<{ bypass: boolean }>;
-  if (role?.bypass !== false) { app.log.error("store: disabled — database role bypasses row level security"); return; }
+  const bypass = await withoutContext(async (tx) => {
+    return ((await tx.execute(sql`SELECT rolsuper OR rolbypassrls AS bypass FROM pg_roles WHERE rolname = current_user`)).rows as Array<{ bypass: boolean }>)[0]?.bypass;
+  }).catch(() => true);
+  if (bypass !== false) { app.log.error("store: disabled — database role bypasses row level security"); return; }
 
   onAccountDelete("store", checkStoreAccount);
   for (const r of [publicRoutes, previewRoutes, shopperRoutes, merchantRoutes, catalogRoutes, orderRoutes, adminRoutes]) await app.register(r);

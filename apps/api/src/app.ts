@@ -63,6 +63,7 @@ export async function buildApp(opts: { logger?: boolean } = {}): Promise<Fastify
     if (svcCache && Date.now() - svcCache.at < 30_000) return svcCache.body;
     const { rtcHealth } = await import("./lib/rtc.js");
     const body = {
+      db: await (await import("./db/health.js")).dbHealth(),
       rtc: await rtcHealth(),
       storage: await (await import("./lib/storage.js")).storageHealth(),
       mail: await (await import("./lib/mailer.js")).mailHealth(),

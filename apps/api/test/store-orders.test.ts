@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { eq } from "drizzle-orm";
+import { sql, eq } from "drizzle-orm";
 vi.hoisted(() => { process.env.STORE_ENABLED = "true"; });
 import { createStoreClient, endpoints as E, ORDER_NEXT, ORDER_STATUSES, type OrderStatus, type StoreClient } from "@whsto/store-api";
 import { db, pool, schema, type Tx } from "../src/db/index.js";
 import { migrateUp } from "../src/store/migrate.js";
-import { enterStore, withPlatform, withUser } from "../src/store/context.js";
+import { withoutContext, enterStore, withPlatform, withUser } from "../src/store/context.js";
 import * as T from "../src/store/schema.js";
 import { api, getApp, lastCode, makeUser, uniq } from "./helpers.js";
 
@@ -197,7 +197,7 @@ describe("مسار الطلب", () => {
     const x = await shop(), y = await shop(), u = await buyer(), z = await buyer(), { id } = await buy(u, x);
     for (const e of [E.order, E.cancelOrder, E.receiveOrder]) await fails(z.c.call(e, { params: { id } }), 404, "order_not_found");
     await fails(step(y.o, y, id, "confirmed"), 404, "order_not_found");
-    for (const t of ["orders", "order_items", "order_events", "cart_items", "cases", "shipping_rates"]) if (t !== "shipping_rates") expect([t, (await pool.query(`SELECT count(*)::int n FROM store.${t}`)).rows[0].n]).toEqual([t, 0]);
+    for (const t of ["orders", "order_items", "order_events", "cart_items", "cases", "shipping_rates"]) if (t !== "shipping_rates") expect([t, (await withoutContext((tx) => tx.execute(sql.raw(`SELECT count(*)::int n FROM store.${t}`)))).rows[0].n]).toEqual([t, 0]);
     const inY = <R>(f: (tx: Tx) => Promise<R>) => withUser(y.o.id, async ({ tx }) => { await enterStore(tx, y.s.id); return f(tx); });
     for (const t of [T.orders, T.orderItems, T.orderEvents, T.rates]) expect((await inY((tx) => tx.select().from(t))).filter((r) => r.storeId !== y.s.id)).toEqual([]);
     expect(await inY((tx) => tx.update(T.orders).set({ status: "cancelled" }).where(eq(T.orders.id, id)).returning())).toEqual([]);

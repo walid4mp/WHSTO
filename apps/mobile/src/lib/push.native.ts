@@ -26,11 +26,38 @@ Notifications.setNotificationHandler({
 });
 
 const K = "whsto.pushToken";
+/** الرمز المسجّل في الخادم خلال هذه الجلسة: لا نعيد إرساله إن لم يتغير */
+let registered: string | null = null;
 async function register(token: string) {
+  if (registered === token) return;
   await api("/me/push-tokens", { body: { token, platform: Platform.OS === "ios" ? "ios" : "android" } });
+  registered = token;
   const old = await store.get(K);
   if (old && old !== token) await api("/me/push-tokens", { method: "DELETE", body: { token: old } }).catch(() => {});
   await store.set(K, token);
+}
+
+/**
+ * مزامنة واحدة في كل مرة. مهم: على Android يستدعي getExpoPushTokenAsync داخلياً getDevicePushTokenAsync،
+ * وكل استدعاء له يُطلق حدث addPushTokenListener بالرمز نفسه. لو أعاد المستمع المزامنة بلا قيد لدخلنا
+ * حلقة لا تنتهي (كانت تُرسل عشرات الطلبات في الثانية إلى /me/push-tokens فيرد الخادم 429 على كل شيء).
+ */
+let syncing: Promise<void> | null = null;
+let lastDevice: string | null = null;
+function syncToken(): Promise<void> {
+  if (syncing) return syncing;
+  syncing = (async () => {
+    try { const { token } = await currentPushToken(); await register(token); }
+    finally { syncing = null; }
+  })();
+  return syncing;
+}
+/** حدث تغيّر رمز الجهاز: نتصرف فقط إن تغيّر الرمز فعلاً، ونتجاهل الأحداث الناتجة عن مزامنتنا نحن */
+function onDeviceToken(ev: { data?: unknown }) {
+  const d = typeof ev?.data === "string" ? ev.data : null;
+  if (syncing || !d || d === lastDevice) { if (d) lastDevice = d; return; }
+  lastDevice = d;
+  syncToken().catch(() => {});
 }
 
 const projectId = (): string | undefined =>
@@ -93,12 +120,11 @@ export function usePushRegistration(enabled: boolean) {
         let perm = await Notifications.getPermissionsAsync();
         if (!perm.granted && perm.canAskAgain) perm = await Notifications.requestPermissionsAsync();
         if (!perm.granted || !alive) return;
-        const { token } = await currentPushToken();
-        if (alive) await register(token);
+        await syncToken();
       } catch (e) { console.warn("[push] registration skipped:", (e as Error).message); }
     })();
     // تغيّر رمز FCM (نادر): نعيد اشتقاق رمز Expo منه بدل تسجيل الرمز الأصلي فيتكرر الجهاز
-    const tokenSub = Notifications.addPushTokenListener(() => { currentPushToken().then((x) => register(x.token)).catch(() => {}); });
+    const tokenSub = Notifications.addPushTokenListener(onDeviceToken);
     const tapSub = Notifications.addNotificationResponseReceivedListener(openResponse);
     // فُتح التطبيق المغلق بالضغط على إشعار: نفتح الشاشة المعنية بعد تركيب التنقل، ثم نمسح الضغطة كي لا تتكرر
     const last = Notifications.getLastNotificationResponse();
@@ -114,4 +140,5 @@ export async function unregisterPush() {
   if (!token) return;
   await api("/me/push-tokens", { method: "DELETE", body: { token } }).catch(() => {});
   await store.del(K);
+  registered = null;
 }

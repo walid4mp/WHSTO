@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type pg from "pg";
 import { pool } from "../db/index.js";
+import { STORE_ROLE } from "./context.js";
 import { sha256 } from "../lib/crypto.js";
 
 /**
@@ -39,8 +40,21 @@ export const migrateUp = () => locked(async (c) => {
     await c.query("INSERT INTO public.__store_migrations (id, checksum) VALUES ($1, $2)", [m.id, m.checksum]);
     ran.push(m.id);
   }
+  await grantStoreRole(c);
   return ran;
 });
+
+/** دور بلا تسجيل دخول يخضع للعزل، يُنشأ فقط إن كان دور الاتصال يتجاوز RLS (مثل دور Neon الافتراضي) */
+async function grantStoreRole(c: pg.PoolClient) {
+  if (!(await c.query("SELECT 1 FROM pg_roles WHERE rolname = current_user AND (rolsuper OR rolbypassrls)")).rowCount) return;
+  await c.query(`DO $$ BEGIN CREATE ROLE ${STORE_ROLE} NOLOGIN NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$`);
+  if (!(await c.query("SELECT 1 FROM pg_roles WHERE rolname = $1 AND NOT rolsuper AND NOT rolbypassrls", [STORE_ROLE])).rowCount) throw new Error(`الدور ${STORE_ROLE} موجود لكنه يتجاوز العزل`);
+  await c.query(`GRANT ${STORE_ROLE} TO CURRENT_USER WITH INHERIT FALSE, SET TRUE`);
+  for (const s of ["public", "store"]) await c.query(`GRANT USAGE ON SCHEMA ${s} TO ${STORE_ROLE};
+    GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ${s} TO ${STORE_ROLE}; GRANT USAGE ON ALL SEQUENCES IN SCHEMA ${s} TO ${STORE_ROLE};
+    ALTER DEFAULT PRIVILEGES IN SCHEMA ${s} GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${STORE_ROLE}; ALTER DEFAULT PRIVILEGES IN SCHEMA ${s} GRANT USAGE ON SEQUENCES TO ${STORE_ROLE}`);
+  await c.query(`REVOKE ALL ON public.__store_migrations, public.sessions, public.otp_codes FROM ${STORE_ROLE}`);
+}
 
 /** يعيد آخر هجرة. يرفض إن كان في المتجر أي متجر أو متسوق، حتى لا تُحذف بيانات بالخطأ */
 export const migrateDown = (withData = false) => locked(async (c) => {

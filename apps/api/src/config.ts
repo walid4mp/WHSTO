@@ -15,6 +15,9 @@ const schema = z.object({
   STORE_WEB_URL: z.url().default("https://store.whsto.com"),
   WEB_ORIGINS: z.string().default("http://localhost:5173,http://localhost:5174,http://localhost:5175"),
   DATABASE_URL: z.string().default("postgres://whsto:whsto_dev@localhost:5432/whsto"),
+  /** اتصال مباشر (بلا pooler) للترحيلات. على Neon يُشتق تلقائياً من DATABASE_URL */
+  DATABASE_URL_DIRECT: z.string().optional(),
+  DATABASE_POOL_MAX: z.coerce.number().int().min(2).max(100).default(20),
   REDIS_URL: z.string().optional(),
   JWT_SECRET: z.string().min(32).default("dev-only-insecure-jwt-secret-change-me-0000"),
   /** مفتاح 32 بايت (hex) لتشفير أسرار 2FA وغيرها */

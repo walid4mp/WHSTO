@@ -14,7 +14,7 @@ import { expireLiveLocations } from "./modules/locations.js";
 import { sendDueScheduled } from "./modules/chatTools.js";
 
 /**
- * مهام دورية. تعمل نسخة واحدة فقط عبر كل الخوادم بفضل pg_try_advisory_lock،
+ * مهام دورية. تعمل نسخة واحدة فقط عبر كل الخوادم بفضل pg_try_advisory_xact_lock،
  * لذا يمكن تشغيل عدة نسخ من الـ API بأمان.
  */
 const LOCK_ID = 774_211; // معرف ثابت لقفل المهام
@@ -24,7 +24,9 @@ let lastSuggestSweep = 0;
 export async function runJobsOnce(log?: FastifyBaseLogger, opts: { force?: boolean } = {}) {
   const client = await pool.connect();
   try {
-    const { rows } = await client.query<{ ok: boolean }>("SELECT pg_try_advisory_lock($1) AS ok", [LOCK_ID]);
+    // قفل على مستوى المعاملة: يعمل مع Connection Pooling (Neon/PgBouncer)، ويتحرر تلقائياً عند أي انقطاع
+    await client.query("BEGIN");
+    const { rows } = await client.query<{ ok: boolean }>("SELECT pg_try_advisory_xact_lock($1) AS ok", [LOCK_ID]);
     if (!rows[0].ok) return { skipped: true };
     const out: Record<string, number> = {};
     const step = async (name: string, fn: () => Promise<number>) => {
@@ -113,10 +115,9 @@ export async function runJobsOnce(log?: FastifyBaseLogger, opts: { force?: boole
       await step("abandonedMedia", () => purgeMedia(null, "abandoned_upload"));
       await step("staleUploads", () => cleanStaleUploads());
     }
-    await client.query("SELECT pg_advisory_unlock($1)", [LOCK_ID]);
     return out;
   } finally {
-    client.release();
+    await client.query("ROLLBACK").then(() => client.release(), (e: Error) => client.release(e));
   }
 }
 

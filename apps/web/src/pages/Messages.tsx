@@ -658,7 +658,7 @@ export default function Messages() {
               <button type="button" className="icon-btn conv-more" aria-label={t("chat.chatOptions")} onClick={(e) => { e.preventDefault(); e.stopPropagation(); setMenuFor(c); }} data-testid="conv-more"><Icon name="more" size={18} /></button>
             </Link>))}
       </aside>
-      {id ? <Thread key={id} id={id} onRead={list.reload} /> : <section className="thread" style={{ display: "grid", placeItems: "center" }}><Empty icon="chat" title={t("messages.pick")} /></section>}
+      {id ? <Thread key={id} id={id} onRead={list.reload} /> : <section className="thread thread-empty"><Empty icon="chat" title={t("messages.pick")} /></section>}
       {newChat && <NewChat onClose={() => setNewChat(false)} />}
       {menuFor && <ConvMenu c={menuFor} onDone={list.reload} onClose={() => setMenuFor(null)} />}
     </main>

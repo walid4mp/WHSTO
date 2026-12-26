@@ -111,6 +111,7 @@ const ar = {
   },
   explore: { reasons: { followed_by_people_you_follow: "يتابعه أشخاص تتابعهم", popular: "رائج على WHSTO" }, title: "استكشاف", placeholder: "ابحث عن أشخاص أو منشورات أو وسوم", people: "أشخاص", posts: "منشورات", tags: "وسوم", trendingTags: "الوسوم الرائجة", suggested: "مقترحون لك", noResults: "لا نتائج مطابقة" },
   messages: {
+    send: "إرسال",
     title: "الرسائل", newChat: "محادثة جديدة", search: "ابحث في المحادثات", empty: "لا محادثات بعد", emptySub: "ابدأ محادثة مع أصدقائك",
     pick: "اختر محادثة للبدء", typeMessage: "اكتب رسالة…", typing: "يكتب…", online: "متصل الآن", requests: "طلبات المراسلة", inbox: "الوارد",
     deleted: "تم حذف هذه الرسالة", edited: "معدّلة", seen: "شوهدت", call: "مكالمة صوتية", video: "مكالمة فيديو", findUser: "ابحث عن مستخدم", cannotMessage: "لا يمكنك مراسلة هذا المستخدم",
