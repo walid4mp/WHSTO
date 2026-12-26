@@ -19,7 +19,7 @@ export default function Account() {
 }
 function Mine() {
   const { t } = useT(), { me, signOut } = useAuth(), prefs = useLoad("prefs", () => store.call(E.shopper, {})), list = useLoad("addr", () => store.call(E.addresses, {}), true), [edit, setEdit] = useState<Address | "new">(), out = useAction(signOut);
-  return <><View><Txt w={700}>{me!.displayName}</Txt><Txt dim>{`\u2066@${me!.username}\u2069`}</Txt></View><Unverified />
+  return <><View><Txt w={700}>{me!.displayName}</Txt><Txt dim>{`\u2066@${me!.username}\u2069`}</Txt></View><Unverified /><Btn icon="chat" title={t("chat.title")} onPress={() => router.push("/chats")} />
     <Row style={{ justifyContent: "space-between" }}><H>{t("account.addresses")}</H><LinkTxt onPress={() => setEdit("new")}>{t("account.add_address")}</LinkTxt></Row>
     <Load of={list}>{(d) => d.items.length ? <View>{d.items.map((a) => <AddressLine key={a.id} a={a} edit={() => setEdit(a)} done={list.reload} />)}</View> : <Txt dim>{t("account.no_addresses")}</Txt>}</Load>
     <H>{t("account.prefs")}</H><Load of={prefs}>{(d) => <Prefs init={d.shopper} />}</Load><Btn kind="risk" title={t("nav.logout")} busy={out.busy} onPress={() => void out.run()} />

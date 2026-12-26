@@ -13,7 +13,7 @@
       "package": "com.whsto.store",
       "adaptiveIcon": { "backgroundColor": "#1b1033", "foregroundImage": "./assets/adaptive-foreground.png" },
       "predictiveBackGestureEnabled": false,
-      "blockedPermissions": ["android.permission.RECORD_AUDIO"]
+      "blockedPermissions": ["android.permission.RECORD_AUDIO", "android.permission.ACCESS_BACKGROUND_LOCATION"]
     },
     "web": { "favicon": "./assets/favicon.png", "bundler": "metro", "output": "single" },
     "plugins": [
@@ -26,6 +26,12 @@
         "photosPermission": "يحتاج WHSTO STORE إلى صورك لتضيفها إلى منتجاتك. WHSTO STORE needs your photos so you can add them to your products.",
         "cameraPermission": "يحتاج WHSTO STORE إلى الكاميرا لتصوير منتجاتك. WHSTO STORE needs the camera to photograph your products.",
         "microphonePermission": false
+      }],
+      ["expo-location", {
+        "locationWhenInUsePermission": "يستعمل WHSTO STORE موقعك لعرض المتاجر القريبة منك ولتحديد بلديتك أو موقع محلك، والتطبيق مفتوح فقط. WHSTO STORE uses your location to show nearby stores and to set your commune or your store's location, only while the app is open.",
+        "isAndroidBackgroundLocationEnabled": false,
+        "isAndroidForegroundServiceEnabled": false,
+        "isIosBackgroundLocationEnabled": false
       }]
     ],
     "experiments": { "typedRoutes": true },

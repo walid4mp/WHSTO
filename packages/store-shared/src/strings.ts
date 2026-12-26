@@ -294,7 +294,7 @@ export const STRINGS = {
   "photo.camera": ["التقاط صورة", "Take a photo", "Prendre une photo"],
   "photo.library": ["اختيار من المعرض", "Choose from library", "Choisir dans la galerie"],
   "photo.denied": ["اسمح للتطبيق باستعمال الكاميرا من إعدادات الهاتف.", "Allow camera access in your phone's settings.", "Autorisez l'appareil photo dans les réglages du téléphone."],
-  "sell.on_web": ["الفريق والشعار وصورة الواجهة وسجل النشاط من الموقع.", "Manage the team, logo, cover image and activity on the website.", "Gérez l'équipe, le logo, l'image de vitrine et l'activité sur le site."],
+  "sell.on_web": ["ألوان الواجهة والعملة والفريق وسجل النشاط من الموقع.", "Front colours, currency, team and activity are managed on the website.", "Couleurs, devise, équipe et activité se gèrent sur le site."],
   "sell.open_web": ["فتح الموقع", "Open the website", "Ouvrir le site"],
 
   "appeal.open": ["الاعتراض على القرار", "Appeal this decision", "Contester la décision"],
