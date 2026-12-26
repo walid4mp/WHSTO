@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { and, count, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { endpoints as E, type StoreRole } from "@whsto/store-api";
+import { communeOf, nearestCommune } from "@whsto/store-api/dz";
 import { schema, type Tx } from "../../db/index.js";
 import { badRequest, conflict, forbidden, notFound } from "../../lib/errors.js";
 import { asPlatform, enterStore, log, notifyStoreUser, withStore, withUser } from "../context.js";
@@ -19,6 +20,13 @@ async function claimSlug(tx: Tx, storeId: string, slug: string) {
   await tx.insert(T.storeSlugs).values({ slug, storeId }).onConflictDoNothing();
   // RLS يُظهر روابط هذا المتجر فقط: عدم ظهوره يعني أنه محجوز لغيره
   if (!(await tx.select().from(T.storeSlugs).where(eq(T.storeSlugs.slug, slug))).length) throw conflict("slug_taken");
+}
+/** موقع المحل كما يُحفظ: مكان محدد، أو مركز البلدية إن لم يُحدَّد */
+function placeOf(l: { commune: number | null; lat: number | null; lng: number | null; note: string | null } | null, country: string) {
+  if (!l) return { commune: null, lat: null, lng: null, pinned: false, placeNote: null };
+  if (l.commune && (country !== "DZ" || !communeOf(l.commune))) throw badRequest("unknown_commune");
+  const at = l.lat !== null && l.lng !== null ? { lat: l.lat, lng: l.lng } : null, c = communeOf(l.commune) ?? (at && country === "DZ" ? nearestCommune(at) : null);
+  return { commune: c?.code ?? null, lat: at?.lat ?? c!.lat, lng: at?.lng ?? c!.lng, pinned: !!at, placeNote: l.note };
 }
 /** طلب الظهور في السوق: ينتظر المراجعة، أو يُوافق تلقائياً إن ألغت الإدارة شرطها */
 async function requestListing(tx: Tx, storeId: string) {
@@ -60,15 +68,18 @@ export default async function merchantRoutes(app: FastifyInstance) {
 
   route(app, E.updateStore, async ({ userId, params, body }) => {
     assertCountry(body.country); assertCurrency(body.currency);
-    await assertClean(body.name, body.slug, body.description);
+    await assertClean(body.name, body.slug, body.description, body.location?.note);
     return withStore(userId, params.storeId, "store.update", async (s) => {
-      const { tx, store } = s, { slug, currency, logoMediaId, coverMediaId, ...rest } = body;
+      const { tx, store } = s, { slug, currency, logoMediaId, coverMediaId, location, ...rest } = body;
+      const country = body.country ?? store.country;
+      // بلدية في بلد آخر لا معنى لها
+      const place = location !== undefined ? placeOf(location, country) : country !== store.country && store.commune ? placeOf(null, country) : {};
       if (currency && currency !== store.currency && (await tx.select({ id: T.products.id }).from(T.products).limit(1)).length) throw conflict("currency_locked"); // الأسعار مخزنة بهذه العملة
       const imgs = [logoMediaId, coverMediaId].filter((x): x is string => !!x);
       await assertImages(tx, userId, [...new Set(imgs)], [store.logoMediaId, store.coverMediaId].filter((x): x is string => !!x));
       if (slug && slug !== store.slug) await claimSlug(tx, store.id, slug);
       const name = body.name ?? store.name, description = body.description ?? store.description;
-      await tx.update(S).set({ ...rest, slug, currency, logoMediaId, coverMediaId, searchText: normalize([name, ...Object.values(description)].join(" ")), updatedAt: new Date() }).where(eq(S.id, store.id));
+      await tx.update(S).set({ ...rest, ...place, slug, currency, logoMediaId, coverMediaId, searchText: normalize([name, ...Object.values(description)].join(" ")), updatedAt: new Date() }).where(eq(S.id, store.id));
       if (body.marketplaceVisible && ["none", "rejected"].includes(store.marketplaceStatus)) await requestListing(tx, store.id);
       await log(s, store.id, "store.updated", store.id, { fields: Object.keys(body) });
       const [row] = await tx.select().from(S).where(eq(S.id, store.id));

@@ -1,7 +1,7 @@
 /**
  * عقود WHSTO STORE المشتركة بين الخادم والموقع وتطبيق Android/iOS.
  * كل مسار معرّف مرة واحدة في `endpoints`: الخادم يسجّله ويتحقق منه، والعميل يستدعيه بالأنواع نفسها.
- * ملف واحد عمداً: يعمل كما هو في Vite وMetro وNode دون إعداد لامتدادات الاستيراد.
+ * بلا استيراد محلي عمداً (وبيانات البلديات ملف مستقل: ‎@whsto/store-api/dz): يعمل كما هو في Vite وMetro وNode دون إعداد لامتدادات الاستيراد.
  */
 import { z } from "zod";
 
@@ -70,9 +70,15 @@ const zAssignable = z.enum(["manager", "catalog", "orders", "analyst"]);
 // ───────────────────────── الكيانات ─────────────────────────
 export const THEMES = ["classic", "minimal", "bold"] as const;
 export const zTheme = z.object({ template: z.enum(THEMES), accent: z.string().regex(/^#[0-9a-f]{6}$/i).optional() }).strict();
+export const zLat = z.coerce.number().min(-90).max(90), zLng = z.coerce.number().min(-180).max(180);
+/** رمز بلدية جزائرية، ورمز منطقة: ولاية (1–69) أو بلدية (من 101) */
+const zCommune = z.number().int().min(101).max(9999), zZone = z.number().int().min(1).max(9999);
+/** exact=false: مركز البلدية، لا مكان المحل نفسه */
+const zLocation = z.object({ commune: z.number().int().nullable(), lat: z.number(), lng: z.number(), exact: z.boolean(), note: z.string().nullable() });
+export type StoreLocation = z.infer<typeof zLocation>;
 export const zPublicStore = z.object({
   id: zId, slug: z.string(), name: z.string(), description: i18nText(2000), country: zCountry, currency: zCurrency,
-  defaultLocale: z.enum(LOCALES), logoUrl: z.string().nullable(), coverUrl: z.string().nullable(), theme: zTheme, createdAt: zDate,
+  defaultLocale: z.enum(LOCALES), logoUrl: z.string().nullable(), coverUrl: z.string().nullable(), theme: zTheme, location: zLocation.nullable(), createdAt: zDate,
 });
 export type PublicStore = z.infer<typeof zPublicStore>;
 export const zMerchantStore = zPublicStore.extend({
@@ -95,7 +101,7 @@ export const zPublicProduct = z.object({
   id: zId, title: i18nText(200), description: i18nText(10_000), categoryId: zId.nullable(), type: z.enum(["physical"]),
   images: z.array(z.object({ mediaId: zId, url: z.string() })), variants: z.array(zPublicVariant), createdAt: zDate,
   /** acceptsOrders: للمتجر طريقة توصيل واحدة على الأقل */
-  store: z.object({ id: zId, slug: z.string(), name: z.string(), acceptsOrders: z.boolean() }),
+  store: z.object({ id: zId, slug: z.string(), name: z.string(), acceptsOrders: z.boolean(), location: zLocation.nullable() }),
 });
 export type PublicProduct = z.infer<typeof zPublicProduct>;
 export const zMerchantVariant = z.object({
@@ -115,7 +121,7 @@ const zMovement = z.object({
 });
 const zAddress = z.object({
   id: zId, label: z.string().nullable(), recipient: z.string(), phone: z.string(), country: zCountry, region: z.string().nullable(), city: z.string(),
-  postalCode: z.string().nullable(), line1: z.string(), line2: z.string().nullable(), isDefault: z.boolean(),
+  postalCode: z.string().nullable(), line1: z.string(), line2: z.string().nullable(), commune: z.number().int().nullable(), isDefault: z.boolean(),
 });
 export type Address = z.infer<typeof zAddress>;
 const zShopper = z.object({ userId: zId, country: zCountry.nullable(), currency: zCurrency.nullable(), marketingOptIn: z.boolean() });
@@ -149,11 +155,25 @@ export const customerCanCancel = (s: OrderStatus) => s === "placed" || s === "co
 export const MAX_QTY = 99, MAX_CART_LINES = 50;
 const zTotal = z.object({ amount: z.number().int().min(0), currency: zCurrency });
 const zDays = z.number().int().min(0).max(365).nullable();
-const zRate = z.object({ id: zId, name: z.string(), countries: z.array(zCountry), price: zMoney, freeOver: zMoney.nullable(), minDays: zDays, maxDays: zDays, active: z.boolean() });
+/** home: إلى باب الزبون. desk: يستلمه من مكتب شركة التوصيل. pickup: من المحل */
+export const RATE_KINDS = ["home", "desk", "pickup"] as const;
+export type RateKind = (typeof RATE_KINDS)[number];
+const zKind = z.enum(RATE_KINDS);
+const zRate = z.object({ id: zId, name: z.string(), kind: zKind, countries: z.array(zCountry), /** فارغة: كل البلد */ zones: z.array(z.number().int()), price: zMoney, freeOver: zMoney.nullable(), minDays: zDays, maxDays: zDays, active: z.boolean() });
 export type ShippingRate = z.infer<typeof zRate>;
+/** كما يراها الزائر في صفحة المتجر والمنتج */
+const zPublicRate = zRate.omit({ active: true });
+export type PublicRate = z.infer<typeof zPublicRate>;
+export type Destination = { country: string; wilaya?: number | null; commune?: number | null };
+const reach = (r: { countries: readonly string[]; zones: readonly number[] }, d: Destination) =>
+  !r.countries.length ? 1 : !r.countries.includes(d.country) ? 0 : !r.zones.length ? 2 : d.commune && r.zones.includes(d.commune) ? 4 : d.wilaya && r.zones.includes(d.wilaya) ? 3 : 0;
+/** طرق متجر تصل إلى وجهة. الأدق يفوز ضمن كل نوع: بلدية، ثم ولاية، ثم بلد، ثم كل مكان. فارغة: لا يبيع هناك */
+export const ratesFor = <R extends { kind: RateKind; countries: readonly string[]; zones: readonly number[] }>(rates: readonly R[], d: Destination): R[] =>
+  rates.filter((r) => { const n = reach(r, d); return n > 0 && !rates.some((x) => x.kind === r.kind && reach(x, d) > n); });
 export const zRateInput = z.object({
-  name: text(80), countries: z.array(zCountry).max(250), price: zMinor, freeOver: zMinor.min(1).nullable().default(null), minDays: zDays.default(null), maxDays: zDays.default(null), active: z.boolean().default(true),
-}).strict().refine((r) => (r.minDays === null) === (r.maxDays === null) && (r.minDays ?? 0) <= (r.maxDays ?? 0), "days_range");
+  name: text(80), kind: zKind.default("home"), countries: z.array(zCountry).max(250), zones: z.array(zZone).max(1600).default([]), price: zMinor, freeOver: zMinor.min(1).nullable().default(null), minDays: zDays.default(null), maxDays: zDays.default(null), active: z.boolean().default(true),
+}).strict().refine((r) => (r.minDays === null) === (r.maxDays === null) && (r.minDays ?? 0) <= (r.maxDays ?? 0), "days_range")
+  .refine((r) => !r.zones.length || (r.countries.length === 1 && r.countries[0] === "DZ"), "zones_need_dz");
 const zCart = z.object({
   count: z.number().int(),
   stores: z.array(z.object({
@@ -165,7 +185,7 @@ const zCart = z.object({
     })),
     subtotal: zTotal,
     /** طرق التوصيل إلى الدولة المطلوبة مع سعرها النهائي. null: لم تُحدَّد دولة */
-    rates: z.array(z.object({ id: zId, name: z.string(), price: zMoney, minDays: zDays, maxDays: zDays })).nullable(),
+    rates: z.array(z.object({ id: zId, name: z.string(), kind: zKind, price: zMoney, minDays: zDays, maxDays: zDays })).nullable(),
   })),
 });
 export type Cart = z.infer<typeof zCart>;
@@ -175,9 +195,9 @@ const zOrderHead = z.object({
   store: z.object({ id: zId, name: z.string() }), items: z.array(zOrderLine),
 });
 export const zOrder = zOrderHead.extend({
-  subtotal: zTotal, shippingPrice: zTotal, shipping: z.object({ name: z.string(), minDays: zDays, maxDays: zDays }),
+  subtotal: zTotal, shippingPrice: zTotal, shipping: z.object({ name: z.string(), kind: zKind.default("home"), minDays: zDays, maxDays: zDays }),
   /** null بعد حذف الزبون حسابه */
-  address: z.object({ recipient: z.string(), phone: z.string(), country: zCountry, region: z.string().nullable(), city: z.string(), postalCode: z.string().nullable(), line1: z.string(), line2: z.string().nullable() }).nullable(),
+  address: z.object({ recipient: z.string(), phone: z.string(), country: zCountry, region: z.string().nullable(), city: z.string(), postalCode: z.string().nullable(), line1: z.string(), line2: z.string().nullable(), commune: z.number().int().nullable().default(null) }).nullable(),
   note: z.string().nullable(), tracking: z.object({ carrier: z.string(), number: z.string(), url: z.string().nullable() }).nullable(),
   events: z.array(z.object({ id: zId, type: z.enum([...ORDER_STATUSES, "paid", "refunded"]), by: z.enum(["customer", "seller"]), note: z.string().nullable(), createdAt: zDate })),
 });
@@ -204,6 +224,9 @@ export const zCreateStore = z.object({
 }).strict();
 export const zUpdateStore = z.object({
   ...storeFields, slug: zSlug, currency: zCurrency, logoMediaId: zId.nullable(), coverMediaId: zId.nullable(), marketplaceVisible: z.boolean(),
+  /** موقع المحل. بلا إحداثيات: مركز البلدية. null يحذفه */
+  location: z.object({ commune: zCommune.nullable().default(null), lat: z.number().min(-90).max(90).nullable().default(null), lng: z.number().min(-180).max(180).nullable().default(null), note: text(200).nullable().default(null) }).strict()
+    .refine((l) => (l.lat === null) === (l.lng === null) && (l.commune !== null || l.lat !== null), "location_incomplete").nullable(),
 }).partial().strict();
 
 const variantFields = {
@@ -224,9 +247,20 @@ export const zUpdateProduct = z.object({
 }).partial().strict();
 export const zAddressInput = z.object({
   label: text(40).nullable().default(null), recipient: text(100), phone: z.string().regex(/^\+[1-9]\d{6,14}$/, "phone_e164"), country: zCountry,
-  region: text(100).nullable().default(null), city: text(100), postalCode: text(20).nullable().default(null), line1: text(200),
+  /** في الجزائر تُختار البلدية، ومنها يملأ الخادم المدينة والولاية. في غيرها تُكتب المدينة */
+  commune: zCommune.nullable().default(null), region: text(100).nullable().default(null), city: text(100).nullable().default(null), postalCode: text(20).nullable().default(null), line1: text(200),
   line2: text(200).nullable().default(null), isDefault: z.boolean().default(false),
-}).strict();
+}).strict().refine((a) => (a.country === "DZ" ? a.commune !== null : a.commune === null && a.city !== null), "place_required");
+
+// ───────────────────────── المحادثات ─────────────────────────
+const zBy = z.enum(["customer", "seller"]);
+const zMessage = z.object({ id: zId, by: zBy, body: z.string(), product: z.object({ id: zId, title: i18nText(200), image: z.string().nullable() }).nullable(), createdAt: zDate });
+export type ChatMessage = z.infer<typeof zMessage>;
+const zChat = z.object({
+  id: zId, store: z.object({ id: zId, slug: z.string(), name: z.string(), logoUrl: z.string().nullable() }), customer: z.object({ displayName: z.string(), avatarUrl: z.string().nullable() }),
+  last: z.object({ by: zBy, text: z.string(), at: zDate }), unread: z.boolean(), blocked: z.boolean(), /** آخر ما قرأه الطرف الآخر */ seenAt: zDate.nullable(),
+});
+export type Chat = z.infer<typeof zChat>;
 
 // ───────────────────────── المسارات ─────────────────────────
 type Shape = z.ZodType | undefined;
@@ -243,6 +277,11 @@ const SP = z.object({ storeId: zId, productId: zId });
 const SV = z.object({ storeId: zId, variantId: zId });
 const SM = z.object({ storeId: zId, userId: zId });
 const ID = z.object({ id: zId });
+const SC = z.object({ storeId: zId, chatId: zId });
+const near = { lat: zLat.optional(), lng: zLng.optional() };
+/** مع الإحداثيات: الأقرب أولاً، والمتاجر التي حددت موقعها فقط */
+const both = (x: { lat?: number; lng?: number }) => (x.lat === undefined) === (x.lng === undefined);
+const zSend = z.object({ body: text(2000), productId: zId.optional() }).strict();
 const q = z.string().trim().max(100).regex(NO_NUL).optional();
 const oneStore = z.object({ store: zMerchantStore });
 const oneProduct = z.object({ product: zMerchantProduct });
@@ -257,11 +296,11 @@ export const endpoints = {
   // عام
   config: ep({ method: "GET", path: "/config", access: "public", response: z.object({ openRegistration: z.boolean(), themes: z.array(z.string()), roles: z.record(z.string(), z.array(z.string())) }) }),
   categories: ep({ method: "GET", path: "/categories", access: "public", response: z.object({ items: z.array(zCategory) }) }),
-  storeBySlug: ep({ method: "GET", path: "/stores/:slug", access: "public", params: z.object({ slug: z.string().toLowerCase().max(48) }), response: z.object({ store: zPublicStore, /** الرابط الحالي إن كان المطلوب رابطاً قديماً */ movedTo: z.string().nullable() }) }),
+  storeBySlug: ep({ method: "GET", path: "/stores/:slug", access: "public", params: z.object({ slug: z.string().toLowerCase().max(48) }), response: z.object({ store: zPublicStore, /** الرابط الحالي إن كان المطلوب رابطاً قديماً */ movedTo: z.string().nullable(), products: z.number().int(), delivery: z.array(zPublicRate) }) }),
   storeProducts: ep({ method: "GET", path: "/stores/:slug/products", access: "public", params: z.object({ slug: z.string().toLowerCase().max(48) }), query: z.object({ ...page, q, categoryId: zId.optional() }), response: list(zPublicProduct) }),
-  product: ep({ method: "GET", path: "/products/:id", access: "public", params: ID, response: z.object({ product: zPublicProduct }) }),
-  marketplaceProducts: ep({ method: "GET", path: "/marketplace/products", access: "public", query: z.object({ ...page, q, categoryId: zId.optional(), country: zCountry.optional() }), response: list(zPublicProduct) }),
-  marketplaceStores: ep({ method: "GET", path: "/marketplace/stores", access: "public", query: z.object({ ...page, q, country: zCountry.optional() }), response: list(zPublicStore) }),
+  product: ep({ method: "GET", path: "/products/:id", access: "public", params: ID, response: z.object({ product: zPublicProduct, delivery: z.array(zPublicRate) }) }),
+  marketplaceProducts: ep({ method: "GET", path: "/marketplace/products", access: "public", query: z.object({ ...page, ...near, q, categoryId: zId.optional(), country: zCountry.optional() }).refine(both, "location_incomplete"), response: list(zPublicProduct) }),
+  marketplaceStores: ep({ method: "GET", path: "/marketplace/stores", access: "public", query: z.object({ ...page, ...near, q, country: zCountry.optional() }).refine(both, "location_incomplete"), response: list(zPublicStore) }),
 
   // المتسوق
   shopper: ep({ method: "GET", path: "/me", access: "user", response: z.object({ shopper: zShopper }) }),
@@ -276,7 +315,7 @@ export const endpoints = {
   acceptInvite: ep({ method: "POST", path: "/me/invites/:storeId/accept", access: "verified", params: S, response: zOk }),
   leaveStore: ep({ method: "DELETE", path: "/me/invites/:storeId", access: "user", params: S, response: zOk }),
 
-  cart: ep({ method: "GET", path: "/me/cart", access: "user", query: z.object({ country: zCountry.optional() }), response: z.object({ cart: zCart }) }),
+  cart: ep({ method: "GET", path: "/me/cart", access: "user", query: z.object({ country: zCountry.optional(), commune: z.coerce.number().int().optional() }), response: z.object({ cart: zCart }) }),
   addToCart: ep({ method: "POST", path: "/me/cart/items", access: "user", body: z.object({ variantId: zId, qty: z.number().int().min(1).max(MAX_QTY).default(1) }).strict(), response: z.object({ count: z.number().int() }) }),
   /** الكمية النهائية لا الزيادة. 0 يزيل الصنف */
   setCartItem: ep({ method: "PUT", path: "/me/cart/items/:variantId", access: "user", params: z.object({ variantId: zId }), body: z.object({ qty: z.number().int().min(0).max(MAX_QTY) }).strict(), response: z.object({ count: z.number().int() }) }),
@@ -289,6 +328,13 @@ export const endpoints = {
   cancelOrder: ep({ method: "POST", path: "/me/orders/:id/cancel", access: "user", params: ID, response: mineOrder }),
   receiveOrder: ep({ method: "POST", path: "/me/orders/:id/received", access: "user", params: ID, response: mineOrder }),
   report: ep({ method: "POST", path: "/me/reports", access: "verified", body: z.object({ storeId: zId, productId: zId.optional(), orderId: zId.optional(), reason: z.enum(REPORT_REASONS), details: zDetails }).strict(), response: zOk }),
+
+  // محادثة الزبون مع متجر: واحدة لكل متجر، يعرّفها المتجر نفسه
+  chats: ep({ method: "GET", path: "/me/chats", access: "user", query: z.object(page), response: list(zChat) }),
+  chatUnread: ep({ method: "GET", path: "/me/chats/unread", access: "user", response: z.object({ count: z.number().int() }) }),
+  chat: ep({ method: "GET", path: "/me/chats/:storeId", access: "user", params: S, query: z.object(page), response: list(zMessage).extend({ store: zChat.shape.store, /** null: لم تبدأ بعد */ chat: zChat.nullable() }) }),
+  sendChat: ep({ method: "POST", path: "/me/chats/:storeId", access: "verified", params: S, body: zSend, response: z.object({ message: zMessage }) }),
+  readChat: ep({ method: "POST", path: "/me/chats/:storeId/read", access: "user", params: S, response: zOk }),
 
   // البائع
   myStores: ep({ method: "GET", path: "/merchant/stores", access: "user", response: z.object({ items: z.array(zMerchantStore) }) }),
@@ -322,6 +368,11 @@ export const endpoints = {
   }).strict(), response: oneOrder }),
   /** تسجيل ما حدث خارج WHSTO: قبض المبلغ عند التسليم، أو رده بعد الإرجاع. لا ينقل مالاً */
   recordPayment: ep({ method: "POST", path: "/merchant/:storeId/orders/:orderId/payment", access: "verified", params: SO, body: z.object({ status: z.enum(["paid", "refunded"]) }).strict(), response: oneOrder }),
+  merchantChats: ep({ method: "GET", path: "/merchant/:storeId/chats", access: "user", params: S, query: z.object(page), response: list(zChat).extend({ unread: z.number().int() }) }),
+  merchantChat: ep({ method: "GET", path: "/merchant/:storeId/chats/:chatId", access: "user", params: SC, query: z.object(page), response: list(zMessage).extend({ chat: zChat }) }),
+  replyChat: ep({ method: "POST", path: "/merchant/:storeId/chats/:chatId", access: "verified", params: SC, body: zSend, response: z.object({ message: zMessage }) }),
+  readMerchantChat: ep({ method: "POST", path: "/merchant/:storeId/chats/:chatId/read", access: "user", params: SC, response: zOk }),
+  blockChat: ep({ method: "POST", path: "/merchant/:storeId/chats/:chatId/block", access: "verified", params: SC, body: z.object({ blocked: z.boolean() }).strict(), response: z.object({ chat: zChat }) }),
   appeal: ep({ method: "POST", path: "/merchant/:storeId/appeals", access: "verified", params: S, body: z.object({ productId: zId.optional(), details: zDetails }).strict(), response: zOk }),
 
   // لوحة الإدارة

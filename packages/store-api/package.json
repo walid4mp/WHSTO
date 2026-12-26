@@ -10,6 +10,11 @@
       "types": "./src/index.ts",
       "whsto-dist": "./dist/index.js",
       "default": "./src/index.ts"
+    },
+    "./dz": {
+      "types": "./src/dz.ts",
+      "whsto-dist": "./dist/dz.js",
+      "default": "./src/dz.ts"
     }
   },
   "scripts": {

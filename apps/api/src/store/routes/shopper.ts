@@ -3,11 +3,13 @@ import { and, asc, count, desc, eq, inArray, isNull } from "drizzle-orm";
 import { endpoints as E, type Address } from "@whsto/store-api";
 import { badRequest, conflict, notFound } from "../../lib/errors.js";
 import { enterStore, log, notifyStoreUser, withUser, type Scope } from "../context.js";
-import { assertCountry, assertCurrency, before, paged, route } from "../lib.js";
+import { assertCountry, assertCurrency, before, paged, placeNames, route } from "../lib.js";
 import * as T from "../schema.js";
 
 const C = T.customers, A = T.addresses, N = T.notifications, M = T.members;
 const MAX_ADDRESSES = 20;
+/** اسم المدينة والولاية من البلدية المختارة لا مما أرسله العميل */
+const placed = <B extends { commune: number | null; city: string | null; region: string | null }>(b: B) => ({ ...b, ...(b.commune ? placeNames(b.commune) : { city: b.city! }) });
 const view = ({ userId: _u, createdAt: _c, ...a }: typeof A.$inferSelect): Address => a;
 
 /** ينشئ ملف المتسوق عند أول حاجة، ويقفله فتتسلسل تعديلات العناوين */
@@ -42,7 +44,7 @@ export default async function shopperRoutes(app: FastifyInstance) {
       if (n >= MAX_ADDRESSES) throw conflict("too_many_addresses", undefined, { max: MAX_ADDRESSES });
       const isDefault = body.isDefault || n === 0;
       if (isDefault) await s.tx.update(A).set({ isDefault: false }).where(and(eq(A.userId, userId), eq(A.isDefault, true)));
-      return { address: view((await s.tx.insert(A).values({ ...body, isDefault, userId }).returning())[0]) };
+      return { address: view((await s.tx.insert(A).values({ ...placed(body), isDefault, userId }).returning())[0]) };
     });
   });
   route(app, E.updateAddress, async ({ userId, params, body }) => {
@@ -53,7 +55,7 @@ export default async function shopperRoutes(app: FastifyInstance) {
       if (!old) throw notFound("address_not_found");
       if (body.isDefault && !old.isDefault) await s.tx.update(A).set({ isDefault: false }).where(and(eq(A.userId, userId), eq(A.isDefault, true)));
       // الافتراضي لا يُلغى مباشرة: يُختار عنوان آخر بدله
-      return { address: view((await s.tx.update(A).set({ ...body, isDefault: body.isDefault || old.isDefault }).where(eq(A.id, old.id)).returning())[0]) };
+      return { address: view((await s.tx.update(A).set({ ...placed(body), isDefault: body.isDefault || old.isDefault }).where(eq(A.id, old.id)).returning())[0]) };
     });
   });
   route(app, E.deleteAddress, async ({ userId, params }) => withUser(userId, async (s) => {

@@ -2,7 +2,8 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { and, asc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { z } from "zod";
-import { ROLE_PERMISSIONS, type Endpoint, type MerchantProduct, type PublicProduct, type StoreRole, type StoreSettings } from "@whsto/store-api";
+import { communeOf, isZone, wilayaOf } from "@whsto/store-api/dz";
+import { ROLE_PERMISSIONS, type Destination, type Endpoint, type MerchantProduct, type PublicProduct, type StoreRole, type StoreSettings } from "@whsto/store-api";
 import { schema, type Tx } from "../db/index.js";
 import { me, optionalAuth, requireAuth, requireVerified } from "../lib/auth.js";
 import { badRequest } from "../lib/errors.js";
@@ -60,6 +61,35 @@ export const assertCountry = (c: string | null | undefined) => { if (c && !COUNT
 /** رمز خطأ Postgres الأصلي داخل خطأ Drizzle */
 export const pgCode = (e: unknown) => ((e as { cause?: { code?: string } }).cause?.code ?? (e as { code?: string }).code);
 
+// ── الأماكن ──
+/** البلدية تحدد ولايتها، فلا يُصدَّق ما يرسله العميل عنها */
+export const destination = (country: string, commune?: number | null): Destination => {
+  if (!commune) return { country };
+  const c = communeOf(commune);
+  if (country !== "DZ" || !c) throw badRequest("unknown_commune");
+  return { country, commune, wilaya: c.wilaya };
+};
+/** ولايات وبلديات بلا تكرار: بلدية داخل ولاية مختارة كاملة لا تُحفظ معها */
+export function cleanZones(zones: number[]) {
+  if (!zones.every(isZone)) throw badRequest("unknown_commune");
+  const set = new Set(zones);
+  return [...set].filter((z) => z < 100 || !set.has(communeOf(z)!.wilaya)).sort((a, b) => a - b);
+}
+export const placeNames = (commune: number) => { const c = communeOf(commune); if (!c) throw badRequest("unknown_commune"); return { city: c.ar, region: wilayaOf(c.wilaya)!.ar }; };
+type Point = { lat: number; lng: number };
+export const meters = (at: Point) => sql<number>`round(12742000 * asin(sqrt(least(1, power(sin(radians(${T.stores.lat} - ${at.lat}) / 2), 2) + cos(radians(${at.lat})) * cos(radians(${T.stores.lat})) * power(sin(radians(${T.stores.lng} - ${at.lng}) / 2), 2)))))::int`;
+/** ترقيم بالمسافة: من الأقرب إلى الأبعد */
+export function beyond(cursor: string | undefined, dist: SQL, id: AnyPgColumn): SQL | undefined {
+  if (!cursor) return undefined;
+  const [m, i] = Buffer.from(cursor, "base64url").toString().split("|");
+  if (!/^\d{1,9}$/.test(m) || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(i ?? "")) throw badRequest("invalid_cursor");
+  return sql`(${dist}, ${id}) > (${Number(m)}::int, ${i}::uuid)`;
+}
+export function pagedByDistance<R>(rows: Array<{ id: string; m: number }>, limit: number, items: R[]) {
+  const last = rows[limit - 1];
+  return { items: items.slice(0, limit), nextCursor: rows.length > limit && last ? Buffer.from(`${last.m}|${last.id}`).toString("base64url") : null };
+}
+
 // ── الإعدادات التي تتحكم بها الإدارة ──
 export const SETTINGS_DEFAULTS: StoreSettings = { openRegistration: true, maxStoresPerOwner: 3, maxProductsPerStore: 1000, maxVariantsPerProduct: 100, maxImagesPerProduct: 10, marketplaceRequiresReview: true };
 export async function getSettings(tx: Tx): Promise<StoreSettings> {
@@ -81,9 +111,14 @@ export async function assertImages(tx: Tx, userId: string, ids: string[], existi
 
 // ── تحويل الصفوف إلى العقد ──
 type StoreRow = typeof T.stores.$inferSelect;
+type PlaceCols = Pick<StoreRow, "commune" | "lat" | "lng" | "pinned" | "placeNote">;
+export const locationOf = (s: PlaceCols) => (s.lat === null || s.lng === null ? null : { commune: s.commune, lat: s.lat, lng: s.lng, exact: s.pinned, note: s.placeNote });
+type RateRow = typeof T.rates.$inferSelect;
+export const publicRate = (r: RateRow, c: string) => ({ id: r.id, name: r.name, kind: r.kind, countries: r.countries, zones: r.zones, price: money(r.priceMinor, c), freeOver: r.freeOverMinor === null ? null : money(r.freeOverMinor, c), minDays: r.minDays, maxDays: r.maxDays });
+export const activeRates = async (tx: Tx, s: { id: string; currency: string }) => (await tx.select().from(T.rates).where(and(eq(T.rates.storeId, s.id), eq(T.rates.active, true))).orderBy(asc(T.rates.priceMinor), asc(T.rates.createdAt))).map((r) => publicRate(r, s.currency));
 export const publicStore = (s: StoreRow) => ({
   id: s.id, slug: s.slug, name: s.name, description: s.description, country: s.country, currency: s.currency, defaultLocale: s.defaultLocale,
-  logoUrl: imageUrl(s.logoMediaId), coverUrl: imageUrl(s.coverMediaId), theme: s.theme, createdAt: s.createdAt.toISOString(),
+  logoUrl: imageUrl(s.logoMediaId), coverUrl: imageUrl(s.coverMediaId), theme: s.theme, location: locationOf(s), createdAt: s.createdAt.toISOString(),
 });
 export const adminStore = (s: StoreRow) => ({
   ...publicStore(s), ownerId: s.ownerId, status: s.status, moderation: s.moderation, moderationReason: s.moderationReason, marketplaceVisible: s.marketplaceVisible,
@@ -115,12 +150,12 @@ export async function merchantProducts(tx: Tx, rows: ProductRow[], currencyOf: s
   }; });
 }
 /** للعموم: لا كمية ولا SKU، بل «متوفر» فقط */
-export async function publicProducts(tx: Tx, rows: Array<{ p: ProductRow; s: { id: string; slug: string; name: string; currency: string } }>): Promise<PublicProduct[]> {
+export async function publicProducts(tx: Tx, rows: Array<{ p: ProductRow; s: { id: string; slug: string; name: string; currency: string } & PlaceCols }>): Promise<PublicProduct[]> {
   const r = await related(tx, rows.map((x) => x.p));
   const ship = new Set(rows.length ? (await tx.selectDistinct({ id: T.rates.storeId }).from(T.rates).where(and(inArray(T.rates.storeId, [...new Set(rows.map((x) => x.s.id))]), eq(T.rates.active, true)))).map((x) => x.id) : []);
   return rows.map(({ p, s }) => ({
     id: p.id, title: p.title, description: p.description, categoryId: p.categoryId, type: p.productType, images: images(r.media, p.id), createdAt: p.createdAt.toISOString(),
-    store: { id: s.id, slug: s.slug, name: s.name, acceptsOrders: ship.has(s.id) },
+    store: { id: s.id, slug: s.slug, name: s.name, acceptsOrders: ship.has(s.id), location: locationOf(s) },
     variants: r.variants.filter((v) => v.productId === p.id && v.active).map((v) => ({
       id: v.id, options: v.options, price: money(v.priceMinor, s.currency), compareAt: v.compareAtMinor === null ? null : money(v.compareAtMinor, s.currency), inStock: !v.trackStock || v.stock > 0,
     })),

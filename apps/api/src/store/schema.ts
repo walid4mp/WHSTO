@@ -1,7 +1,7 @@
 /** جداول المتجر كما في drizzle-store/*.sql. الـ SQL هو المرجع (السياسات والمشغّلات)، واختبار يقارن الأعمدة بالقاعدة. */
-import { boolean, char, integer, bigint, jsonb, pgSchema, smallint, text, timestamp, uuid, varchar } from "drizzle-orm/pg-core";
+import { boolean, char, doublePrecision, integer, bigint, jsonb, pgSchema, smallint, text, timestamp, uuid, varchar } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
-import type { OrderStatus, StoreRole } from "@whsto/store-api";
+import type { OrderStatus, RateKind, StoreRole } from "@whsto/store-api";
 
 const s = pgSchema("store");
 const id = () => uuid("id").primaryKey().defaultRandom();
@@ -20,6 +20,7 @@ export const stores = s.table("stores", {
   marketplaceVisible: boolean("marketplace_visible").notNull().default(false),
   marketplaceStatus: varchar("marketplace_status", { length: 12 }).$type<"none" | "pending" | "approved" | "rejected">().notNull().default("none"),
   searchText: text("search_text").notNull().default(""), createdAt: now("created_at"), updatedAt: now("updated_at"),
+  commune: integer("commune"), lat: doublePrecision("lat"), lng: doublePrecision("lng"), pinned: boolean("pinned").notNull().default(false), placeNote: varchar("place_note", { length: 200 }),
 });
 export const storeSlugs = s.table("store_slugs", { slug: varchar("slug", { length: 48 }).primaryKey(), storeId: uuid("store_id").notNull(), createdAt: now("created_at") });
 export const members = s.table("members", {
@@ -54,7 +55,7 @@ export const customers = s.table("customers", {
 export const addresses = s.table("addresses", {
   id: id(), userId: uuid("user_id").notNull(), label: varchar("label", { length: 40 }), recipient: varchar("recipient", { length: 100 }).notNull(), phone: varchar("phone", { length: 20 }).notNull(),
   country: char("country", { length: 2 }).notNull(), region: varchar("region", { length: 100 }), city: varchar("city", { length: 100 }).notNull(), postalCode: varchar("postal_code", { length: 20 }),
-  line1: varchar("line1", { length: 200 }).notNull(), line2: varchar("line2", { length: 200 }), isDefault: boolean("is_default").notNull().default(false), createdAt: now("created_at"),
+  line1: varchar("line1", { length: 200 }).notNull(), line2: varchar("line2", { length: 200 }), isDefault: boolean("is_default").notNull().default(false), createdAt: now("created_at"), commune: integer("commune"),
 });
 export const notifications = s.table("notifications", {
   id: id(), userId: uuid("user_id").notNull(), storeId: uuid("store_id"), type: varchar("type", { length: 48 }).notNull(), data: jsonb("data").$type<Record<string, unknown>>().notNull().default({}), readAt: at("read_at"), createdAt: now("created_at"),
@@ -68,15 +69,16 @@ export const rates = s.table("shipping_rates", {
   id: id(), storeId: uuid("store_id").notNull(), name: varchar("name", { length: 80 }).notNull(), countries: text("countries").array().notNull().default([]),
   priceMinor: bigint("price_minor", { mode: "number" }).notNull(), freeOverMinor: bigint("free_over_minor", { mode: "number" }),
   minDays: smallint("min_days"), maxDays: smallint("max_days"), active: boolean("active").notNull().default(true), createdAt: now("created_at"),
+  kind: varchar("kind", { length: 8 }).$type<RateKind>().notNull().default("home"), zones: integer("zones").array().notNull().default([]),
 });
 export const cartItems = s.table("cart_items", { userId: uuid("user_id").notNull(), storeId: uuid("store_id").notNull(), variantId: uuid("variant_id").notNull(), qty: integer("qty").notNull(), createdAt: now("created_at") });
-export type OrderAddress = { recipient: string; phone: string; country: string; region: string | null; city: string; postalCode: string | null; line1: string; line2: string | null };
+export type OrderAddress = { recipient: string; phone: string; country: string; region: string | null; city: string; postalCode: string | null; line1: string; line2: string | null; /** غائبة في الطلبات الأقدم */ commune?: number | null };
 export const orders = s.table("orders", {
   id: id(), number: varchar("number", { length: 12 }).notNull(), checkoutId: uuid("checkout_id").notNull(), userId: uuid("user_id").notNull(), storeId: uuid("store_id").notNull(),
   storeName: varchar("store_name", { length: 80 }).notNull(), status: varchar("status", { length: 12 }).$type<OrderStatus>().notNull().default("placed"),
   paymentMethod: varchar("payment_method", { length: 12 }).$type<"cod">().notNull().default("cod"), paymentStatus: varchar("payment_status", { length: 12 }).$type<"unpaid" | "paid" | "refunded">().notNull().default("unpaid"),
   currency: char("currency", { length: 3 }).notNull(), subtotalMinor: bigint("subtotal_minor", { mode: "number" }).notNull(), shippingMinor: bigint("shipping_minor", { mode: "number" }).notNull(), totalMinor: bigint("total_minor", { mode: "number" }).notNull(),
-  shipping: jsonb("shipping").$type<{ name: string; minDays: number | null; maxDays: number | null }>().notNull(), address: jsonb("address").$type<OrderAddress | Record<string, never>>().notNull(),
+  shipping: jsonb("shipping").$type<{ name: string; kind?: RateKind; minDays: number | null; maxDays: number | null }>().notNull(), address: jsonb("address").$type<OrderAddress | Record<string, never>>().notNull(),
   note: varchar("note", { length: 500 }), tracking: jsonb("tracking").$type<{ carrier: string; number: string; url: string | null }>(), searchText: text("search_text").notNull().default(""), createdAt: now("created_at"), updatedAt: now("updated_at"),
 });
 export const orderItems = s.table("order_items", {
@@ -92,4 +94,13 @@ export const cases = s.table("cases", {
   id: id(), kind: varchar("kind", { length: 8 }).$type<"report" | "appeal">().notNull(), userId: uuid("user_id").notNull(), storeId: uuid("store_id").notNull(), productId: uuid("product_id"), orderId: uuid("order_id"),
   reason: varchar("reason", { length: 16 }).$type<"counterfeit" | "prohibited" | "misleading" | "order_problem" | "other" | "appeal">().notNull(), details: varchar("details", { length: 1000 }).notNull(),
   status: varchar("status", { length: 8 }).$type<"open" | "accepted" | "rejected">().notNull().default("open"), reply: varchar("reply", { length: 500 }), createdAt: now("created_at"), resolvedAt: at("resolved_at"),
+});
+
+type By = "customer" | "seller";
+export const chats = s.table("chats", {
+  id: id(), storeId: uuid("store_id").notNull(), userId: uuid("user_id").notNull(), lastText: varchar("last_text", { length: 160 }).notNull().default(""), lastBy: varchar("last_by", { length: 8 }).$type<By>().notNull().default("customer"), lastAt: now("last_at"),
+  customerReadAt: at("customer_read_at"), sellerReadAt: at("seller_read_at"), blocked: boolean("blocked").notNull().default(false), createdAt: now("created_at"),
+});
+export const chatMessages = s.table("chat_messages", {
+  id: id(), storeId: uuid("store_id").notNull(), chatId: uuid("chat_id").notNull(), by: varchar("by", { length: 8 }).$type<By>().notNull(), actorId: uuid("actor_id"), body: varchar("body", { length: 2000 }).notNull(), productId: uuid("product_id"), createdAt: now("created_at"),
 });

@@ -108,8 +108,8 @@ if (!parsed.success) {
   process.exit(1);
 }
 export const config = parsed.data;
-// موقع المتجر يُسمح له تلقائياً حين يُفعَّل، دون المساس بقائمة WEB_ORIGINS
-if (config.STORE_ENABLED === "true") config.WEB_ORIGINS = [...new Set([...config.WEB_ORIGINS.split(",").map((s) => s.trim()), new URL(config.STORE_WEB_URL).origin])].join(",");
+// موقع المتجر يُسمح له تلقائياً حين يُفعَّل، بعنوانه الحالي ونطاقه الخاص معاً (فلا ينقطع أثناء الانتقال بينهما)، دون المساس بقائمة WEB_ORIGINS
+if (config.STORE_ENABLED === "true") config.WEB_ORIGINS = [...new Set([...config.WEB_ORIGINS.split(",").map((s) => s.trim()), new URL(config.STORE_WEB_URL).origin, ...(config.NODE_ENV === "production" ? ["https://store.whsto.com"] : [])])].join(",");
 export const isProd = config.NODE_ENV === "production";
 
 if (isProd) {
