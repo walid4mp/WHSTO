@@ -34,7 +34,7 @@ export function SiteShell({ children }: { children: ReactNode }) {
       <footer className="footer">
         <div className="footer-in">
           <div className="stack-1"><Brand /><span className="small">{c?.brand?.tagline ?? "Connect. Create. Belong."}</span></div>
-          <div className="stack-1"><b className="small">{t("site.legal")}</b>{["about", "privacy", "terms", "community-guidelines"].map((s) => <Link key={s} to={`/p/${s}`} className="small">{t(`site.pages.${s}`)}</Link>)}<Link to="/status" className="small">{t("svcStatus.title")}</Link></div>
+          <div className="stack-1"><b className="small">{t("site.legal")}</b>{["about", "privacy", "terms", "community-guidelines"].map((s) => <Link key={s} to={`/p/${s}`} className="small">{t(`site.pages.${s}`)}</Link>)}<Link to="/status" className="small">{t("svcStatus.title")}</Link><Link to="/account-deletion" className="small">{t("delAcc.title")}</Link></div>
           <div className="stack-1"><b className="small">{t("site.contact")}</b>{c?.contact?.email && <a className="small" href={`mailto:${c.contact.email}`} dir="ltr">{c.contact.email}</a>}</div>
           <div className="stack-1"><b className="small">{t("site.follow")}</b>{Object.entries(c?.social ?? {}).map(([k, url]) => <a key={k} className="small" href={url} target="_blank" rel="noopener noreferrer">{k.charAt(0).toUpperCase() + k.slice(1)} · @whsto.official</a>)}</div>
         </div>

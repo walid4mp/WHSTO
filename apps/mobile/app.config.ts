@@ -7,6 +7,7 @@ import type { ConfigContext, ExpoConfig } from "expo/config";
 /**
  * إعدادات تعتمد على بيئة البناء (تُضبط في EAS أو محلياً):
  *  - WHSTO_API_URL: عنوان الخادم (يتجاوز extra.apiUrl في app.json)
+ *  - WHSTO_DISTRIBUTION: "play" لنسخة Google Play (لا روابط دفع خارج المتجر)، وغير ذلك للنسخ المباشرة (APK)
  *  - GOOGLE_SERVICES_JSON: google-services.json لإشعارات Android (FCM)، بإحدى صيغتين:
  *      • متغير EAS من نوع File ← قيمته مسار الملف
  *      • متغير نصي يحمل محتوى JSON نفسه ← يُتحقق منه ويُكتب في ملف مؤقت خارج المستودع وقت البناء فقط
@@ -36,6 +37,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     extra: {
       ...config.extra,
       apiUrl: process.env.WHSTO_API_URL ?? config.extra?.apiUrl,
+      distribution: process.env.WHSTO_DISTRIBUTION ?? config.extra?.distribution ?? "direct",
     },
   };
 };

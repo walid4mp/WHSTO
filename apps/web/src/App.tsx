@@ -38,6 +38,7 @@ const Ads = lazy(() => import("./pages/Ads"));
 const Settings = lazy(() => import("./pages/Settings"));
 const Admin = lazy(() => import("./pages/admin/Admin"));
 const Status = lazy(() => import("./pages/Status"));
+const AccountDeletion = lazy(() => import("./pages/AccountDeletion"));
 
 const Fallback = () => <main className="page"><Loading lines={2} /></main>;
 
@@ -90,6 +91,7 @@ export default function App() {
                 <Route path="/" element={<Landing />} />
                 <Route path="/p/:slug" element={<CmsPage />} />
                 <Route path="/status" element={<Status />} />
+                <Route path="/account-deletion" element={<AccountDeletion />} />
                 <Route path="/login" element={<GuestOnly><Login /></GuestOnly>} />
                 <Route path="/register" element={<GuestOnly><Register /></GuestOnly>} />
                 <Route path="/forgot" element={<GuestOnly><Forgot /></GuestOnly>} />
