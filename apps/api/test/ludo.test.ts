@@ -152,10 +152,10 @@ describe("اللودو عبر الواجهة", () => {
     expect(r.status).toBe(200);
     let st = r.body.session.state;
     expect(st.dice).toBeGreaterThanOrEqual(1);
-    // الرقم 6 يمنح دوراً إضافياً: نواصل حتى ينتقل الدور
-    for (let i = 0; i < 20 && st.turn === 0; i++) {
-      const body = st.phase === "move" ? { action: "move", token: st.legal[0] } : { action: "roll" };
-      const m = await api("POST", `/game-sessions/${g.id}/move`, { token: u.token, body });
+    // الستة تعطي رمية إضافية ويبقى الدور لنا: نكمل دورنا حتى ينتقل
+    while (st.turn === 0) {
+      if (st.phase === "move") expect(st.legal.length).toBeGreaterThan(0);
+      const m = await api("POST", `/game-sessions/${g.id}/move`, { token: u.token, body: st.phase === "move" ? { action: "move", token: st.legal[0] } : { action: "roll" } });
       expect(m.status).toBe(200);
       st = m.body.session.state;
     }

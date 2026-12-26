@@ -34,7 +34,9 @@ export default async function adminRoutes(app: FastifyInstance) {
   app.get("/admin/me", { preHandler: requireAuth }, async (req) => {
     const role = me(req).adminRole;
     if (!role) throw forbidden("not_admin");
-    return { role, permissions: permissionsFor(role) };
+    // المتجر معطّل على هذا الخادم؟ لا يظهر قسمه في لوحة الإدارة
+    const store = app.hasRoute({ method: "GET", url: "/v1/store/admin/stores" });
+    return { role, permissions: permissionsFor(role).filter((p) => store || !p.startsWith("store.")) };
   });
 
   // ── لوحة المعلومات: أرقام حقيقية فقط ──

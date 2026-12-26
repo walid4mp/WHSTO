@@ -1,0 +1,4 @@
+/** ما يشترك فيه موقع المتجر وتطبيقه: النصوص والقواعد التي لا تعتمد على المتصفح أو React Native */
+export * from "./strings";
+export * from "./text";
+export * from "./draft";

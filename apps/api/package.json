@@ -6,10 +6,11 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "start": "node --conditions=whsto-dist dist/server.js",
-    "build": "tsc -p ../../packages/svga/tsconfig.build.json && tsc -p tsconfig.json",
+    "build": "tsc -p ../../packages/svga/tsconfig.build.json && tsc -p ../../packages/store-api/tsconfig.build.json && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/db/migrate.ts",
+    "store:migrate": "tsx src/store/migrate.ts",
     "db:seed": "tsx src/db/seed.ts",
     "test": "vitest run"
   },
@@ -24,6 +25,7 @@
     "@fastify/static": "^11.0.0",
     "@ffprobe-installer/ffprobe": "^2.1.2",
     "@node-rs/argon2": "^2.2.2",
+    "@whsto/store-api": "workspace:*",
     "@whsto/svga": "workspace:*",
     "dotenv": "^18.0.10",
     "drizzle-orm": "^0.45.4",

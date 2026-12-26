@@ -1,0 +1,121 @@
+import { Image } from "expo-image";
+import { router } from "expo-router";
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { ActivityIndicator, FlatList, KeyboardAvoidingView, Modal, Pressable, RefreshControl, ScrollView, Text, TextInput, View, type StyleProp, type TextInputProps, type TextProps, type ViewStyle } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Svg, { Path } from "react-native-svg";
+import { useT, type Opt } from "../lib/i18n";
+import type { Loaded } from "../lib/hooks";
+import { FONT, PAD, useC } from "../lib/theme";
+
+const PATHS = {
+  search: "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Zm4.8-1.7L20 20", bell: "M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15L6 16Zm4 4.5h4", user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7.5 8a7.5 7.5 0 0 1 15 0",
+  cart: "M3 4h2.5l2.3 11h10L20.5 7.5H6.3M9 19.5h.01M17 19.5h.01", box: "M4 8l8-4 8 4v8l-8 4-8-4V8Zm0 0 8 4 8-4M12 12v8",
+  shop: "M4 9.5 5.5 4h13L20 9.5M4 9.5a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0 2.7 2.7 0 0 0 5.3 0M5.5 12.5V20h13v-7.5M10 20v-4.5h4V20", street: "M3 11 12 4l9 7M6 9.5V20h12V9.5M10 20v-5h4v5",
+  x: "m6 6 12 12M18 6 6 18", plus: "M12 5v14M5 12h14", minus: "M5 12h14", back: "M15 5l-7 7 7 7", down: "M6 9.5l6 6 6-6", check: "M5 12.5l4.5 4.5L19 7.5",
+} as const;
+export type IconName = keyof typeof PATHS;
+export function Icon({ name, size = 22, color, flip }: { name: IconName; size?: number; color?: string; flip?: boolean }) {
+  const c = useC();
+  return <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color ?? c.ink} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" style={flip ? { transform: [{ scaleX: -1 }] } : undefined}><Path d={PATHS[name]} /></Svg>;
+}
+
+type TxtProps = TextProps & { size?: number; w?: 400 | 500 | 700; dim?: boolean; color?: string; center?: boolean };
+export function Txt({ size = 16, w = 400, dim, color, center, style, ...p }: TxtProps) {
+  const { rtl } = useT(), c = useC();
+  return <Text {...p} style={[{ fontFamily: FONT[w], fontSize: size, lineHeight: Math.round(size * 1.55), color: color ?? (dim ? c.dim : c.ink), textAlign: center ? "center" : rtl ? "right" : "left", writingDirection: rtl ? "rtl" : "ltr" }, style]} />;
+}
+export const H = (p: TxtProps) => <Txt size={20} w={700} accessibilityRole="header" {...p} />;
+/** نص يُفتح كرابط داخل الشاشة */
+export function LinkTxt({ children, onPress, style }: { children: ReactNode; onPress(): void; style?: StyleProp<ViewStyle> }) {
+  const c = useC();
+  return <Pressable accessibilityRole="link" onPress={onPress} hitSlop={8} style={[{ minHeight: 44, justifyContent: "center", alignSelf: "flex-start" }, style]}><Txt w={500} color={c.main} style={{ textDecorationLine: "underline" }}>{children}</Txt></Pressable>;
+}
+
+export function Btn({ title, onPress, kind = "plain", busy, disabled, icon, style }: { title: string; onPress(): void; kind?: "main" | "plain" | "risk"; busy?: boolean; disabled?: boolean; icon?: IconName; style?: StyleProp<ViewStyle> }) {
+  const c = useC(), off = disabled || busy, fg = kind === "main" ? c.onMain : kind === "risk" ? c.bad : c.ink;
+  return <Pressable accessibilityRole="button" accessibilityState={{ disabled: !!off, busy: !!busy }} disabled={off} onPress={onPress} style={({ pressed }) => [{ minHeight: 48, borderRadius: 8, borderWidth: 1.5, borderColor: kind === "main" ? c.main : c.line, backgroundColor: kind === "main" ? c.main : pressed ? c.soft : "transparent", paddingHorizontal: 18, flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center", opacity: off ? 0.5 : pressed ? 0.85 : 1 }, style]}>
+    {busy ? <ActivityIndicator color={fg} /> : icon && <Icon name={icon} size={20} color={fg} />}<Txt w={500} color={fg} center>{title}</Txt></Pressable>;
+}
+export function IconBtn({ name, label, onPress, badge, flip }: { name: IconName; label: string; onPress(): void; badge?: number; flip?: boolean }) {
+  const c = useC();
+  return <Pressable accessibilityRole="button" accessibilityLabel={badge ? `${label} (${badge})` : label} onPress={onPress} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}><Icon name={name} flip={flip} />
+    {!!badge && <View style={{ position: "absolute", top: 3, end: 1, minWidth: 18, height: 18, borderRadius: 9, backgroundColor: c.gold, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 }}><Text style={{ fontFamily: FONT[700], fontSize: 11, lineHeight: 16, color: "#1b1033" }}>{badge > 99 ? "99+" : badge}</Text></View>}</Pressable>;
+}
+
+const useBox = () => { const c = useC(); return { minHeight: 48, borderWidth: 1.5, borderColor: c.line, borderRadius: 8, backgroundColor: c.paper, paddingHorizontal: 12 } as const; };
+function Label({ label, optional }: { label: string; optional?: boolean }) { const { t } = useT(); return <Txt size={15} w={500}>{label}{optional && <Txt size={13} dim>  ({t("c.optional")})</Txt>}</Txt>; }
+export function Field({ label, hint, optional, ltr, multiline, style, ...p }: TextInputProps & { label: string; hint?: string; optional?: boolean; ltr?: boolean }) {
+  const { rtl } = useT(), c = useC(), box = useBox(), [on, setOn] = useState(false), right = rtl && !ltr;
+  return <View style={{ gap: 4 }}><Label label={label} optional={optional} />
+    <TextInput accessibilityLabel={label} multiline={multiline} selectionColor={c.main} placeholderTextColor={c.dim} {...p} onFocus={(e) => { setOn(true); p.onFocus?.(e); }} onBlur={(e) => { setOn(false); p.onBlur?.(e); }}
+      style={[box, { borderColor: on ? c.main : c.line, color: c.ink, fontFamily: FONT[400], fontSize: 16, paddingVertical: multiline ? 10 : 0, minHeight: multiline ? 110 : 48, textAlignVertical: multiline ? "top" : "center", textAlign: right ? "right" : "left", writingDirection: right ? "rtl" : "ltr" }, style]} />
+    {hint && <Txt size={13} dim>{hint}</Txt>}</View>;
+}
+export function Check({ label, hint, checked, onChange, radio }: { label: ReactNode; hint?: string; checked: boolean; onChange(v: boolean): void; radio?: boolean }) {
+  const c = useC();
+  return <Pressable accessibilityRole={radio ? "radio" : "checkbox"} accessibilityState={{ checked }} onPress={() => onChange(!checked)} style={{ flexDirection: "row", gap: 10, minHeight: 44, alignItems: "center" }}>
+    <View style={{ width: 22, height: 22, borderRadius: radio ? 11 : 5, borderWidth: 2, borderColor: checked ? c.main : c.dim, backgroundColor: checked && !radio ? c.main : "transparent", alignItems: "center", justifyContent: "center" }}>{checked && (radio ? <View style={{ width: 11, height: 11, borderRadius: 6, backgroundColor: c.main }} /> : <Icon name="check" size={16} color={c.onMain} />)}</View>
+    <View style={{ flex: 1 }}>{typeof label === "string" ? <Txt>{label}</Txt> : label}{hint && <Txt size={13} dim>{hint}</Txt>}</View></Pressable>;
+}
+/** قائمة اختيار تُفتح من الأسفل، مع بحث حين تطول. empty: نص «بلا اختيار»، وبدونه الاختيار إلزامي */
+export function Select({ label, hint, value, options, onChange, empty, optional, compact }: { label: string; hint?: string; value: string; options: Opt[]; onChange(v: string): void; empty?: string; optional?: boolean; compact?: boolean }) {
+  const { t } = useT(), c = useC(), box = useBox(), [open, setOpen] = useState(false), [q, setQ] = useState(""), cur = options.find((o) => o.value === value);
+  const norm = (s: string) => s.toLowerCase().replace(/[أإآ]/g, "ا"), list = [...(empty !== undefined ? [{ value: "", label: empty }] : []), ...options].filter((o) => norm(o.label).includes(norm(q.trim())));
+  const done = (v?: string) => { setOpen(false); setQ(""); if (v !== undefined) onChange(v); };
+  return <View style={{ gap: 4, flexShrink: 1 }}>{!compact && <Label label={label} optional={optional} />}
+    <Pressable accessibilityRole="button" accessibilityLabel={`${label}: ${cur?.label ?? empty ?? t("c.choose")}`} onPress={() => setOpen(true)} style={[box, { flexDirection: "row", alignItems: "center", gap: 8 }]}><Txt numberOfLines={1} style={{ flexShrink: 1, flexGrow: compact ? 0 : 1 }} dim={!cur && !compact}>{cur?.label ?? empty ?? t("c.choose")}</Txt><Icon name="down" size={18} color={c.dim} /></Pressable>
+    {hint && <Txt size={13} dim>{hint}</Txt>}
+    {open && <Sheet title={label} close={() => done()} list>{options.length > 8 && <View style={{ paddingHorizontal: PAD, paddingBottom: 8 }}><SearchBox label={t("c.search")} value={q} onChange={setQ} onGo={() => {}} /></View>}
+      <FlatList data={list} keyExtractor={(o) => o.value} keyboardShouldPersistTaps="handled" initialNumToRender={20} renderItem={({ item: o }) => <Pressable accessibilityRole="button" accessibilityState={{ selected: o.value === value }} onPress={() => done(o.value)} style={({ pressed }) => ({ flexDirection: "row", gap: 8, minHeight: 48, alignItems: "center", paddingHorizontal: PAD, backgroundColor: pressed ? c.soft : "transparent" })}><Txt style={{ flex: 1 }} w={o.value === value ? 700 : 400}>{o.label}</Txt>{o.value === value && <Icon name="check" size={20} color={c.main} />}</Pressable>} /></Sheet>}
+  </View>;
+}
+export function SearchBox({ label, value, onChange, onGo }: { label: string; value: string; onChange(v: string): void; onGo(): void }) {
+  const { rtl } = useT(), c = useC(), box = useBox();
+  return <View style={[box, { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 0, paddingStart: 12, paddingEnd: 4 }]}><TextInput accessibilityLabel={label} placeholder={label} placeholderTextColor={c.dim} value={value} onChangeText={onChange} onSubmitEditing={onGo} returnKeyType="search" maxLength={100} style={{ flex: 1, minWidth: 0, height: 46, color: c.ink, fontFamily: FONT[400], fontSize: 16, textAlign: rtl ? "right" : "left" }} /><IconBtn name="search" label={label} onPress={onGo} /></View>;
+}
+
+export function Sheet({ title, close, children, list }: { title: string; close(): void; children: ReactNode; /** المحتوى قائمة تمرّر نفسها */ list?: boolean }) {
+  const { t, rtl } = useT(), c = useC(), ins = useSafeAreaInsets(), body = { padding: PAD, paddingTop: 4, paddingBottom: PAD + ins.bottom, gap: 14 };
+  return <Modal visible transparent animationType="slide" onRequestClose={close} statusBarTranslucent navigationBarTranslucent>
+    <KeyboardAvoidingView behavior="padding" style={{ flex: 1, justifyContent: "flex-end" }}><Pressable accessibilityLabel={t("c.close")} onPress={close} style={{ position: "absolute", top: 0, bottom: 0, start: 0, end: 0, backgroundColor: "rgba(15,8,30,.55)" }} />
+      <View style={{ direction: rtl ? "rtl" : "ltr", backgroundColor: c.paper, borderTopLeftRadius: 16, borderTopRightRadius: 16, maxHeight: "88%", marginTop: ins.top + 24, paddingBottom: list ? ins.bottom : 0, flexShrink: 1 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", paddingStart: PAD, paddingEnd: 6, paddingVertical: 8 }}><H style={{ flex: 1 }}>{title}</H><IconBtn name="x" label={t("c.close")} onPress={close} /></View>
+        {list ? children : <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={body}>{children}</ScrollView>}</View></KeyboardAvoidingView></Modal>;
+}
+
+/** شاشة بترويسة. of: السحب للأسفل يعيد تحميلها. foot: شريط ثابت أسفلها */
+export function Screen({ title, right, back = true, of, foot, children, flush, top }: { title?: string; right?: ReactNode; back?: boolean; of?: { reload(): Promise<unknown> }; foot?: ReactNode; children: ReactNode; /** بلا هوامش */ flush?: boolean; /** محتوى يحل محل العنوان */ top?: ReactNode }) {
+  const { t, rtl } = useT(), c = useC(), ins = useSafeAreaInsets(), [pull, setPull] = useState(false);
+  return <View style={{ flex: 1, backgroundColor: c.paper, direction: rtl ? "rtl" : "ltr" }}><KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+    <View style={{ paddingTop: ins.top + 4, paddingHorizontal: back ? 6 : PAD, paddingBottom: 4, flexDirection: "row", alignItems: "center", gap: 4, minHeight: ins.top + 52 }}>
+      {back && <IconBtn name="back" flip={rtl} label={t("c.back")} onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))} />}{top ?? <H numberOfLines={1} style={{ flex: 1 }}>{title}</H>}{right}</View>
+    <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: flush ? 0 : PAD, paddingTop: flush ? 0 : 8, paddingBottom: 40, gap: 16, width: "100%", maxWidth: 760, alignSelf: "center" }}
+      refreshControl={of && <RefreshControl refreshing={pull} onRefresh={() => { setPull(true); void of.reload().finally(() => setPull(false)); }} tintColor={c.main} colors={[c.main]} />}>{children}</ScrollView>
+    {foot && <View style={{ borderTopWidth: 1, borderColor: c.line, padding: 12, paddingHorizontal: PAD, paddingBottom: 12 + (back ? ins.bottom : 0), gap: 8 }}>{foot}</View>}</KeyboardAvoidingView></View>;
+}
+
+export function ErrorNote({ error }: { error: unknown }) { const { err } = useT(), c = useC(); return error ? <View accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ backgroundColor: c.badBg, borderRadius: 8, padding: 12 }}><Txt color={c.bad}>{err(error)}</Txt></View> : null; }
+export function Note({ children, bad }: { children: ReactNode; bad?: boolean }) { const c = useC(); return <View style={{ backgroundColor: bad ? c.badBg : c.note, borderRadius: 8, padding: 12, gap: 6 }}>{typeof children === "string" ? <Txt color={bad ? c.bad : undefined}>{children}</Txt> : children}</View>; }
+export function Tag({ children, tone = "plain" }: { children: string; tone?: "good" | "bad" | "plain" }) { const c = useC(); return <View style={{ backgroundColor: tone === "good" ? c.good : tone === "bad" ? c.badBg : c.street, borderRadius: 20, paddingHorizontal: 10, paddingVertical: 2, alignSelf: "flex-start" }}><Txt size={13} w={500} color={tone === "good" ? c.onGood : tone === "bad" ? c.bad : c.ink}>{children}</Txt></View>; }
+export function Empty({ text, action, onAction }: { text: string; action?: string; onAction?(): void }) { return <View style={{ alignItems: "center", gap: 14, paddingVertical: 48, paddingHorizontal: PAD }}><Txt center dim>{text}</Txt>{action && onAction && <Btn title={action} onPress={onAction} />}</View>; }
+export function Load<T>({ of, children }: { of: Loaded<T>; children(d: T): ReactNode }) {
+  const { t } = useT(), c = useC();
+  if (of.data !== undefined) return <>{children(of.data)}</>;
+  if (of.error) return <View style={{ gap: 12, padding: PAD }}><ErrorNote error={of.error} /><Btn title={t("c.retry")} onPress={() => void of.reload()} /></View>;
+  return <ActivityIndicator accessibilityLabel={t("c.loading")} color={c.main} size="large" style={{ marginVertical: 48 }} />;
+}
+export function More({ of }: { of: { data?: { nextCursor: string | null }; busy: boolean; moreError: unknown; more(): Promise<void> } }) { const { t } = useT(); return of.data?.nextCursor ? <View style={{ gap: 8, alignItems: "center" }}><ErrorNote error={of.moreError} /><Btn title={t("c.more")} busy={of.busy} onPress={() => void of.more()} /></View> : null; }
+export function Img({ url, size, style, label }: { url?: string | null; size?: number; style?: object; label?: string }) { const c = useC(), s = [{ backgroundColor: c.street, borderRadius: 6 }, size ? { width: size, height: size * 1.25 } : null, style]; return url ? <Image source={url} contentFit="cover" transition={120} accessibilityLabel={label} style={s} /> : <View style={s} />; }
+export const Line = ({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) => { const c = useC(); return <View style={[{ borderBottomWidth: 1, borderColor: c.line, paddingVertical: 12, gap: 8 }, style]}>{children}</View>; };
+export const Row = ({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) => <View style={[{ flexDirection: "row", gap: 10, alignItems: "center", flexWrap: "wrap" }, style]}>{children}</View>;
+export const Sum = ({ k, v, bold }: { k: ReactNode; v: string; bold?: boolean }) => <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 12 }}><Txt w={bold ? 700 : 400} style={{ flexShrink: 1 }}>{k}</Txt><Txt w={bold ? 700 : 400}>{v}</Txt></View>;
+
+const Toasts = createContext<(s: string) => void>(() => {});
+export const useToast = () => useContext(Toasts);
+export function ToastProvider({ children }: { children: ReactNode }) {
+  const [m, set] = useState(""), timer = useRef<ReturnType<typeof setTimeout>>(undefined), c = useC(), ins = useSafeAreaInsets();
+  const show = useCallback((s: string) => { clearTimeout(timer.current); set(s); timer.current = setTimeout(() => set(""), 3500); }, []);
+  return <Toasts.Provider value={show}>{children}{!!m && <View pointerEvents="none" style={{ position: "absolute", start: 0, end: 0, bottom: ins.bottom + 90, alignItems: "center", paddingHorizontal: PAD }}><View accessibilityLiveRegion="polite" testID="toast" style={{ backgroundColor: c.ink, borderRadius: 8, paddingHorizontal: 16, paddingVertical: 10 }}><Txt color={c.paper}>{m}</Txt></View></View>}</Toasts.Provider>;
+}
+export const useOptions = (f: () => Opt[], key: string) => useMemo(f, [key]); // eslint-disable-line react-hooks/exhaustive-deps, react-hooks/use-memo

@@ -1,0 +1,34 @@
+{
+  "expo": {
+    "name": "WHSTO STORE",
+    "slug": "whsto-store",
+    "scheme": "whstostore",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "primaryColor": "#5b34c4",
+    "ios": { "bundleIdentifier": "com.whsto.store", "supportsTablet": true, "infoPlist": { "ITSAppUsesNonExemptEncryption": false } },
+    "android": {
+      "package": "com.whsto.store",
+      "adaptiveIcon": { "backgroundColor": "#1b1033", "foregroundImage": "./assets/adaptive-foreground.png" },
+      "predictiveBackGestureEnabled": false,
+      "blockedPermissions": ["android.permission.RECORD_AUDIO"]
+    },
+    "web": { "favicon": "./assets/favicon.png", "bundler": "metro", "output": "single" },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-image",
+      ["expo-localization", { "supportsRTL": true }],
+      ["expo-splash-screen", { "image": "./assets/splash-icon.png", "imageWidth": 180, "backgroundColor": "#1b1033" }],
+      ["expo-image-picker", {
+        "photosPermission": "يحتاج WHSTO STORE إلى صورك لتضيفها إلى منتجاتك. WHSTO STORE needs your photos so you can add them to your products.",
+        "cameraPermission": "يحتاج WHSTO STORE إلى الكاميرا لتصوير منتجاتك. WHSTO STORE needs the camera to photograph your products.",
+        "microphonePermission": false
+      }]
+    ],
+    "experiments": { "typedRoutes": true },
+    "extra": { "apiUrl": "https://whsto-api-new.onrender.com", "webUrl": "https://store.whsto.com" }
+  }
+}

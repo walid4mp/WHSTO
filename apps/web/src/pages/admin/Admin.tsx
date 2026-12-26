@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useState, type ReactNode } from "react";
-import { Link, NavLink, Navigate, Route, Routes } from "react-router-dom";
+import { Fragment, lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { errorText } from "../../lib/errors";
@@ -20,6 +20,9 @@ import IdentityAdmin from "./IdentityAdmin";
 import CreatorsAdmin from "./CreatorsAdmin";
 import { CallLogAdmin, MusicAdmin, NotificationsHealthAdmin, SocialSettingsAdmin, UsernamesAdmin } from "./SocialAdmin";
 import { AccountState } from "../../components/Identity";
+
+// عقود المتجر (zod) تُحمَّل عند فتح القسم فقط
+const StoreAdmin = lazy(() => import("./StoreAdmin"));
 
 const ROLES = ["super_admin", "admin", "moderator", "support", "finance_manager", "ads_manager", "verification_manager", "content_manager"];
 
@@ -48,6 +51,7 @@ const SECTIONS: Array<{ path: string; key: string; icon: string; perm: Perm }> =
   { path: "music", key: "music", icon: "music", perm: "music.manage" },
   { path: "call-log", key: "callLog", icon: "phone", perm: "live.monitor" },
   { path: "notifications", key: "notifs", icon: "bell", perm: "announcements.manage" },
+  { path: "store", key: "store", icon: "store", perm: "store.view" },
   { path: "site", key: "site", icon: "globe", perm: "site.manage" },
   { path: "audit", key: "audit", icon: "shield", perm: "audit.view" },
 ];
@@ -56,6 +60,10 @@ export default function Admin() {
   const { t } = useI18n();
   const { user } = useAuth();
   const me = useAsync(() => api<{ role: string; permissions: Perm[] }>("/admin/me"), [user?.id]);
+  // ما ينتظر قراراً في المتجر. يُحدَّث عند كل تنقل، وغيابه لا يعطل اللوحة
+  const { pathname } = useLocation(), storeOn = !!me.data?.permissions.includes("store.view");
+  const [waiting, setWaiting] = useState(0);
+  useEffect(() => { let on = true; if (storeOn) api<{ pendingStores: number; openCases: number }>("/store/admin/overview").then((r) => on && setWaiting(r.pendingStores + r.openCases), () => {}); return () => { on = false; }; }, [storeOn, pathname]);
   if (!user?.adminRole) return <main className="page"><AccountState state="access_denied" /></main>;
   if (me.loading && !me.data) return <main className="page"><Loading /></main>;
   if (me.error) return <main className="page"><ErrorState error={me.error} onRetry={me.reload} /></main>;
@@ -68,7 +76,7 @@ export default function Admin() {
       <aside className="admin-nav">
         <Brand />
         <div className="xs faint" style={{ margin: "8px 0 16px" }}>{t("admin.title")} · <span className="badge badge-purple">{t(`admin.roles.${me.data!.role}`)}</span></div>
-        {visible.map((s) => <NavLink key={s.key} end={s.path === ""} to={`/admin/${s.path}`} className={({ isActive }) => `navlink ${isActive ? "active" : ""}`}><Icon name={s.icon} size={18} /> {t(`admin.${s.key}`)}</NavLink>)}
+        {visible.map((s) => <NavLink key={s.key} end={s.path === ""} to={`/admin/${s.path}`} className={({ isActive }) => `navlink ${isActive ? "active" : ""}`}><Icon name={s.icon} size={18} /> {t(`admin.${s.key}`)}{s.key === "store" && waiting > 0 && <span className="badge badge-warning" style={{ marginInlineStart: "auto" }} aria-label={t("storeAdmin.waiting", { n: waiting })}>{waiting}</span>}</NavLink>)}
         <Link to="/home" className="navlink" style={{ marginTop: "auto" }}><Icon name="home" size={18} /> {t("nav.home")}</Link>
       </aside>
       <main className="admin-main">
@@ -97,6 +105,7 @@ export default function Admin() {
           <Route path="music" element={guard("music.manage", <MusicAdmin />)} />
           <Route path="call-log" element={guard("live.monitor", <CallLogAdmin />)} />
           <Route path="notifications" element={guard("announcements.manage", <NotificationsHealthAdmin />)} />
+          <Route path="store" element={guard("store.view", <Suspense fallback={<Loading />}><StoreAdmin can={can} /></Suspense>)} />
           <Route path="site" element={guard("site.manage", <SiteAdmin can={can} />)} />
           <Route path="audit" element={guard("audit.view", <Audit />)} />
           <Route path="*" element={<Navigate to="/admin" replace />} />
