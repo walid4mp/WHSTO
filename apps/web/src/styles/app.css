@@ -226,6 +226,16 @@ table.table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
 .footer-in { max-width: 1120px; margin: 0 auto; padding: var(--s4) var(--s3); display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s3); color: var(--text-2); font-size: var(--fs-sm); }
 .prose { line-height: 1.8; }
 .prose h1, .prose h2 { margin-top: var(--s3); }
+/* ترويسة الموقع على الهاتف: تبقى ضمن عرض الشاشة (كانت تُجبر المتصفح على تصغير الصفحة) */
+.site-nav { gap: var(--s1); }
+.site-nav-actions { flex-wrap: wrap; justify-content: flex-end; gap: 6px; min-width: 0; }
+@media (max-width: 560px) {
+  .site-nav { position: relative; flex-wrap: wrap; padding: var(--s1) var(--s2); }
+  .site-nav-actions { width: 100%; flex-wrap: nowrap; }
+  .site-nav-actions .btn-sm { flex: 1 1 0; min-width: 0; justify-content: center; padding-inline: 8px; white-space: nowrap; }
+  .site-nav-actions select { position: absolute; top: var(--s1); inset-inline-end: var(--s2); max-width: 110px; }
+}
+@media (max-width: 340px) { .site-explore-label { display: none; } }
 @media (max-width: 900px) { .hero { grid-template-columns: 1fr; padding-top: var(--s4); } .hero-art { max-width: 320px; margin: 0 auto; } }
 
 /* المصادقة */

@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { PostLinkFields, linkBody, type PostLinkValue } from "../../components/PostLink";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, TextInput, View } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import { router } from "expo-router";
@@ -27,6 +28,7 @@ export default function Create() {
   // إعدادات المنشور: تُرسل مع النشر ويمكن تغييرها لاحقاً من «تعديل المنشور»
   const [allowComments, setAllowComments] = useState(true);
   const [allowDownload, setAllowDownload] = useState(true);
+  const [link, setLink] = useState<PostLinkValue>({ url: "", label: "" });
   const [question, setQuestion] = useState("");
   const [options, setOptions] = useState(["", ""]);
   const [err, setErr] = useState<string | null>(null);
@@ -79,7 +81,7 @@ export default function Create() {
     submitting.current = true;
     setBusy(true);
     try {
-      const r = await api<{ post: { id: string } }>("/posts", { body: { type, body, visibility, allowComments, allowDownload, clientKey: draftKey.current, mediaIds: kind === "poll" ? [] : ready.map((m) => m.media!.id), ...(kind === "poll" ? { poll: { question: question.trim(), options: options.map((o) => o.trim()).filter(Boolean) } } : {}) } });
+      const r = await api<{ post: { id: string } }>("/posts", { body: { type, body, visibility, allowComments, allowDownload, ...(type === "reel" || type === "video" ? linkBody(link) : {}), clientKey: draftKey.current, mediaIds: kind === "poll" ? [] : ready.map((m) => m.media!.id), ...(kind === "poll" ? { poll: { question: question.trim(), options: options.map((o) => o.trim()).filter(Boolean) } } : {}) } });
       // النجاح يُعلن فقط بعد رد الخادم؛ عند الفشل يبقى النص والملفات كما هي لإعادة المحاولة
       setBody(""); up.reset(); setQuestion(""); setOptions(["", ""]);
       draftKey.current = uuid();
@@ -150,6 +152,7 @@ export default function Create() {
             <Txt variant="muted">{t("postMenu.postSettings")}</Txt>
             <SwitchRow label={t("postMenu.allowComments")} value={allowComments} onChange={setAllowComments} />
             {kind !== "poll" && (kind === "reel" || up.items.length > 0) && <SwitchRow label={t("postMenu.allowDownload")} hint={t("postMenu.allowDownloadHint")} value={allowDownload} onChange={setAllowDownload} />}
+            {(kind === "reel" || (up.items.length === 1 && up.items[0].file.kind === "video")) && <PostLinkFields value={link} onChange={setLink} />}
           </View>
           <Button title={busy ? t("feed.publishing") : up.pending && kind !== "poll" ? t("upload.uploadingFiles") : t("feed.post")} onPress={submit} loading={busy} disabled={busy || (kind !== "poll" && up.pending)} />
         </ScrollView>

@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { PostLinkButton } from "../../components/PostLink";
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View, useWindowDimensions, type ListViewToken } from "react-native";
 import { Image } from "expo-image";
 import { useVideoPlayer, VideoView, type VideoPlayer } from "expo-video";
@@ -217,6 +218,7 @@ const Reel = memo(function Reel({ post, h, active, near, muted, topInset, onTogg
               {longCaption && <Text style={[styles.more, shadow]}>{expanded ? t("postMenu.less") : t("common.more")}</Text>}
             </Pressable>
           )}
+          <PostLinkButton link={post.link} overlay />
           <View style={{ flexDirection: "row", alignItems: "center", gap: S(1.5) }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 }} accessible accessibilityLabel={sound}>
               <Icon name="music" size={14} color={WHITE} />
