@@ -132,8 +132,16 @@ img, video { max-width: 100%; display: block; }
   .sidenav { display: none; }
   .topbar { display: flex; position: sticky; top: 0; z-index: 20; height: 56px; align-items: center; justify-content: space-between; padding: 0 var(--s2); background: var(--bar-bg); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
   .bottomnav { display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; bottom: 0; inset-inline: 0; z-index: 20; height: calc(64px + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom); background: var(--bar-bg-strong); backdrop-filter: blur(12px); border-top: 1px solid var(--border); }
-  .bottomnav a { display: grid; place-items: center; color: var(--text-3); position: relative; }
-  .bottomnav a.active { color: var(--text); }
+  .bottomnav a, .bottomnav > button { display: grid; place-items: center; align-content: center; gap: 2px; color: var(--text-3); position: relative; background: none; border: 0; font: inherit; cursor: pointer; }
+  .bottomnav a.active, .bottomnav > button.active { color: var(--text); }
+  .bn-label { font-size: 11px; line-height: 1; }
+  .more-sheet-backdrop { position: fixed; inset: 0; z-index: 19; background: rgb(0 0 0 / .45); }
+  .more-sheet { position: fixed; inset-inline: 0; bottom: calc(64px + env(safe-area-inset-bottom)); max-height: calc(100dvh - 140px); overflow-y: auto; background: var(--bar-bg-strong); backdrop-filter: blur(14px); border-top: 1px solid var(--border); border-radius: 18px 18px 0 0; padding: var(--s2); display: grid; gap: var(--s2); }
+  .more-profile { display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: 12px; background: var(--surface-2, rgb(255 255 255 / .04)); }
+  .more-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .more-item { display: grid; place-items: center; gap: 6px; padding: 12px 4px; border-radius: 12px; color: var(--text-2); text-align: center; font-size: 13px; position: relative; background: rgb(255 255 255 / .03); }
+  .more-item.active { color: var(--text); background: rgb(118 82 214 / .18); }
+  .more-item .count { position: absolute; top: 6px; inset-inline-end: 8px; }
   .page, .page-wide { padding-top: var(--s2); }
 }
 
@@ -1082,3 +1090,15 @@ html[dir="rtl"] .cmp-field .textarea { padding-left: 44px; padding-right: 16px; 
 html[dir="ltr"] .cmp-field .cmp-emoji { inset-inline-end: auto; right: 6px; left: auto; }
 html[dir="ltr"] .cmp-field .textarea { padding-right: 44px; padding-left: 16px; }
 .msg-menu { max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; }
+
+/* رابط على الفيديو (ميزة موثّقي WHSTO) */
+.post-link-btn { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; padding: 9px 12px; border-radius: 12px; background: var(--surface-2, rgba(127,127,127,.12)); color: var(--text); text-decoration: none; font-size: 14px; font-weight: 600; max-width: 100%; }
+.post-link-btn:hover { background: var(--primary-soft, rgba(124,58,237,.16)); }
+.post-link-btn .post-link-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.post-link-btn .post-link-host { margin-inline-start: auto; font-weight: 400; opacity: .7; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
+.post-link-btn.overlay { margin: 6px 0; background: rgba(255,255,255,.18); color: #fff; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); width: fit-content; max-width: 100%; }
+.post-link-btn.overlay:hover { background: rgba(255,255,255,.28); }
+/* البث: تعليق مثبّت وتعليقات مميزة */
+.live-pinned { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border-radius: 10px; background: rgba(245,179,1,.16); border: 1px solid rgba(245,179,1,.45); font-size: 13px; }
+.live-comment-hl { background: linear-gradient(90deg, rgba(245,179,1,.22), transparent); border-inline-start: 3px solid #F5B301; border-radius: 6px; padding-inline-start: 6px; }
+.live-featured { position: absolute; top: 8px; inset-inline-start: 8px; background: #F5B301; color: #1a1300; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }

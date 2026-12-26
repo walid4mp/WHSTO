@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { useI18n } from "../lib/i18n";
 import { useAuth } from "../lib/auth";
+import { PostLinkFields, linkBody, type PostLinkValue } from "./PostLink";
 import { api } from "../lib/api";
 import { errorText } from "../lib/errors";
 import { useUploads, type UpItem } from "../lib/uploads";
@@ -44,6 +45,7 @@ export default function Composer({ onPosted, reel }: { onPosted: (p: Post) => vo
   const [opts, setOpts] = useState(false);
   const [allowComments, setAllowComments] = useState(true);
   const [allowDownload, setAllowDownload] = useState(true);
+  const [link, setLink] = useState<PostLinkValue>({ url: "", label: "" });
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const file = useRef<HTMLInputElement>(null);
@@ -73,8 +75,8 @@ export default function Composer({ onPosted, reel }: { onPosted: (p: Post) => vo
     submitting.current = true;
     setBusy(t("feed.publishing"));
     try {
-      const r = await api<{ post: Post }>("/posts", { body: { type, body, visibility, allowComments, allowDownload, clientKey: draftKey.current, mediaIds: ready.map((m) => m.media!.id), ...(poll ? { poll: { question, options: poll.filter((o) => o.trim()) } } : {}) } });
-      setBody(""); up.reset(); setPoll(null); setQuestion("");
+      const r = await api<{ post: Post }>("/posts", { body: { type, body, visibility, allowComments, allowDownload, ...(reel || hasVideo ? linkBody(link) : {}), clientKey: draftKey.current, mediaIds: ready.map((m) => m.media!.id), ...(poll ? { poll: { question, options: poll.filter((o) => o.trim()) } } : {}) } });
+      setBody(""); up.reset(); setPoll(null); setQuestion(""); setLink({ url: "", label: "" });
       draftKey.current = crypto.randomUUID();
       onPosted(r.post);
     } catch (e) { setErr(errorText(e, t)); } finally { submitting.current = false; setBusy(null); }
@@ -98,6 +100,7 @@ export default function Composer({ onPosted, reel }: { onPosted: (p: Post) => vo
         <div className="stack-1" style={{ marginTop: 12 }} role="group" aria-label={t("postMenu.postSettings")}>
           <Toggle label={t("postMenu.allowComments")} checked={allowComments} onChange={setAllowComments} />
           {(reel || up.items.length > 0) && <Toggle label={t("postMenu.allowDownload")} hint={t("postMenu.allowDownloadHint")} checked={allowDownload} onChange={setAllowDownload} />}
+          {(reel || hasVideo) && <PostLinkFields value={link} onChange={setLink} />}
         </div>
       )}
       {err && <div className="alert alert-error" style={{ marginTop: 12 }} role="alert">{err}</div>}

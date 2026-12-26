@@ -554,8 +554,11 @@ export default async function adminRoutes(app: FastifyInstance) {
   const typeBody = z.object({
     name: i18n, description: i18n.default({}), requirements: i18n.default({}),
     color: z.string().regex(/^#[0-9a-fA-F]{6}$/), icon: z.enum(VERIFICATION_ICONS),
-    benefits: z.object({ avatarFrame: z.boolean().optional(), animatedAvatar: z.boolean().optional(), backgroundKinds: z.array(z.enum(BG_KINDS)).max(BG_KINDS.length).optional(), searchBoost: z.boolean().optional() }).strict(),
+    benefits: z.object({ avatarFrame: z.boolean().optional(), animatedAvatar: z.boolean().optional(), backgroundKinds: z.array(z.enum(BG_KINDS)).max(BG_KINDS.length).optional(), searchBoost: z.boolean().optional(),
+      reachBoost: z.boolean().optional(), videoLinks: z.boolean().optional(), liveExclusive: z.boolean().optional(), prioritySupport: z.boolean().optional() }).strict(),
     defaultMonths: z.number().int().min(1).max(60).nullable().default(null),
+    // سعر الشهر بالعملات للتوثيق المدفوع؛ فارغ = لا يُشترى
+    priceCoins: z.number().int().min(1).max(1_000_000).nullable().default(null),
     requestable: z.boolean().default(true), active: z.boolean().default(true), sortOrder: z.number().int().min(0).max(10000).default(100),
   });
   app.get("/admin/verification-types", { preHandler: requirePermission("verification.view") }, async () => {

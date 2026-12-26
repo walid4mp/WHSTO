@@ -11,7 +11,7 @@ import { setMotionPref, useMotion } from "../lib/motion";
 import { fmtDate } from "../lib/format";
 import { MESSAGE_TONES, RINGTONES, playSound, setTonePrefs, type MessageTone, type Ringtone } from "../lib/tones";
 import { Async, Field, Tabs, Verified, useAsync, useToast } from "../components/ui";
-import { txt, typeOf, useVerificationTypes } from "../lib/verification";
+import { BENEFIT_KEYS, loadVerificationTypes, purchaseKey, txt, typeOf, useVerificationTypes } from "../lib/verification";
 import { waitReady } from "../components/Composer";
 import { Icon } from "../components/Icon";
 import { UsernameCard } from "../components/UsernameCard";
@@ -281,7 +281,9 @@ function SoundPrefs({ v, save }: { v: S; save: (p: Partial<S>) => void }) {
 function Verification() {
   const { t, locale } = useI18n();
   const s = useAsync(() => api<{ items: Array<{ id: string; category: string; status: string; createdAt: string; decisionReason?: string | null }>; current: { type: string; since: string | null; until: string | null } | null }>("/verification/me"), []);
-  const types = useVerificationTypes().filter((x) => x.requestable);
+  const all = useVerificationTypes();
+  const types = all.filter((x) => x.requestable);
+  const paid = all.filter((x) => x.purchasable);
   const [f, setF] = useState({ category: "creator", legalName: "", country: "", links: "", notes: "" });
   const sel = typeOf(f.category);
   const [docs, setDocs] = useState<File[]>([]);
@@ -303,12 +305,15 @@ function Verification() {
   return (
     <div className="stack">
       <div className="alert alert-info">{t("settings.verificationNote")}</div>
+      {paid.map((p) => <PremiumCard key={p.key} type={p} current={s.data?.current ?? null} onDone={() => { s.reload(); void loadVerificationTypes(true); }} />)}
+      <SupportCard />
       <Async s={s}>{(d) => <>
         {d.current && <div className="card row" data-testid="verif-current" style={{ gap: 10 }}><Verified type={d.current.type} size={28} /><div className="stack" style={{ gap: 2 }}><span className="bold">{txt(typeOf(d.current.type)?.name, locale) || d.current.type}</span><span className="small muted">{d.current.since && t("verif.since", { date: fmtDate(d.current.since, locale) })}{d.current.until ? ` · ${t("verif.until", { date: fmtDate(d.current.until, locale) })}` : ` · ${t("verif.permanent")}`}</span></div></div>}
         {d.items.map((r) => <div key={r.id} className="card row between small"><span>{txt(typeOf(r.category)?.name, locale) || r.category} · {fmtDate(r.createdAt, locale)}</span><span className="badge">{t(`settings.verStatus.${r.status}`)}</span>{r.decisionReason && ["rejected", "needs_info"].includes(r.status) && <span className="muted small" style={{ flexBasis: "100%" }}>{r.decisionReason}</span>}</div>)}
       </>}</Async>
       {!open && !s.data?.current && (
         <form className="card stack" onSubmit={submit}>
+          <h2 className="h3">{t("verif.buy.reviewTitle")}</h2>
           <Field label={t("settings.verCategory")}><select className="input" data-testid="verif-category" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>{types.map((k) => <option key={k.key} value={k.key}>{txt(k.name, locale)}</option>)}</select></Field>
           {sel && <div className="row" style={{ gap: 10, alignItems: "flex-start" }} data-testid="verif-type-info"><Verified type={sel.key} size={26} /><div className="stack small" style={{ gap: 4 }}><span>{txt(sel.description, locale)}</span><span className="muted"><b>{t("verif.requirements")}:</b> {txt(sel.requirements, locale)}</span></div></div>}
           <Field label={t("settings.legalName")}><input className="input" maxLength={140} value={f.legalName} onChange={(e) => setF({ ...f, legalName: e.target.value })} /></Field>
@@ -323,6 +328,95 @@ function Verification() {
         </form>
       )}
     </div>
+  );
+}
+
+type VType = ReturnType<typeof useVerificationTypes>[number];
+/** شراء «موثّق WHSTO» بعملات المحفظة: المدة والمجموع والرصيد، ثم تأكيد صريح قبل الخصم */
+function PremiumCard({ type, current, onDone }: { type: VType; current: { type: string; until: string | null } | null; onDone: () => void }) {
+  const { t, locale } = useI18n();
+  const toast = useToast();
+  const nav = useNavigate();
+  const wallet = useAsync(() => api<{ wallet: { coins: number } }>("/wallet"), []);
+  const [months, setMonths] = useState(1);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const keyRef = useRef(purchaseKey());
+  const price = type.priceCoins ?? 0, total = price * months, bal = wallet.data?.wallet.coins ?? 0;
+  const mine = current?.type === type.key;
+  // توثيق آخر فعّال (بالمراجعة أو دائم): لا يُعرض الشراء
+  const blocked = !!current && (!mine || !current.until);
+  const buy = async () => {
+    setErr(null);
+    if (!window.confirm(t("verif.buy.confirm", { n: total }))) return;
+    setBusy(true);
+    try {
+      const r = await api<{ current: { until: string } }>("/verification/purchase", { body: { type: type.key, months, idempotencyKey: keyRef.current } });
+      keyRef.current = purchaseKey();
+      toast(t("verif.buy.done", { date: fmtDate(r.current.until, locale) }));
+      wallet.reload(); onDone();
+    } catch (x) { setErr(errorText(x, t)); } finally { setBusy(false); }
+  };
+  if (blocked) return null;
+  return (
+    <div className="card stack premium-card" data-testid="premium-card" style={{ borderColor: type.color, background: `linear-gradient(135deg, ${type.color}22, transparent 60%)` }}>
+      <div className="row between" style={{ gap: 10 }}>
+        <div className="row" style={{ gap: 10 }}><Verified type={type.key} size={30} /><div className="stack" style={{ gap: 2 }}><span className="h3" style={{ margin: 0 }}>{txt(type.name, locale) || t("verif.buy.title")}</span><span className="small muted">{t("verif.buy.perMonth", { n: price })}</span></div></div>
+        <span className="badge">{t("verif.buy.tag")}</span>
+      </div>
+      <p className="small" style={{ margin: 0 }}>{txt(type.description, locale)}</p>
+      <div className="stack" style={{ gap: 6 }}>
+        <span className="bold small">{t("verif.buy.benefits")}</span>
+        {BENEFIT_KEYS.filter((k) => type.benefits[k]).map((k) => <span key={k} className="row small" style={{ gap: 8 }} data-testid={`premium-benefit-${k}`}><Icon name="check" size={16} />{t(`verif.b.${k}`)}</span>)}
+      </div>
+      {mine && current?.until && <div className="alert alert-info small" data-testid="premium-active">{t("verif.buy.active", { date: fmtDate(current.until, locale) })}</div>}
+      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+        {[1, 3, 12].map((m) => <button key={m} type="button" className={`btn btn-sm ${months === m ? "btn-primary" : "btn-ghost"}`} data-testid={`premium-months-${m}`} onClick={() => setMonths(m)}>{m === 1 ? t("verif.buy.month1") : m === 12 ? t("verif.buy.year") : t("verif.buy.months", { n: m })}</button>)}
+      </div>
+      <div className="row between small"><span className="bold" data-testid="premium-total">{t("verif.buy.total", { n: total })}</span><span className="muted">{t("verif.buy.balance", { n: bal })}</span></div>
+      {wallet.data && bal < total && <div className="alert alert-error small">{t("verif.buy.low")}</div>}
+      {err && <div className="alert alert-error small">{err}</div>}
+      <div className="row" style={{ gap: 8 }}>
+        <button className="btn btn-primary" data-testid="premium-buy" disabled={busy || !wallet.data || bal < total} onClick={buy}>{busy ? t("common.loading") : mine ? t("verif.buy.renew") : t("verif.buy.cta")}</button>
+        {wallet.data && bal < total && <button className="btn btn-ghost" onClick={() => nav("/wallet")}>{t("verif.buy.topUp")}</button>}
+      </div>
+    </div>
+  );
+}
+
+/** الدعم عبر البريد: الموثّقون بميزة prioritySupport في قائمة الأولوية */
+function SupportCard() {
+  const { t, locale } = useI18n();
+  const s = useAsync(() => api<{ priority: boolean; items: Array<{ id: string; ref: string; subject: string; status: string; reply: string | null; createdAt: string }> }>("/support/requests"), []);
+  const [f, setF] = useState({ subject: "", body: "" });
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const send = async (e: React.FormEvent) => {
+    e.preventDefault(); setMsg(null);
+    if (f.subject.trim().length < 3 || f.body.trim().length < 10) return setMsg({ ok: false, text: t("errors.validation_error") });
+    setBusy(true);
+    try {
+      const r = await api<{ request: { ref: string } }>("/support/requests", { body: { subject: f.subject.trim(), body: f.body.trim() } });
+      setMsg({ ok: true, text: t("support.sent", { ref: r.request.ref }) }); setF({ subject: "", body: "" }); s.reload();
+    } catch (x) { setMsg({ ok: false, text: errorText(x, t) }); } finally { setBusy(false); }
+  };
+  return (
+    <form className="card stack" onSubmit={send} data-testid="support-card">
+      <div className="row between"><h2 className="h3" style={{ margin: 0 }}>{t("support.title")}</h2>{s.data?.priority && <span className="badge" data-testid="support-priority">{t("support.prio")}</span>}</div>
+      <p className="small muted" style={{ margin: 0 }}>{s.data?.priority ? t("support.priority") : t("support.normal")}</p>
+      <Field label={t("support.subject")}><input className="input" data-testid="support-subject" maxLength={140} value={f.subject} onChange={(e) => setF({ ...f, subject: e.target.value })} /></Field>
+      <Field label={t("support.body")}><textarea className="textarea" data-testid="support-body" maxLength={4000} value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} /></Field>
+      {msg && <div className={`alert ${msg.ok ? "alert-info" : "alert-error"} small`} data-testid="support-msg">{msg.text}</div>}
+      <button className="btn btn-primary" style={{ justifySelf: "start" }} disabled={busy}>{busy ? t("common.loading") : t("support.send")}</button>
+      {!!s.data?.items.length && <div className="stack" style={{ gap: 6 }}>
+        <span className="bold small">{t("support.mine")}</span>
+        {s.data.items.map((r) => <div key={r.id} className="stack small" style={{ gap: 2, borderTop: "1px solid var(--border)", paddingTop: 6 }}>
+          <div className="row between"><span><b dir="ltr">#{r.ref}</b> · {r.subject}</span><span className="badge">{t(`support.st.${r.status}`)}</span></div>
+          <span className="muted">{fmtDate(r.createdAt, locale)}</span>
+          {r.reply && <div className="alert alert-info small" style={{ whiteSpace: "pre-wrap" }}><b>{t("support.reply")}:</b> {r.reply}</div>}
+        </div>)}
+      </div>}
+    </form>
   );
 }
 

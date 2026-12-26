@@ -10,8 +10,8 @@ import { Head, useReason, type Perm } from "./shared";
 
 type AdminType = {
   key: string; name: I18nText; description: I18nText; requirements: I18nText; color: string; icon: string;
-  benefits: { avatarFrame?: boolean; animatedAvatar?: boolean; backgroundKinds?: string[]; searchBoost?: boolean };
-  defaultMonths: number | null; requestable: boolean; active: boolean; sortOrder: number; users: number;
+  benefits: { avatarFrame?: boolean; animatedAvatar?: boolean; backgroundKinds?: string[]; searchBoost?: boolean; reachBoost?: boolean; videoLinks?: boolean; liveExclusive?: boolean; prioritySupport?: boolean };
+  defaultMonths: number | null; priceCoins?: number | null; requestable: boolean; active: boolean; sortOrder: number; users: number;
 };
 type TypesRes = { items: AdminType[]; icons: string[]; backgroundKinds: string[] };
 const LOCALES = ["ar", "en", "fr"] as const;
@@ -39,7 +39,8 @@ export function VerificationTypesAdmin({ can }: { can: (p: Perm) => boolean }) {
                   {x.benefits.avatarFrame && <span className="badge">{t("verif.b.avatarFrame")}</span>}
                   {x.benefits.animatedAvatar && <span className="badge">{t("verif.b.animatedAvatar")}</span>}
                   {(x.benefits.backgroundKinds ?? []).map((k) => <span key={k} className="badge">{t(`decor.kinds.${k}`)}</span>)}
-                  {x.benefits.searchBoost && <span className="badge">{t("verif.b.searchBoost")}</span>}
+                  {(["searchBoost", "reachBoost", "videoLinks", "liveExclusive", "prioritySupport"] as const).filter((b) => x.benefits[b]).map((b) => <span key={b} className="badge">{t(`verif.b.${b}`)}</span>)}
+                  {!!x.priceCoins && <span className="badge badge-gold" data-testid={`vtype-price-${x.key}`}>{t("verif.buy.perMonth", { n: x.priceCoins })}</span>}
                   {!x.requestable && <span className="badge badge-purple">{t("verif.adminOnly")}</span>}
                   {!x.active && <span className="badge badge-danger">{t("verif.inactive")}</span>}
                 </span>
@@ -62,7 +63,8 @@ function TypeForm({ init, meta, onClose }: { init: AdminType | null; meta: Types
   const toast = useToast();
   const [f, setF] = useState(() => ({
     key: init?.key ?? "", name: { ar: "", en: "", fr: "", ...init?.name }, description: { ar: "", en: "", fr: "", ...init?.description }, requirements: { ar: "", en: "", fr: "", ...init?.requirements },
-    color: init?.color ?? "#3B82F6", icon: init?.icon ?? "check", benefits: { avatarFrame: false, animatedAvatar: false, searchBoost: false, backgroundKinds: [] as string[], ...init?.benefits },
+    color: init?.color ?? "#3B82F6", icon: init?.icon ?? "check", benefits: { avatarFrame: false, animatedAvatar: false, searchBoost: false, reachBoost: false, videoLinks: false, liveExclusive: false, prioritySupport: false, backgroundKinds: [] as string[], ...init?.benefits },
+    priceCoins: init?.priceCoins ?? null as number | null,
     defaultMonths: init?.defaultMonths ?? null as number | null, requestable: init?.requestable ?? true, active: init?.active ?? true, sortOrder: init?.sortOrder ?? 100,
   }));
   const [busy, setBusy] = useState(false);
@@ -70,7 +72,7 @@ function TypeForm({ init, meta, onClose }: { init: AdminType | null; meta: Types
   const save = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true);
     const clean = (o: I18nText) => Object.fromEntries(Object.entries(o).filter(([, v]) => v && v.trim()));
-    const body = { name: clean(f.name), description: clean(f.description), requirements: clean(f.requirements), color: f.color, icon: f.icon, benefits: f.benefits, defaultMonths: f.defaultMonths, requestable: f.requestable, active: f.active, sortOrder: f.sortOrder };
+    const body = { name: clean(f.name), description: clean(f.description), requirements: clean(f.requirements), color: f.color, icon: f.icon, benefits: f.benefits, defaultMonths: f.defaultMonths, priceCoins: f.priceCoins, requestable: f.requestable, active: f.active, sortOrder: f.sortOrder };
     try {
       if (init) await api(`/admin/verification-types/${init.key}`, { method: "PATCH", body });
       else await api("/admin/verification-types", { body: { ...body, key: f.key.trim() } });
@@ -91,9 +93,10 @@ function TypeForm({ init, meta, onClose }: { init: AdminType | null; meta: Types
           <Field label={t("verif.f.color")}><input type="color" value={f.color} onChange={(e) => setF({ ...f, color: e.target.value })} data-testid="vtype-color" /></Field>
           <Field label={t("verif.f.icon")}><select className="input" value={f.icon} onChange={(e) => setF({ ...f, icon: e.target.value })} data-testid="vtype-icon">{meta.icons.map((i) => <option key={i} value={i}>{t(`verif.icon.${i}`)}</option>)}</select></Field>
           <Field label={t("verif.f.defaultMonths")} hint={t("verif.emptyPermanent")}><input className="input" type="number" min={1} max={60} value={f.defaultMonths ?? ""} onChange={(e) => setF({ ...f, defaultMonths: e.target.value ? Number(e.target.value) : null })} /></Field>
+          <Field label={t("verif.f.priceCoins")} hint={t("verif.priceHint")}><input className="input" type="number" min={1} max={1000000} data-testid="vtype-price" value={f.priceCoins ?? ""} onChange={(e) => setF({ ...f, priceCoins: e.target.value ? Number(e.target.value) : null })} /></Field>
         </div>
         <b className="small">{t("verif.f.benefits")}</b>
-        {(["avatarFrame", "animatedAvatar", "searchBoost"] as const).map((b) => <label key={b} className="row between small"><span>{t(`verif.b.${b}`)}</span><input type="checkbox" className="switch" checked={!!f.benefits[b]} onChange={(e) => setF({ ...f, benefits: { ...f.benefits, [b]: e.target.checked } })} data-testid={`vtype-b-${b}`} /></label>)}
+        {(["avatarFrame", "animatedAvatar", "searchBoost", "reachBoost", "videoLinks", "liveExclusive", "prioritySupport"] as const).map((b) => <label key={b} className="row between small"><span>{t(`verif.b.${b}`)}</span><input type="checkbox" className="switch" checked={!!f.benefits[b]} onChange={(e) => setF({ ...f, benefits: { ...f.benefits, [b]: e.target.checked } })} data-testid={`vtype-b-${b}`} /></label>)}
         <div className="small">{t("verif.b.backgroundKinds")}</div>
         <div className="row wrap" style={{ gap: 8 }}>{meta.backgroundKinds.map((k) => <label key={k} className="row xs" style={{ gap: 4 }}><input type="checkbox" checked={kinds.includes(k)} onChange={(e) => setF({ ...f, benefits: { ...f.benefits, backgroundKinds: e.target.checked ? [...kinds, k] : kinds.filter((x) => x !== k) } })} data-testid={`vtype-bg-${k}`} />{t(`decor.kinds.${k}`)}</label>)}</div>
         <label className="row between small"><span>{t("verif.f.requestable")}</span><input type="checkbox" className="switch" checked={f.requestable} onChange={(e) => setF({ ...f, requestable: e.target.checked })} /></label>

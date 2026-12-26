@@ -1,4 +1,4 @@
-import { and, asc, eq, isNotNull, lte } from "drizzle-orm";
+import { and, asc, eq, isNotNull, lte, sql } from "drizzle-orm";
 import { db, schema } from "../db/index.js";
 import type { DBOrTx } from "../db/index.js";
 import type { VerificationBenefits } from "../db/schema.js";
@@ -6,7 +6,8 @@ import { notify } from "./notify.js";
 
 /**
  * التوثيق المتعدد: الأنواع ومزاياها تديرها الإدارة من جدول verification_types (بلا تعديل للكود).
- * التوثيق منفصل تماماً عن الاشتراك والدفع: لا يوجد مسار يمنحه مقابل مال.
+ * أنواع التوثيق بالمراجعة (رسمي، شخصية عامة...) لا تُشترى أبداً. النوع الذي له سعر (priceCoins) فقط
+ * يُشترى بالعملات كاشتراك شهري مسبق الدفع (انظر purchaseVerification)، والإدارة تستطيع سحبه كأي توثيق.
  * كل منح أو تغيير أو تمديد أو سحب أو انتهاء يُسجَّل في verification_log.
  */
 const T = schema.verificationTypes, L = schema.verificationLog, U = schema.users;
@@ -33,12 +34,12 @@ export async function benefitsOf(key: string | null | undefined): Promise<Verifi
 
 /** ما يُعرض للعامة عن نوع: بلا ملاحظات داخلية */
 export function publicType(t: VerificationType) {
-  return { key: t.key, name: t.name, description: t.description, requirements: t.requirements, color: t.color, icon: t.icon, benefits: t.benefits, requestable: t.requestable && t.active, active: t.active, defaultMonths: t.defaultMonths };
+  return { key: t.key, name: t.name, description: t.description, requirements: t.requirements, color: t.color, icon: t.icon, benefits: t.benefits, requestable: t.requestable && t.active, active: t.active, defaultMonths: t.defaultMonths, priceCoins: t.priceCoins ?? null, purchasable: t.active && (t.priceCoins ?? 0) > 0 };
 }
 
 type SetArgs = {
   userId: string; typeKey: string | null; until: Date | null;
-  source: "request" | "admin" | "system"; requestId?: string | null; reason?: string | null; actorId?: string | null;
+  source: "request" | "admin" | "system" | "purchase"; requestId?: string | null; reason?: string | null; actorId?: string | null;
 };
 /**
  * يغيّر حالة توثيق حساب في معاملة واحدة ويكتب السجل. يعيد الحالة السابقة واللاحقة.
@@ -77,3 +78,16 @@ export async function sweepExpiredVerifications() {
   }
   return rows.length;
 }
+
+/** شرط SQL: الحساب (عمود معرّف المستخدم) يملك ميزة توثيق مفعّلة الآن */
+export const hasBenefitSql = (userIdCol: unknown, benefit: keyof import("../db/schema.js").VerificationBenefits) => sql`EXISTS (SELECT 1 FROM users vu JOIN verification_types vt ON vt.key = vu.verified_type
+  WHERE vu.id = ${userIdCol} AND vt.active AND (vt.benefits->>${benefit})::boolean IS TRUE AND (vu.verified_until IS NULL OR vu.verified_until > now()))`;
+
+/** هل للحساب ميزة توثيق مفعّلة الآن */
+export async function userHasBenefit(userId: string, benefit: keyof import("../db/schema.js").VerificationBenefits) {
+  const [u] = await db.select({ t: U.verifiedType, until: U.verifiedUntil }).from(U).where(eq(U.id, userId));
+  if (!u?.t || (u.until && u.until <= new Date())) return false;
+  return Boolean((await benefitsOf(u.t))?.[benefit]);
+}
+
+export const PURCHASE_MONTHS = [1, 3, 12] as const;

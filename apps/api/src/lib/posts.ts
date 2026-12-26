@@ -37,6 +37,10 @@ export async function hydratePosts(rows: PostRow[], viewerId: string | null, ext
   // الإشارات المخزنة (النص المكتوب ← الحساب الحالي) والموسيقى المستخدمة في الريلز
   const mentionRows = await db.select({ postId: schema.postMentions.postId, handle: schema.postMentions.handle, id: schema.users.id, username: schema.users.username })
     .from(schema.postMentions).innerJoin(schema.users, eq(schema.users.id, schema.postMentions.userId)).where(and(inArray(schema.postMentions.postId, ids), eq(schema.users.status, "active")));
+  // الرابط على الفيديو يظهر فقط ما دام توثيق المؤلف يمنح ميزة videoLinks
+  const linkAuthors = all.some((r) => r.linkUrl) ? new Set((await db.execute(sql`SELECT u.id FROM users u JOIN verification_types vt ON vt.key = u.verified_type
+    WHERE u.id = ANY(${sql.param([...new Set(all.filter((r) => r.linkUrl).map((r) => r.authorId))])}::uuid[]) AND vt.active AND (vt.benefits->>'videoLinks')::boolean IS TRUE
+      AND (u.verified_until IS NULL OR u.verified_until > now())`)).rows.map((r) => r.id as string)) : new Set<string>();
   const musicOf = (r: PostRow) => (r.edit as { music?: { trackId?: string; mediaId?: string } } | null)?.music;
   const trackIds = [...new Set(all.map((r) => musicOf(r)?.trackId).filter((x): x is string => !!x))];
   const audioIds = [...new Set(all.map((r) => musicOf(r)?.mediaId).filter((x): x is string => !!x))];
@@ -65,7 +69,7 @@ export async function hydratePosts(rows: PostRow[], viewerId: string | null, ext
       } : null,
       counts: { likes: r.likeCount, comments: r.commentCount, reposts: r.repostCount, saves: r.saveCount, shares: r.shareCount, views: r.viewCount + (r.viewBoost ?? 0) },
       viewer: { reaction: myReacts.find((x) => x.targetId === r.id)?.type ?? null, bookmarked: myMarks.some((x) => x.postId === r.id), reposted: myReposts.some((x) => x.id === r.id), follow: myFollows.find((f) => f.id === r.authorId)?.status ?? null },
-      allowComments: r.allowComments, allowDownload: r.allowDownload, audioTitle: r.audioTitle, captionsVtt: r.captionsVtt,
+      allowComments: r.allowComments, allowDownload: r.allowDownload, link: r.linkUrl && linkAuthors.has(r.authorId) ? { url: r.linkUrl, label: r.linkLabel } : null, audioTitle: r.audioTitle, captionsVtt: r.captionsVtt,
       location: r.location, isSensitive: r.isSensitive, communityId: r.communityId,
       pinned: !!r.pinnedAt, featured: r.isFeatured, allowDuet: r.allowDuet, pinnedCommentId: r.pinnedCommentId,
       edit: r.type === "reel" && r.edit && Object.keys(r.edit).length ? r.edit : null, music: r.type === "reel" ? musicView(r) : null,

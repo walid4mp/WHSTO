@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { typeOf, useVerificationTypes } from "../lib/verification";
 import { giftAsset } from "../lib/svga";
 import type { GiftEvent } from "../components/gifts/GiftStage";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -15,8 +16,9 @@ import GiftPicker from "../components/Gifts";
 import { useFx } from "../components/motion";
 
 type Host = { id: string; username: string; displayName: string; avatarUrl: string | null; verifiedType: string | null };
-type LiveT = { id: string; title: string; status: string; hostId: string; host: Host; viewers: number; likeCount: number; allowGifts: boolean; announcement: string | null; myRole?: string | null; isPrivate: boolean };
-type Cmt = { id: string; body: string; createdAt: string; user: Host; role?: string };
+type LiveT = { id: string; title: string; status: string; hostId: string; host: Host; viewers: number; likeCount: number; allowGifts: boolean; announcement: string | null; myRole?: string | null; isPrivate: boolean; featured?: boolean; pinnedComment?: Pinned | null };
+type Pinned = { id: string; body: string; user: { id: string; username: string; displayName: string } };
+type Cmt = { id: string; body: string; createdAt: string; user: Host; role?: string; highlight?: boolean };
 
 export default function LiveList() {
   const { t, locale } = useI18n();
@@ -29,7 +31,7 @@ export default function LiveList() {
       <Async s={s}>{(d) => d.items.length === 0 ? <Empty icon="live" title={t("live.empty")} /> : (
         <div className="grid-2">{d.items.map((l) => (
           <Link key={l.id} to={`/live/${l.id}`} className="card stack-1 live-card">
-            <div className="live-thumb"><span className="badge badge-danger">● {t("live.nowLive")}</span><span className="badge"><Icon name="eye" size={14} /> {fmtNum(l.viewers, locale)}</span></div>
+            <div className="live-thumb" style={{ position: "relative" }}>{l.featured && <span className="live-featured" data-testid="live-featured">{t("live.featured")}</span>}<span className="badge badge-danger">● {t("live.nowLive")}</span><span className="badge"><Icon name="eye" size={14} /> {fmtNum(l.viewers, locale)}</span></div>
             <b className="ellipsis">{l.title}</b>
             <UserLine u={l.host} size={32} />
           </Link>
@@ -90,6 +92,7 @@ export function LiveWatch() {
   const [panel, setPanel] = useState<null | "viewers" | "invite">(null);
   const [invited, setInvited] = useState(false);
   const [announcement, setAnnouncement] = useState<string | null>(null);
+  const [pinned, setPinned] = useState<Pinned | null>(null);
   const [giftFeed, setGiftFeed] = useState<Array<{ id: string; text: string; icon: string }>>([]);
   const fx = useFx();
   const [body, setBody] = useState("");
@@ -98,6 +101,10 @@ export function LiveWatch() {
   const isHost = !!live && live.hostId === user?.id;
   const canModerate = isHost || role === "moderator" || !!user?.adminRole;
   const publishing = isHost || role === "guest";
+  // تثبيت التعليقات: للمضيف صاحب ميزة liveExclusive (التحقق النهائي في الخادم)
+  useVerificationTypes();
+  const canPin = isHost && !!typeOf(user?.verifiedType)?.benefits.liveExclusive;
+  const pin = async (commentId: string | null) => { try { const r = await api<{ pinned: Pinned | null }>(`/live/${id}/pin`, { body: { commentId } }); setPinned(r.pinned); } catch (x) { toast(errorText(x, t)); } };
 
   const loadPeople = () => api<{ items: Viewer[] }>(`/live/${id}/viewers`).then((r) => setPeople(r.items), () => {});
   // الانضمام: المضيف يبدأ البث، والمشاهد ينضم (والضيف يحصل على رمز ناشر بعد القبول)
@@ -110,6 +117,7 @@ export function LiveWatch() {
     if (!live || live.status === "ended") return;
     let cancelled = false;
     setAnnouncement(live.announcement);
+    setPinned(live.pinnedComment ?? null);
     (async () => {
       try {
         if (!isHost && live.status !== "live") return;
@@ -134,6 +142,7 @@ export function LiveWatch() {
     const onL = (p: { total: number }) => setLikes(p.total);
     const onE = () => { setEnded(true); setRtc(null); };
     const onA = (p: { text: string | null }) => setAnnouncement(p.text);
+    const onP = (p: { comment: Pinned | null }) => setPinned(p.comment);
     const onG = (p: { id: string; quantity: number; sender: Host; gift: { iconUrl: string; name: { ar: string; en: string; fr: string } } }) => {
       setGiftFeed((x) => [...x.slice(-4), { id: p.id, icon: giftAsset(p.gift.iconUrl) ?? "", text: `${p.sender.displayName} · ${L(p.gift.name)} ×${p.quantity}` }]);
       setTimeout(() => setGiftFeed((x) => x.filter((g) => g.id !== p.id)), 6000);
@@ -150,10 +159,10 @@ export function LiveWatch() {
       if (p.role === "viewer" && prev === "guest") toast(t("live.removedAsGuest")); // الخادم يقطع اتصاله كناشر، فيعود مشاهداً عبر onRtcLeave
       if (p.role === "moderator" || (p.role === "viewer" && prev === "moderator")) toast(t("rooms.roleChanged"));
     };
-    so.on("live:comment", onC); so.on("live:comment-removed", onR); so.on("live:viewers", onV); so.on("live:likes", onL); so.on("live:ended", onE); so.on("live:gift", onG); so.on("live:member", onM); so.on("live:announcement", onA);
+    so.on("live:comment", onC); so.on("live:comment-removed", onR); so.on("live:viewers", onV); so.on("live:likes", onL); so.on("live:ended", onE); so.on("live:gift", onG); so.on("live:member", onM); so.on("live:announcement", onA); so.on("live:pinned", onP);
     return () => {
       so.emit("live:unsubscribe", { liveId: id });
-      so.off("live:comment", onC); so.off("live:comment-removed", onR); so.off("live:viewers", onV); so.off("live:likes", onL); so.off("live:ended", onE); so.off("live:gift", onG); so.off("live:member", onM); so.off("live:announcement", onA);
+      so.off("live:comment", onC); so.off("live:comment-removed", onR); so.off("live:viewers", onV); so.off("live:likes", onL); so.off("live:ended", onE); so.off("live:gift", onG); so.off("live:member", onM); so.off("live:announcement", onA); so.off("live:pinned", onP);
     };
   }, [joined, id, role]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { listRef.current?.scrollTo({ top: listRef.current.scrollHeight }); }, [comments.length]);
@@ -219,11 +228,13 @@ export function LiveWatch() {
             <div className="gift-feed" aria-live="polite">{giftFeed.map((g) => <div key={g.id} className="chip row"><img src={g.icon} alt="" width={20} height={20} /> {g.text}</div>)}</div>
           </section>
           <aside className="card live-chat">
+            {pinned && <div className="live-pinned" data-testid="live-pinned"><Icon name="pin" size={14} /><div className="grow"><b className="small">{t("live.pinned")} · {pinned.user.displayName}</b><div>{pinned.body}</div></div>{canPin && <button className="icon-btn" style={{ width: 24, height: 24 }} onClick={() => pin(null)} aria-label={t("live.unpin")} title={t("live.unpin")}><Icon name="x" size={12} /></button>}</div>}
             <div ref={listRef} className="live-comments">
               {comments.length === 0 ? <p className="small faint" style={{ textAlign: "center" }}>{t("live.noComments")}</p> : comments.map((c) => (
-                <div key={c.id} className="row-2 live-comment">
+                <div key={c.id} className={`row-2 live-comment${c.highlight ? " live-comment-hl" : ""}`} data-testid={c.highlight ? "live-comment-hl" : undefined}>
                   <Avatar src={c.user.avatarUrl} name={c.user.displayName} size={24} />
                   <div className="grow small"><b>{c.user.displayName}</b>{c.role && c.role !== "viewer" && <span className="badge" style={{ height: 18, marginInlineStart: 4 }}>{t(`live.${c.role === "host" ? "host" : c.role === "guest" ? "guest" : "moderator"}`)}</span>} {c.body}</div>
+                  {canPin && <button className="icon-btn" style={{ width: 28, height: 28 }} onClick={() => pin(c.id)} aria-label={t("live.pin")} title={t("live.pin")} data-testid="live-pin-btn"><Icon name="pin" size={14} /></button>}
                   {canModerate && <button className="icon-btn" style={{ width: 28, height: 28 }} onClick={() => removeComment(c.id)} aria-label={t("common.delete")}><Icon name="trash" size={14} /></button>}
                 </div>
               ))}

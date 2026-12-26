@@ -27,6 +27,7 @@ export function SiteShell({ children }: { children: ReactNode }) {
         <Brand />
         <nav className="row">
           <LangSelect />
+          <Link className="btn btn-ghost btn-sm" to="/explore" data-testid="site-explore"><Icon name="search" size={16} /> {t("nav.explore")}</Link>
           {user ? <Link className="btn btn-primary btn-sm" to="/home">{t("site.openWeb")}</Link> : <><Link className="btn btn-ghost btn-sm" to="/login">{t("site.signIn")}</Link><Link className="btn btn-primary btn-sm" to="/register">{t("site.join")}</Link></>}
         </nav>
       </header>

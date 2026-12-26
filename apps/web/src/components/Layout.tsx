@@ -57,7 +57,8 @@ export default function Layout() {
     ["/creator", "chart", t("nav.creator")], ["/ads", "megaphone", t("nav.ads")], ["/settings", "settings", t("nav.settings")],
   ];
   if (user?.adminRole) links.push(["/admin", "shield", t("nav.admin")]);
-  const doLogout = async () => { closeSocket(); await logout(); nav("/"); };
+  const doLogout = async () => { setMore(false); closeSocket(); await logout(); nav("/"); };
+  const [more, setMore] = useState(false);
 
   return (
     <CallProvider>
@@ -85,10 +86,30 @@ export default function Layout() {
         <Suspense fallback={<main className="page"><Loading lines={2} /></main>}><Outlet /></Suspense>
         <AvatarOpenHost />
         <nav className="bottomnav" aria-label="mobile">
-          {[["/home", "home", t("nav.home")], ["/explore", "search", t("nav.explore")], ["/reels", "reels", t("nav.reels")], ["/messages", "chat", t("nav.messages")], [`/u/${user?.username ?? ""}`, "user", t("nav.profile")]].map(([to, icon, label]) => (
-            <NavLink key={icon} to={to} className={({ isActive }) => (isActive ? "active" : "")} aria-label={label}><Icon name={icon} />{icon === "chat" && unread.msg > 0 && <span className="dot" style={{ position: "absolute", top: 14, marginInlineStart: 18 }} />}</NavLink>
+          {[["/home", "home", t("nav.home")], ["/explore", "search", t("nav.explore")], ["/reels", "reels", t("nav.reels")], ["/messages", "chat", t("nav.messages")]].map(([to, icon, label]) => (
+            <NavLink key={icon} to={to} className={({ isActive }) => (isActive ? "active" : "")} aria-label={label} data-testid={`bottomnav-${icon}`} onClick={() => setMore(false)}>
+              <Icon name={icon} />{icon === "chat" && unread.msg > 0 && <span className="dot" style={{ position: "absolute", top: 8, marginInlineStart: 18 }} />}<span className="bn-label">{label}</span>
+            </NavLink>
           ))}
+          <button type="button" className={more ? "active" : ""} aria-label={t("common.more")} aria-expanded={more} onClick={() => setMore((v) => !v)} data-testid="bottomnav-more">
+            <Icon name="more" />{unread.notif > 0 && <span className="dot" style={{ position: "absolute", top: 8, marginInlineStart: 18 }} />}<span className="bn-label">{t("common.more")}</span>
+          </button>
         </nav>
+        {more && (
+          <div className="more-sheet-backdrop" onClick={() => setMore(false)}>
+            <div className="more-sheet" role="dialog" aria-label={t("common.more")} onClick={(e) => e.stopPropagation()} data-testid="more-sheet">
+              {user && <Link to={`/u/${user.username}`} className="more-profile" onClick={() => setMore(false)}><Avatar src={user.avatarUrl} name={user.displayName} size={40} /><span className="stack-0"><b className="ellipsis">{user.displayName}</b><span className="small faint">{t("nav.profile")}</span></span></Link>}
+              <div className="more-grid">
+                {links.filter(([to]) => !["/home", "/explore", "/reels", "/messages"].includes(to)).map(([to, icon, label, count]) => (
+                  <NavLink key={to} to={to} className={({ isActive }) => `more-item ${isActive ? "active" : ""}`} onClick={() => { setMore(false); if (to === "/notifications") setUnread((u) => ({ ...u, notif: 0 })); }}>
+                    <Icon name={icon} /><span>{label}</span>{count ? <span className="count">{count > 99 ? "99+" : count}</span> : null}
+                  </NavLink>
+                ))}
+              </div>
+              <div className="row between"><LangSelect /><button className="btn btn-ghost btn-sm" onClick={doLogout}><Icon name="logout" size={18} /> {t("nav.logout")}</button></div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
     </FxProvider>

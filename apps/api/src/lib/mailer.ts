@@ -21,6 +21,24 @@ const templates: Record<string, Record<Locale, (d: Record<string, string>) => Re
     fr: (d) => ({ subject: `Votre code WHSTO : ${d.code}`, text: `Votre code de vérification est ${d.code}\nIl expire dans 10 minutes. Si vous ne l'avez pas demandé, ignorez cet e-mail.\n\nWHSTO — Connect. Create. Belong.`,
       html: page("fr", `<p>Votre code de vérification :</p>${codeBox(d.code)}<p>Il expire dans 10 minutes. Si vous ne l'avez pas demandé, ignorez cet e-mail.</p>`) }),
   },
+  support_received: {
+    ar: (d) => ({ subject: `استلمنا طلبك #${d.ref}`, text: `مرحباً ${d.name}،\nاستلمنا طلب الدعم «${d.subject}» برقم ${d.ref}.${d.priority === "1" ? "\nأنت موثّق: طلبك في قائمة الأولوية وسنرد عليك عبر هذا البريد." : "\nسنرد عليك عبر هذا البريد."}`,
+      html: page("ar", `<p>مرحباً ${esc(d.name)}،</p><p>استلمنا طلب الدعم «<b>${esc(d.subject)}</b>» برقم <b dir="ltr">#${esc(d.ref)}</b>.</p><p>${d.priority === "1" ? "أنت موثّق: طلبك في قائمة الأولوية وسنرد عليك عبر هذا البريد." : "سنرد عليك عبر هذا البريد."}</p>`) }),
+    en: (d) => ({ subject: `We received your request #${d.ref}`, text: `Hi ${d.name},\nWe received your support request "${d.subject}" (#${d.ref}).${d.priority === "1" ? "\nYou're verified: your request is in the priority queue and we'll reply to this email." : "\nWe'll reply to this email."}`,
+      html: page("en", `<p>Hi ${esc(d.name)},</p><p>We received your support request "<b>${esc(d.subject)}</b>" (<b>#${esc(d.ref)}</b>).</p><p>${d.priority === "1" ? "You're verified: your request is in the priority queue and we'll reply to this email." : "We'll reply to this email."}</p>`) }),
+    fr: (d) => ({ subject: `Nous avons reçu votre demande #${d.ref}`, text: `Bonjour ${d.name},\nNous avons reçu votre demande « ${d.subject} » (#${d.ref}).${d.priority === "1" ? "\nVous êtes vérifié : votre demande est prioritaire et nous répondrons à cet e-mail." : "\nNous répondrons à cet e-mail."}`,
+      html: page("fr", `<p>Bonjour ${esc(d.name)},</p><p>Nous avons reçu votre demande « <b>${esc(d.subject)}</b> » (<b>#${esc(d.ref)}</b>).</p><p>${d.priority === "1" ? "Vous êtes vérifié : votre demande est prioritaire et nous répondrons à cet e-mail." : "Nous répondrons à cet e-mail."}</p>`) }),
+  },
+  support_reply: {
+    ar: (d) => ({ subject: `رد على طلبك #${d.ref}: ${d.subject}`, text: `${d.reply}\n\n— فريق دعم WHSTO`, html: page("ar", `<p style="white-space:pre-wrap">${esc(d.reply)}</p><p>— فريق دعم WHSTO</p>`) }),
+    en: (d) => ({ subject: `Reply to your request #${d.ref}: ${d.subject}`, text: `${d.reply}\n\n— WHSTO Support`, html: page("en", `<p style="white-space:pre-wrap">${esc(d.reply)}</p><p>— WHSTO Support</p>`) }),
+    fr: (d) => ({ subject: `Réponse à votre demande #${d.ref} : ${d.subject}`, text: `${d.reply}\n\n— Support WHSTO`, html: page("fr", `<p style="white-space:pre-wrap">${esc(d.reply)}</p><p>— Support WHSTO</p>`) }),
+  },
+  support_team: {
+    ar: (d) => ({ subject: `[أولوية] طلب دعم #${d.ref} من @${d.username}`, text: `من: @${d.username} (${d.type})\nالموضوع: ${d.subject}\n\n${d.body}\n\nالرد من لوحة الإدارة ← الدعم.`, html: page("ar", `<p>من: <b>@${esc(d.username)}</b> (${esc(d.type)})</p><p>الموضوع: <b>${esc(d.subject)}</b></p><p style="white-space:pre-wrap">${esc(d.body)}</p><p>الرد من لوحة الإدارة ← الدعم.</p>`) }),
+    en: (d) => ({ subject: `[Priority] Support #${d.ref} from @${d.username}`, text: `From: @${d.username} (${d.type})\nSubject: ${d.subject}\n\n${d.body}`, html: page("en", `<p>From: <b>@${esc(d.username)}</b> (${esc(d.type)})</p><p>Subject: <b>${esc(d.subject)}</b></p><p style="white-space:pre-wrap">${esc(d.body)}</p>`) }),
+    fr: (d) => ({ subject: `[Priorité] Support #${d.ref} de @${d.username}`, text: `De : @${d.username} (${d.type})\nObjet : ${d.subject}\n\n${d.body}`, html: page("fr", `<p>De : <b>@${esc(d.username)}</b> (${esc(d.type)})</p><p>Objet : <b>${esc(d.subject)}</b></p><p style="white-space:pre-wrap">${esc(d.body)}</p>`) }),
+  },
   security_alert: {
     ar: (d) => ({ subject: "تنبيه أمني من WHSTO", text: `تم رصد نشاط على حسابك: ${d.event}\nإذا لم تكن أنت، غيّر كلمة المرور فوراً.`,
       html: page("ar", `<p>تم رصد نشاط على حسابك: <b>${esc(d.event)}</b></p><p>إذا لم تكن أنت، غيّر كلمة المرور فوراً.</p>`) }),

@@ -4,6 +4,7 @@ import type { FeedScope } from "../db/schema.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { and, desc, eq, inArray, isNotNull, isNull, lt, or, sql, ne } from "drizzle-orm";
+import { hasBenefitSql, userHasBenefit } from "../lib/verification.js";
 import { db, schema } from "../db/index.js";
 import { requireAuth, requireVerified, optionalAuth, me } from "../lib/auth.js";
 import { parse, idParam } from "../lib/validate.js";
@@ -51,9 +52,25 @@ const createSchema = z.object({
   edit: reelEditSchema.optional(),
   /** نشر من مسودة: تُحذف المسودة بعد النشر */
   draftId: z.string().uuid().optional(),
+  /** رابط قابل للنقر على الريلز/الفيديو: لأصحاب ميزة التوثيق videoLinks فقط */
+  link: z.object({ url: z.string().trim().max(500), label: z.string().trim().max(40).optional() }).nullable().optional(),
   /** مفتاح المسودة من العميل: يمنع تكرار المنشور عند النقر مرتين أو إعادة المحاولة بعد انقطاع */
   clientKey: z.string().trim().min(8).max(64).regex(/^[A-Za-z0-9_-]+$/).optional(),
 });
+
+/** يتحقق من الرابط: https فقط، بلا بيانات دخول في العنوان، ونص آمن؛ ويشترط ميزة videoLinks */
+async function checkPostLink(uid: string, type: string, link: { url: string; label?: string } | null | undefined) {
+  if (link === undefined) return undefined;
+  if (link === null || !link.url) return { linkUrl: null, linkLabel: null };
+  if (type !== "reel" && type !== "video") throw badRequest("link_video_only");
+  if (!(await userHasBenefit(uid, "videoLinks"))) throw forbidden("verification_required");
+  let u: URL;
+  try { u = new URL(link.url); } catch { throw badRequest("invalid_link"); }
+  if (u.protocol !== "https:" || u.username || u.password || !u.hostname.includes(".")) throw badRequest("invalid_link");
+  const label = link.label?.trim() || null;
+  if ((await moderateText(`${u.hostname} ${label ?? ""}`, uid)).blocked) throw badRequest("content_policy_violation");
+  return { linkUrl: u.toString(), linkLabel: label };
+}
 
 export async function loadVisiblePost(id: string, viewerId: string | null) {
   const [p] = await db.select().from(P).where(and(eq(P.id, id), isNull(P.deletedAt),
@@ -188,6 +205,7 @@ export default async function postRoutes(app: FastifyInstance) {
     }
     const mod = await moderateText(b.body + " " + (b.poll?.question ?? ""), uid);
     if (mod.blocked) throw badRequest("content_policy_violation", mod.reason ?? undefined);
+    const link = (await checkPostLink(uid, b.type, b.link)) ?? {};
     const now = new Date();
     let post: PostRow;
     try { post = await db.transaction(async (tx) => {
@@ -196,7 +214,7 @@ export default async function postRoutes(app: FastifyInstance) {
         scheduledAt: b.scheduledAt ? new Date(b.scheduledAt) : null, publishedAt: b.status === "published" ? now : null,
         quoteOfId: b.quoteOfId, communityId: b.communityId, allowComments: b.allowComments, allowDownload: b.allowDownload,
         allowDuet: b.allowDuet, audioTitle: b.audioTitle, captionsVtt: b.captionsVtt, location: b.location,
-        isSensitive: b.isSensitive || mod.sensitive, coverMediaId: b.coverMediaId, edit, musicTrackId,
+        isSensitive: b.isSensitive || mod.sensitive, coverMediaId: b.coverMediaId, edit, musicTrackId, ...link,
       }).returning();
       if (b.mediaIds.length) await tx.insert(schema.postMedia).values(b.mediaIds.map((mediaId, i) => ({ postId: p.id, mediaId, position: i, altText: b.altTexts?.[i] })));
       if (b.poll) {
@@ -233,16 +251,18 @@ export default async function postRoutes(app: FastifyInstance) {
 
   app.patch("/posts/:id", { preHandler: requireVerified }, async (req) => {
     const { id } = parse(idParam, req.params);
-    const b = parse(z.object({ body: z.string().max(5000), allowComments: z.boolean(), allowDownload: z.boolean(), visibility: createSchema.shape.visibility, isSensitive: z.boolean(), publishNow: z.boolean() }).partial(), req.body);
+    const b = parse(z.object({ body: z.string().max(5000), allowComments: z.boolean(), allowDownload: z.boolean(), visibility: createSchema.shape.visibility, isSensitive: z.boolean(), publishNow: z.boolean(), link: createSchema.shape.link }).partial(), req.body);
     const [p] = await db.select().from(P).where(and(eq(P.id, id), eq(P.authorId, me(req).id), isNull(P.deletedAt)));
     if (!p) throw notFound();
+    // إزالة الرابط مسموحة دائماً؛ إضافته أو تغييره تتطلب الميزة
+    const linkSet = b.link === null ? { linkUrl: null, linkLabel: null } : await checkPostLink(me(req).id, p.type, b.link);
     if (b.body !== undefined) {
       const mod = await moderateText(b.body, me(req).id);
       if (mod.blocked) throw badRequest("content_policy_violation");
     }
-    const { publishNow, ...rest } = b;
+    const { publishNow, link: _link, ...rest } = b;
     const publish = publishNow && p.status !== "published" && p.status !== "removed";
-    const [u] = await db.update(P).set({ ...rest, updatedAt: new Date(), ...(publish ? { status: "published", publishedAt: new Date(), scheduledAt: null } : {}) }).where(eq(P.id, id)).returning();
+    const [u] = await db.update(P).set({ ...rest, ...(linkSet ?? {}), updatedAt: new Date(), ...(publish ? { status: "published", publishedAt: new Date(), scheduledAt: null } : {}) }).where(eq(P.id, id)).returning();
     if (publish) await publishSideEffects(u);
     else if (b.body !== undefined && u.status === "published") {
       // تعديل النص: الإشارات الجديدة فقط تُخزَّن وتُشعر، والمحذوفة تُزال
@@ -336,6 +356,7 @@ export default async function postRoutes(app: FastifyInstance) {
           + 1) / power(extract(epoch FROM (now() - p.published_at))/3600 + 2, 1.4)
         * (CASE WHEN p.is_featured THEN 2 ELSE 1 END)
         ${geoFactor} ${langFactor} ${newFactor}
+        * (CASE WHEN ${hasBenefitSql(sql`p.author_id`, "reachBoost")} THEN 1.35 ELSE 1 END)
         ${personalize && uid ? sql`
         * (1 + CASE WHEN EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ${uid} AND f.followee_id = p.author_id AND f.status='accepted') THEN 1.5 ELSE 0 END
              + CASE WHEN EXISTS (SELECT 1 FROM follows f1 JOIN follows f2 ON f2.follower_id = f1.followee_id WHERE f1.follower_id = ${uid} AND f2.followee_id = p.author_id) THEN 0.5 ELSE 0 END

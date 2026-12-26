@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { PostLinkFields, linkBody, type PostLinkValue } from "../PostLink";
 import { absUrl, api, type MediaRef } from "../../lib/api";
 import { errorText } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
@@ -61,6 +62,7 @@ export function ReelEditor({ onClose, onPublished, draftId: draft0 }: { onClose:
   const [coverTime, setCoverTime] = useState(0);
   const [body, setBody] = useState("");
   const [settings, setSettings] = useState<Settings>({ visibility: "public", allowComments: true, allowDownload: true, allowDuet: true });
+  const [link, setLink] = useState<PostLinkValue>({ url: "", label: "" });
   const [tool, setTool] = useState<Tool>(null);
   const [step, setStep] = useState<"edit" | "publish">("edit");
   const [busy, setBusy] = useState<null | "draft" | "publish">(null);
@@ -214,7 +216,7 @@ export function ReelEditor({ onClose, onPublished, draftId: draft0 }: { onClose:
     if (!mediaReady || !musicReady || tooLong || busy) return;
     setBusy("publish");
     try {
-      const r = await api<{ post: unknown }>("/posts", { body: { type: "reel", body: body.trim(), mediaIds: [media!.id], clientKey, ...settings, edit } });
+      const r = await api<{ post: unknown }>("/posts", { body: { type: "reel", body: body.trim(), mediaIds: [media!.id], clientKey, ...settings, ...linkBody(link), edit } });
       if (draftId) await api(`/me/reel-drafts/${draftId}`, { method: "DELETE" }).catch(() => {});
       toast(t("re.published")); onPublished(r.post); onClose();
     } catch (e) { toast(errorText(e, t)); } finally { setBusy(null); }
@@ -398,6 +400,7 @@ export function ReelEditor({ onClose, onPublished, draftId: draft0 }: { onClose:
               <Toggle label={t("postMenu.allowComments")} value={settings.allowComments} onChange={(v) => setSettings((s) => ({ ...s, allowComments: v }))} />
               <Toggle label={t("postMenu.allowDownload")} value={settings.allowDownload} onChange={(v) => setSettings((s) => ({ ...s, allowDownload: v }))} />
               <Toggle label={t("re.allowRemix")} value={settings.allowDuet} onChange={(v) => setSettings((s) => ({ ...s, allowDuet: v }))} />
+              <PostLinkFields value={link} onChange={setLink} />
             </div>
             <div className="row" style={{ gap: 8 }}>
               <button className="btn grow" disabled={!media || !!busy} onClick={saveDraft}>{t("re.saveDraft")}</button>

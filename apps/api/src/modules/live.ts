@@ -13,6 +13,7 @@ import { notify } from "../lib/notify.js";
 import { moderateText } from "../lib/moderation.js";
 import { hasPermission } from "../lib/rbac.js";
 import { notifyAvatar } from "../lib/avatarWatch.js";
+import { hasBenefitSql, userHasBenefit } from "../lib/verification.js";
 
 const L = schema.liveStreams, LM = schema.liveMembers, LC = schema.liveComments;
 
@@ -95,9 +96,11 @@ export default async function liveRoutes(app: FastifyInstance) {
     const uid = req.user?.id;
     const rows = await db.select({ l: L, host: userCard }).from(L).innerJoin(schema.users, eq(schema.users.id, L.hostId))
       .where(and(eq(L.status, status), eq(L.isPrivate, false), uid ? sql`NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = ${L.hostId} AND b.blocked_id = ${uid}) OR (b.blocker_id = ${uid} AND b.blocked_id = ${L.hostId}))` : undefined))
-      .orderBy(status === "live" ? desc(L.viewerPeak) : L.scheduledAt).limit(50);
+      // بثوث أصحاب ميزة التوثيق liveExclusive تظهر أولاً في القائمة
+      .orderBy(desc(hasBenefitSql(L.hostId, "liveExclusive")), status === "live" ? desc(L.viewerPeak) : L.scheduledAt).limit(50);
+    const featured = new Set((await db.execute(sql`SELECT id FROM users WHERE id = ANY(${sql.param([...new Set(rows.map((r) => r.l.hostId))])}::uuid[]) AND ${hasBenefitSql(sql`users.id`, "liveExclusive")}`)).rows.map((r) => r.id as string));
     const out = [];
-    for (const r of rows) out.push({ ...publicLive(r.l), host: r.host, viewers: status === "live" ? await viewerCount(r.l.id) : 0 });
+    for (const r of rows) out.push({ ...publicLive(r.l), host: r.host, featured: featured.has(r.l.hostId), viewers: status === "live" ? await viewerCount(r.l.id) : 0 });
     return { items: out };
   });
   app.get("/live/:id", { preHandler: optionalAuth }, async (req) => {
@@ -152,10 +155,30 @@ export default async function liveRoutes(app: FastifyInstance) {
     return { live: publicLive(u) };
   });
 
+  // تثبيت تعليق أعلى البث: للمضيف صاحب ميزة liveExclusive فقط
+  app.post("/live/:id/pin", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const b = parse(z.object({ commentId: z.string().uuid().nullable() }), req.body);
+    const l = await loadLive(id);
+    if (l.hostId !== me(req).id) throw forbidden();
+    if (l.status !== "live") throw badRequest("live_not_active");
+    let pinned: { id: string; body: string; user: { id: string; username: string; displayName: string } } | null = null;
+    if (b.commentId) {
+      if (!(await userHasBenefit(me(req).id, "liveExclusive"))) throw forbidden("verification_required");
+      const [c] = await db.select({ id: LC.id, body: LC.body, uid: schema.users.id, username: schema.users.username, displayName: schema.users.displayName })
+        .from(LC).innerJoin(schema.users, eq(schema.users.id, LC.userId)).where(and(eq(LC.id, b.commentId), eq(LC.liveId, id), eq(LC.removed, false)));
+      if (!c) throw notFound();
+      pinned = { id: c.id, body: c.body, user: { id: c.uid, username: c.username, displayName: c.displayName } };
+    }
+    await db.update(L).set({ pinnedComment: pinned }).where(eq(L.id, id));
+    emitToRoom(`live:${id}`, "live:pinned", { liveId: id, comment: pinned });
+    return { pinned };
+  });
+
   // التعليقات والإعجابات
   app.get("/live/:id/comments", { preHandler: requireAuth }, async (req) => {
     const { id } = parse(idParam, req.params);
-    const rows = await db.select({ id: LC.id, body: LC.body, createdAt: LC.createdAt, user: userCard }).from(LC).innerJoin(schema.users, eq(schema.users.id, LC.userId))
+    const rows = await db.select({ id: LC.id, body: LC.body, createdAt: LC.createdAt, user: userCard, highlight: sql<boolean>`${hasBenefitSql(LC.userId, "liveExclusive")}` }).from(LC).innerJoin(schema.users, eq(schema.users.id, LC.userId))
       .where(and(eq(LC.liveId, id), eq(LC.removed, false))).orderBy(desc(LC.createdAt)).limit(100);
     return { items: rows.reverse() };
   });
@@ -170,7 +193,8 @@ export default async function liveRoutes(app: FastifyInstance) {
     if ((await moderateText(body)).blocked) throw badRequest("content_policy_violation");
     const [c] = await db.insert(LC).values({ liveId: id, userId: me(req).id, body }).returning();
     const [user] = await db.select(userCard).from(schema.users).where(eq(schema.users.id, me(req).id));
-    const payload = { id: c.id, body, createdAt: c.createdAt, user, role: r };
+    // تعليقات أصحاب ميزة liveExclusive تظهر بتمييز ذهبي
+    const payload = { id: c.id, body, createdAt: c.createdAt, user, role: r, highlight: await userHasBenefit(me(req).id, "liveExclusive") };
     emitToRoom(`live:${id}`, "live:comment", payload);
     return { comment: payload };
   });

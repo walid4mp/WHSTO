@@ -374,6 +374,9 @@ export const posts = pgTable("posts", {
   audioTitle: varchar("audio_title", { length: 120 }),
   captionsVtt: text("captions_vtt"),
   coverMediaId: uuid("cover_media_id"),
+  // رابط على الريلز/الفيديو (ميزة التوثيق المدفوع videoLinks)
+  linkUrl: varchar("link_url", { length: 500 }),
+  linkLabel: varchar("link_label", { length: 40 }),
   location: varchar("location", { length: 120 }),
   isSensitive: boolean("is_sensitive").notNull().default(false),
   likeCount: integer("like_count").notNull().default(0),
@@ -823,6 +826,8 @@ export const liveStreams = pgTable("live_streams", {
   giftCoins: big("gift_coins").notNull().default(0),
   likeCount: integer("like_count").notNull().default(0),
   announcement: varchar("announcement", { length: 300 }),
+  // تعليق مثبّت أعلى البث (ميزة liveExclusive للمضيف)
+  pinnedComment: jsonb("pinned_comment").$type<{ id: string; body: string; user: { id: string; username: string; displayName: string } } | null>(),
   battleWithId: uuid("battle_with_id"),
   endedReason: varchar("ended_reason", { length: 32 }),
   createdAt: createdAt(),
@@ -1039,6 +1044,10 @@ export type VerificationBenefits = {
   animatedAvatar?: boolean; // صورة شخصية متحركة دون منح منفصل
   backgroundKinds?: string[]; // أنواع خلفيات الملف المتاحة لهذا النوع (BG_KINDS)
   searchBoost?: boolean; // أولوية معتدلة في نتائج البحث عن الحسابات
+  reachBoost?: boolean; // انتشار أوسع: وزن أعلى لمنشورات الحساب في «لك» والاستكشاف والريلز
+  videoLinks?: boolean; // رابط قابل للنقر على الريلز والفيديو
+  liveExclusive?: boolean; // في البث: ظهور مميز في القائمة، تثبيت تعليق، وتمييز التعليقات
+  prioritySupport?: boolean; // دعم مباشر عبر البريد بأولوية
 };
 export type I18nText = { ar?: string; en?: string; fr?: string };
 export const verificationTypes = pgTable("verification_types", {
@@ -1050,6 +1059,8 @@ export const verificationTypes = pgTable("verification_types", {
   icon: varchar("icon", { length: 16 }).notNull().default("check"), // check|star|crown|shield|building|mic|flame|diamond
   benefits: jsonb("benefits").$type<VerificationBenefits>().notNull().default({}),
   defaultMonths: integer("default_months"),
+  // سعر الشهر بالعملات؛ فارغ = لا يُشترى (يُمنح بالمراجعة أو من الإدارة فقط)
+  priceCoins: integer("price_coins"),
   requestable: boolean("requestable").notNull().default(true),
   active: boolean("active").notNull().default(true),
   sortOrder: integer("sort_order").notNull().default(0),
@@ -1077,6 +1088,21 @@ export const verificationDocuments = pgTable("verification_documents", {
   kind: varchar("kind", { length: 32 }).notNull(), // id_card|passport|business_registration|other
   createdAt: createdAt(),
 });
+
+/** طلبات الدعم المباشر عبر البريد (ميزة prioritySupport) */
+export const supportRequests = pgTable("support_requests", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  subject: varchar("subject", { length: 140 }).notNull(),
+  body: text("body").notNull(),
+  priority: boolean("priority").notNull().default(false),
+  status: varchar("status", { length: 16 }).notNull().default("open"), // open|answered|closed
+  emailed: boolean("emailed").notNull().default(false),
+  reply: text("reply"),
+  repliedAt: timestamp("replied_at", { withTimezone: true }),
+  repliedBy: uuid("replied_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+}, (t) => [index("support_user_idx").on(t.userId, t.createdAt), index("support_status_idx").on(t.status, t.createdAt)]);
 
 // ───────────────────────── Communities / Rooms ─────────────────────────
 export const communityRoles = pgTable("community_roles", {

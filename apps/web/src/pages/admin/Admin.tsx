@@ -8,6 +8,7 @@ import { fmtDate, fmtMoney, fmtNum } from "../../lib/format";
 import { Async, Empty, ErrorState, Field, Loading, Modal, Tabs, UserLine, Verified, useAsync, useToast } from "../../components/ui";
 import { txt, typeOf, useVerificationTypes } from "../../lib/verification";
 import { UserVerificationPanel, VerificationTypesAdmin } from "./VerificationAdmin";
+import { SupportAdmin } from "./SupportAdmin";
 import { Icon } from "../../components/Icon";
 import { Brand } from "../../components/Layout";
 import { Head, useReason, type Perm, type UC } from "./shared";
@@ -28,6 +29,7 @@ const SECTIONS: Array<{ path: string; key: string; icon: string; perm: Perm }> =
   { path: "perks", key: "perks", icon: "spark", perm: "users.view" },
   { path: "boosts", key: "boosts", icon: "chart", perm: "stats.adjust" },
   { path: "reports", key: "reports", icon: "alert", perm: "reports.handle" },
+  { path: "support", key: "support", icon: "mail", perm: "reports.handle" },
   { path: "live", key: "live", icon: "live", perm: "live.monitor" },
   { path: "rtc", key: "rtc", icon: "mic", perm: "live.monitor" },
   { path: "games", key: "games", icon: "game", perm: "games.monitor" },
@@ -84,6 +86,7 @@ export default function Admin() {
           <Route path="gifts" element={guard("gifts.manage", <GiftsAdmin />)} />
           <Route path="finance" element={guard("finance.view", <Finance can={can} />)} />
           <Route path="payouts" element={guard("payouts.manage", <Payouts />)} />
+          <Route path="support" element={guard("reports.handle", <SupportAdmin />)} />
           <Route path="verification" element={guard("verification.view", <Verifications can={can} />)} />
           <Route path="verification-types" element={guard("verification.view", <VerificationTypesAdmin can={can} />)} />
           <Route path="ads" element={guard("ads.view", <AdsAdmin can={can} />)} />

@@ -94,6 +94,8 @@ const schema = z.object({
   DIAMOND_VALUE_MICROS_USD: z.coerce.number().default(5000), // 1 ماسة = 0.005$
   PAYOUT_MIN_DIAMONDS: z.coerce.number().default(10000),
   BOOTSTRAP_SUPERADMIN_EMAIL: z.string().optional(),
+  // صندوق فريق الدعم: تصله طلبات الدعم ذات الأولوية (موثّقو WHSTO). اختياري
+  SUPPORT_EMAIL: z.string().email().optional(),
 });
 
 const parsed = schema.safeParse(process.env);

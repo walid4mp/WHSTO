@@ -183,6 +183,13 @@
       "when": 1798216373181,
       "tag": "0025_verification_types",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798314234448,
+      "tag": "0026_paid_verification",
+      "breakpoints": true
     }
   ]
 }

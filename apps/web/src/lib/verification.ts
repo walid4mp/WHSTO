@@ -8,8 +8,8 @@ import { api } from "./api";
 export type I18nText = { ar?: string; en?: string; fr?: string };
 export type VerificationType = {
   key: string; name: I18nText; description: I18nText; requirements: I18nText; color: string; icon: string;
-  benefits: { avatarFrame?: boolean; animatedAvatar?: boolean; backgroundKinds?: string[]; searchBoost?: boolean };
-  requestable: boolean; active: boolean; defaultMonths: number | null;
+  benefits: { avatarFrame?: boolean; animatedAvatar?: boolean; backgroundKinds?: string[]; searchBoost?: boolean; reachBoost?: boolean; videoLinks?: boolean; liveExclusive?: boolean; prioritySupport?: boolean };
+  requestable: boolean; active: boolean; defaultMonths: number | null; priceCoins?: number | null; purchasable?: boolean;
 };
 let types: VerificationType[] | null = null;
 let pending: Promise<VerificationType[]> | null = null;
@@ -51,3 +51,8 @@ export const SEAL_PATH = (() => {
   for (let i = 0; i < 24; i++) { const r = i % 2 ? 9.6 : 11.2, a = -Math.PI / 2 + (i * Math.PI) / 12; pts.push(`${(12 + r * Math.cos(a)).toFixed(2)} ${(12 + r * Math.sin(a)).toFixed(2)}`); }
   return `M${pts.join("L")}z`;
 })();
+
+/** مزايا تُعرض في بطاقة الشراء بالترتيب */
+export const BENEFIT_KEYS = ["reachBoost", "videoLinks", "liveExclusive", "prioritySupport", "searchBoost", "avatarFrame", "animatedAvatar"] as const;
+/** مفتاح عدم تكرار لكل محاولة شراء (يمنع الخصم مرتين عند النقر المزدوج أو إعادة الإرسال) */
+export const purchaseKey = () => `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;

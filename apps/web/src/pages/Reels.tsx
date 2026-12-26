@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { PostLinkButton } from "../components/PostLink";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, isTransientError, onReconnected } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -218,6 +219,7 @@ const Reel = memo(function Reel({ post, index, active, near, muted, visible, onT
                 {longCaption && <button type="button" className="reel-more" onClick={() => setExpanded((x) => !x)} aria-expanded={expanded}>{expanded ? t("postMenu.less") : t("common.more")}</button>}
               </div>
             )}
+            <PostLinkButton link={post.link} overlay />
             <div className="reel-meta">
               <span className="row ellipsis" style={{ gap: 6 }} aria-label={sound}><Icon name="music" size={14} /><span className="ellipsis">{sound}</span></span>
               <span className="row" style={{ gap: 4 }} aria-label={`${fmtNum(post.counts?.views ?? 0, locale)} ${t("feed.views")}`}><Icon name="play" size={12} fill />{fmtNum(post.counts?.views ?? 0, locale)}</span>
