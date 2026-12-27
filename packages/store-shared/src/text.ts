@@ -37,23 +37,30 @@ export const join = (parts: Array<string | null | undefined | false>, lang: stri
 export const dateTime = (iso: string, lang: string) => new Intl.DateTimeFormat(lang === "ar" ? "ar-MA" : lang, { dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
 
 
+export const dateOnly = (iso: string, lang: string) => new Intl.DateTimeFormat(lang === "ar" ? "ar-MA" : lang, { dateStyle: "medium" }).format(new Date(iso));
 export const options = (o: Record<string, string>) => Object.values(o).join(" / ");
 export const days = (t: Tr, r: { minDays: number | null; maxDays: number | null }) => (r.minDays === null || r.maxDays === null ? "" : r.minDays === r.maxDays ? t("cart.days", { n: r.maxDays }) : t("cart.days_range", { a: r.minDays, b: r.maxDays }));
 /** المبلغ كما يُكتب في الحقل، بلا أصفار زائدة */
 export const plain = (m: { amount: number; currency: string } | null) => { if (!m) return ""; const e = currencyExponent(m.currency), s = String(m.amount).padStart(e + 1, "0"); return e ? `${s.slice(0, -e)}.${s.slice(-e)}`.replace(/\.?0+$/, "") : s; };
 
 type N = Result<typeof endpoints.notifications>["items"][number];
-export const noticeText = (n: N, t: Tr) => {
-  const d = n.data as Record<string, string | undefined>, suffix = n.type === "moderation" ? (d.moderation === "ok" ? "_ok" : "_bad") : n.type === "marketplace" ? `_${d.marketplaceStatus}` : n.type === "product_moderation" ? `_${d.moderation}` : n.type === "order_update" || n.type.startsWith("case_") ? `_${d.status}` : "", k = `notif.${n.type}${suffix}`, role = `role.${d.role}`;
-  return hasKey(k) ? t(k, { store: d.storeName ?? "", reason: d.reason ?? "", name: d.name ?? "", number: d.number ?? "", role: hasKey(role) ? t(role) : "" }) : n.type;
+export const noticeText = (n: N, t: Tr, lang: string) => {
+  const d = n.data as Record<string, string | undefined>, { title } = n.data as { title?: Text }, suffix = n.type === "moderation" ? (d.moderation === "ok" ? "_ok" : "_bad") : n.type === "marketplace" ? `_${d.marketplaceStatus}` : n.type === "product_moderation" ? `_${d.moderation}` : n.type === "order_update" || n.type.startsWith("case_") ? `_${d.status}` : "", k = `notif.${n.type}${suffix}`, role = `role.${d.role}`;
+  return hasKey(k) ? t(k, { store: d.storeName ?? "", reason: d.reason ?? "", name: d.name ?? "", title: title ? pick(title, lang) : "", left: d.left ?? "", plan: d.plan ? pick(d.plan as Text, lang) : "", until: d.until ? dateOnly(d.until, lang) : "", number: d.number ?? "", role: hasKey(role) ? t(role) : "" }) : n.type;
 };
+/** سُئل عن الوصول ولم يُسأل بعدُ عن التقييم، أي لم يُعرف أنه وصل */
+export const asksArrival = (n: N, all: N[]) => n.type === "order_ask" && !all.some((x) => x.type === "rate_ask" && x.data.orderId === n.data.orderId);
 /** وجهة الإشعار، بالمسارات المشتركة بين الموقع والتطبيق */
 export const noticeLink = (n: Pick<N, "type" | "storeId" | "data">) => {
-  const id = (n.data as { orderId?: string }).orderId;
+  const { orderId: id, productId } = n.data as { orderId?: string; productId?: string };
   if (n.type === "chat_reply") return `/chats/${n.storeId}`;
   if (n.type === "chat_new") return `/sell/${n.storeId}/chats/${(n.data as { chatId?: string }).chatId}`;
-  if (n.type === "order_update" || n.type === "review_reply" || n.type === "review_hidden") return `/orders/${id}`;
-  if (!n.storeId || n.type === "store_invite" || n.type === "case_report") return null;
+  if (n.type === "order_update" || n.type === "review_reply" || n.type === "review_hidden" || n.type === "pay_ask" || n.type === "order_ask" || n.type === "rate_ask") return `/orders/${id}`;
+  if (n.type.startsWith("fav_")) return `/p/${productId}`;
+  if (n.type === "cart_left") return "/cart";
+  if (!n.storeId || n.type === "store_invite" || n.type === "case_report" || n.type.startsWith("admin_")) return null;
+  if (n.type.startsWith("plan_")) return `/sell/${n.storeId}/plan`;
+  if (n.type.startsWith("stock_")) return `/sell/${n.storeId}/products/${productId}`;
   return id ? `/sell/${n.storeId}/orders/${id}` : `/sell/${n.storeId}`;
 };
 export const orderTone = (s: Order["status"]) => (s === "delivered" ? "good" : s === "cancelled" || s === "returned" ? "bad" : "plain") as "good" | "bad" | "plain";

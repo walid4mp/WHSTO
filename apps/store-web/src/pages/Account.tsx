@@ -23,12 +23,13 @@ export default function Account() {
     {edit && <AddressForm dialog a={edit === "new" ? undefined : edit} close={() => setEdit(undefined)} done={list.reload} />}
   </div>;
 }
-function Prefs({ init }: { init: { country: string | null; currency: string | null; marketingOptIn: boolean } }) {
-  const { t, lang } = useT(), toast = useToast(), [f, set] = useState({ country: init.country ?? "", currency: init.currency ?? "", marketingOptIn: init.marketingOptIn });
-  const go = useAction(async () => { await store.call(E.updateShopper, { body: { country: f.country || null, currency: f.currency || null, marketingOptIn: f.marketingOptIn } }); toast(t("c.saved")); });
+function Prefs({ init }: { init: { country: string | null; currency: string | null; marketingOptIn: boolean; reminders?: boolean; favAlerts?: boolean } }) {
+  const { t, lang } = useT(), toast = useToast(), [f, set] = useState({ country: init.country ?? "", currency: init.currency ?? "", marketingOptIn: init.marketingOptIn, reminders: init.reminders ?? true, favAlerts: init.favAlerts ?? true });
+  const go = useAction(async () => { await store.call(E.updateShopper, { body: { country: f.country || null, currency: f.currency || null, marketingOptIn: f.marketingOptIn, reminders: f.reminders, favAlerts: f.favAlerts } }); toast(t("c.saved")); });
   return <form className="form" onSubmit={onSubmit(go.run)}><div className="two">
     <Select label={t("account.country")} optional value={f.country} onText={(country) => set({ ...f, country })}><option value="">{t("c.choose")}</option>{countries(lang).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}</Select>
     <Select label={t("account.currency")} optional value={f.currency} onText={(currency) => set({ ...f, currency })}><option value="">{t("c.choose")}</option>{currencies(lang).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}</Select></div>
+    <Check label={t("account.reminders")} checked={f.reminders} onChange={(reminders) => set({ ...f, reminders })} /><Check label={t("account.fav_alerts")} checked={f.favAlerts} onChange={(favAlerts) => set({ ...f, favAlerts })} />
     <Check label={t("account.marketing")} checked={f.marketingOptIn} onChange={(marketingOptIn) => set({ ...f, marketingOptIn })} />
     <ErrorNote error={go.error} /><Submit busy={go.busy}>{t("c.save")}</Submit></form>;
 }

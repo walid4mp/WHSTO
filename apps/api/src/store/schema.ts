@@ -22,6 +22,7 @@ export const stores = s.table("stores", {
   searchText: text("search_text").notNull().default(""), createdAt: now("created_at"), updatedAt: now("updated_at"),
   commune: integer("commune"), lat: doublePrecision("lat"), lng: doublePrecision("lng"), pinned: boolean("pinned").notNull().default(false), placeNote: varchar("place_note", { length: 200 }),
   ratingSum: integer("rating_sum").notNull().default(0), ratingCount: integer("rating_count").notNull().default(0),
+  planId: uuid("plan_id"), planUntil: at("plan_until"), planLocked: boolean("plan_locked").notNull().default(false),
 });
 export const storeSlugs = s.table("store_slugs", { slug: varchar("slug", { length: 48 }).primaryKey(), storeId: uuid("store_id").notNull(), createdAt: now("created_at") });
 export const members = s.table("members", {
@@ -52,6 +53,7 @@ export const movements = s.table("inventory_movements", {
 });
 export const customers = s.table("customers", {
   userId: uuid("user_id").primaryKey(), country: char("country", { length: 2 }), currency: char("currency", { length: 3 }), marketingOptIn: boolean("marketing_opt_in").notNull().default(false), createdAt: now("created_at"),
+  reminders: boolean("reminders").notNull().default(true), favAlerts: boolean("fav_alerts").notNull().default(true),
 });
 export const addresses = s.table("addresses", {
   id: id(), userId: uuid("user_id").notNull(), label: varchar("label", { length: 40 }), recipient: varchar("recipient", { length: 100 }).notNull(), phone: varchar("phone", { length: 20 }).notNull(),
@@ -131,3 +133,14 @@ export const coupons = s.table("coupons", {
 });
 export const favorites = s.table("favorites", { userId: uuid("user_id").notNull(), productId: uuid("product_id").notNull(), createdAt: now("created_at") });
 export const pushTokens = s.table("push_tokens", { token: varchar("token", { length: 512 }).primaryKey(), userId: uuid("user_id").notNull(), locale: varchar("locale", { length: 8 }).$type<"ar" | "en" | "fr">().notNull().default("ar"), createdAt: now("created_at") });
+
+export const plans = s.table("plans", {
+  id: id(), name: jsonb("name").$type<I18n>().notNull(), trial: boolean("trial").notNull().default(false), days: smallint("days").notNull().default(30), priceMinor: bigint("price_minor", { mode: "number" }), currency: char("currency", { length: 3 }).notNull().default("DZD"),
+  maxProducts: integer("max_products").notNull(), maxMembers: smallint("max_members").notNull(), coupons: boolean("coupons").notNull().default(false), onlinePay: boolean("online_pay").notNull().default(false), carriers: boolean("carriers").notNull().default(false), stats: boolean("stats").notNull().default(false),
+  active: boolean("active").notNull().default(true), sort: smallint("sort").notNull().default(0), updatedAt: now("updated_at"),
+});
+export const planRequests = s.table("plan_requests", {
+  id: id(), storeId: uuid("store_id").notNull(), planId: uuid("plan_id").notNull(), months: smallint("months").notNull(), amountMinor: bigint("amount_minor", { mode: "number" }).notNull(), currency: char("currency", { length: 3 }).notNull(), reference: varchar("reference", { length: 80 }).notNull(),
+  status: varchar("status", { length: 8 }).$type<"pending" | "approved" | "rejected">().notNull().default("pending"), reply: varchar("reply", { length: 500 }), createdBy: uuid("created_by"), createdAt: now("created_at"), decidedAt: at("decided_at"),
+});
+export const nudges = s.table("nudges", { key: varchar("key", { length: 120 }).primaryKey(), createdAt: now("created_at") });

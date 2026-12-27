@@ -227,7 +227,7 @@ describe("العزل", () => {
     adminCreateCategory: { slug: "abc", name: { ar: "x" } }, adminUpdateCategory: {}, adminUpdateSettings: {}, adminResolveCase: { status: "accepted", reply: "تم التحقق" },
     addToCart: { variantId: uuid() }, setCartItem: { qty: 1 }, checkout: { checkoutId: uuid(), addressId: uuid(), stores: [{ storeId: uuid(), rateId: uuid(), total: 1 }] }, report: { storeId: uuid(), reason: "other", details: "تفاصيل كافية" },
     sendChat: { body: "x" }, replyChat: { body: "x" }, blockChat: { blocked: true }, createRate: { name: "x", countries: [], price: 1 }, updateRate: { name: "x", countries: [], price: 1 }, moveOrder: { status: "confirmed" }, recordPayment: { status: "paid" }, appeal: { details: "تفاصيل كافية" }, payOrder: {}, saveConnection: { key: "abcdefgh", id: "1", wilaya: 16 }, sendParcel: { provider: "yalidine" },
-    createCoupon: { code: "ABC123", percent: 10 }, setCoupon: { active: false }, saveReview: { orderId: uuid(), productId: null, rating: 5 }, replyReview: { reply: "شكراً" }, adminHideReview: { hidden: true, reason: "reason" }, savePush: { token: "t".repeat(40) }, removePush: { token: "t".repeat(40) }, claimOrders: { keys: [uuid()] },
+    createCoupon: { code: "ABC123", percent: 10 }, setCoupon: { active: false }, requestPlan: { planId: uuid(), months: 1, total: 1, reference: "123" }, adminUpdatePlan: {}, adminDecidePlan: { status: "approved" }, adminGrantPlan: { planId: uuid(), months: 1, reason: "reason" }, saveReview: { orderId: uuid(), productId: null, rating: 5 }, replyReview: { reply: "شكراً" }, adminHideReview: { hidden: true, reason: "reason" }, savePush: { token: "t".repeat(40) }, removePush: { token: "t".repeat(40) }, claimOrders: { keys: [uuid()] },
   };
   const hit = (name: keyof typeof E, ids: Record<string, string>, token?: string) => {
     const e = E[name] as Endpoint;
@@ -415,6 +415,7 @@ describe("الهجرات", () => {
     const before = await snap();
     await expect(migrateDown()).rejects.toThrow(/--with-data/);
     expect(await pendingMigrations()).toEqual([]);
+    expect(await migrateDown(true)).toBe("0007_plans_reminders");
     expect(await migrateDown(true)).toBe("0006_coupons_favorites");
     expect(await migrateDown(true)).toBe("0005_market");
     expect(await migrateDown(true)).toBe("0004_payments_carriers");
@@ -422,14 +423,14 @@ describe("الهجرات", () => {
     expect(await migrateDown(true)).toBe("0002_orders");
     // التراجع عن الطلبات وحدها يُبقي المتاجر وعزلها
     expect((await pool.query("SELECT to_regclass('store.orders') o, (SELECT relforcerowsecurity FROM pg_class WHERE oid = 'store.stores'::regclass) f")).rows[0]).toEqual({ o: null, f: true });
-    expect(await pendingMigrations()).toEqual(["0002_orders", "0003_places_chat", "0004_payments_carriers", "0005_market", "0006_coupons_favorites"]);
+    expect(await pendingMigrations()).toEqual(["0002_orders", "0003_places_chat", "0004_payments_carriers", "0005_market", "0006_coupons_favorites", "0007_plans_reminders"]);
     expect(await migrateDown(true)).toBe("0001_foundation");
     expect((await pool.query("SELECT to_regnamespace('store') s, to_regclass('public.__store_migrations') t")).rows[0]).toEqual({ s: null, t: null });
     expect(await snap()).toEqual(before);
-    expect(await pendingMigrations()).toEqual(["0001_foundation", "0002_orders", "0003_places_chat", "0004_payments_carriers", "0005_market", "0006_coupons_favorites"]);
-    expect(await migrateUp()).toEqual(["0001_foundation", "0002_orders", "0003_places_chat", "0004_payments_carriers", "0005_market", "0006_coupons_favorites"]);
+    expect(await pendingMigrations()).toEqual(["0001_foundation", "0002_orders", "0003_places_chat", "0004_payments_carriers", "0005_market", "0006_coupons_favorites", "0007_plans_reminders"]);
+    expect(await migrateUp()).toEqual(["0001_foundation", "0002_orders", "0003_places_chat", "0004_payments_carriers", "0005_market", "0006_coupons_favorites", "0007_plans_reminders"]);
     expect(await migrateUp()).toEqual([]);
-    expect([await migrateDown(), await migrateDown(), await migrateDown(), await migrateDown(), await migrateDown(), await migrateDown()]).toEqual(["0006_coupons_favorites", "0005_market", "0004_payments_carriers", "0003_places_chat", "0002_orders", "0001_foundation"]); // فارغ: مسموح
+    expect([await migrateDown(), await migrateDown(), await migrateDown(), await migrateDown(), await migrateDown(), await migrateDown(), await migrateDown()]).toEqual(["0007_plans_reminders", "0006_coupons_favorites", "0005_market", "0004_payments_carriers", "0003_places_chat", "0002_orders", "0001_foundation"]); // فارغ: مسموح
     await db.execute(sql`SELECT 1`);
   });
 });

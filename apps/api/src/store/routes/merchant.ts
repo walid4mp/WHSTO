@@ -1,11 +1,13 @@
 import type { FastifyInstance } from "fastify";
-import { and, count, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, count, desc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { endpoints as E, type StoreRole } from "@whsto/store-api";
 import { communeOf, nearestCommune } from "@whsto/store-api/dz";
 import { schema, type Tx } from "../../db/index.js";
 import { badRequest, conflict, forbidden, notFound } from "../../lib/errors.js";
-import { asPlatform, enterStore, log, notifyStoreUser, withStore, withUser } from "../context.js";
+import { asPlatform, enterStore, log, notifyStoreUser, withStore, withUser, type Scope } from "../context.js";
 import { assertClean, assertCountry, assertCurrency, assertImages, before, getSettings, merchantStore, normalize, paged, pgCode, route } from "../lib.js";
+import { notifyStaff } from "../notify.js";
+import { firstPlan, planOf } from "../plans.js";
 import * as T from "../schema.js";
 
 const S = T.stores, M = T.members, U = schema.users;
@@ -29,8 +31,9 @@ function placeOf(l: { commune: number | null; lat: number | null; lng: number | 
   return { commune: c?.code ?? null, lat: at?.lat ?? c!.lat, lng: at?.lng ?? c!.lng, pinned: !!at, placeNote: l.note };
 }
 /** طلب الظهور في السوق: ينتظر المراجعة، أو يُوافق تلقائياً إن ألغت الإدارة شرطها */
-async function requestListing(tx: Tx, storeId: string) {
-  if ((await getSettings(tx)).marketplaceRequiresReview) { await tx.update(S).set({ marketplaceStatus: "pending" }).where(eq(S.id, storeId)); return; }
+async function requestListing(s: Scope, storeId: string, storeName: string) {
+  const { tx } = s;
+  if ((await getSettings(tx)).marketplaceRequiresReview) { await tx.update(S).set({ marketplaceStatus: "pending" }).where(eq(S.id, storeId)); await notifyStaff(s, storeId, "store.moderate", "admin_store", { storeName }); return; }
   await asPlatform(tx, () => tx.update(S).set({ marketplaceStatus: "approved" }).where(eq(S.id, storeId)));
 }
 
@@ -50,14 +53,15 @@ export default async function merchantRoutes(app: FastifyInstance) {
       if (!set.openRegistration) throw forbidden("store_registration_closed");
       const [{ n }] = await tx.select({ n: count() }).from(M).innerJoin(S, eq(S.id, M.storeId)).where(and(eq(M.userId, userId), eq(M.role, "owner"), ne(S.status, "closed")));
       if (n >= set.maxStoresPerOwner) throw conflict("store_limit_reached", undefined, { max: set.maxStoresPerOwner });
-      const id = crypto.randomUUID();
+      const first = !(await tx.select({ id: S.id }).from(S).where(and(eq(S.ownerId, userId), isNotNull(S.planId))).limit(1)).length, id = crypto.randomUUID();
       await enterStore(tx, id);
       try {
         await tx.insert(S).values({ ...body, id, ownerId: userId, searchText: normalize([body.name, ...Object.values(body.description)].join(" ")) });
       } catch (e) { if (pgCode(e) === "23505") throw conflict("slug_taken"); throw e; }
       await claimSlug(tx, id, body.slug);
       await tx.insert(M).values({ storeId: id, userId, role: "owner", status: "active" });
-      if (body.marketplaceVisible) await requestListing(tx, id);
+      if (body.marketplaceVisible) await requestListing(s, id, body.name);
+      if (set.subscriptions) await asPlatform(tx, () => firstPlan(tx, id, first));
       await log(s, id, "store.created", id, { slug: body.slug });
       const [row] = await tx.select().from(S).where(eq(S.id, id));
       return { store: merchantStore(row, "owner") };
@@ -80,7 +84,7 @@ export default async function merchantRoutes(app: FastifyInstance) {
       if (slug && slug !== store.slug) await claimSlug(tx, store.id, slug);
       const name = body.name ?? store.name, description = body.description ?? store.description;
       await tx.update(S).set({ ...rest, ...place, slug, currency, logoMediaId, coverMediaId, searchText: normalize([name, ...Object.values(description)].join(" ")), updatedAt: new Date() }).where(eq(S.id, store.id));
-      if (body.marketplaceVisible && ["none", "rejected"].includes(store.marketplaceStatus)) await requestListing(tx, store.id);
+      if (body.marketplaceVisible && ["none", "rejected"].includes(store.marketplaceStatus)) await requestListing(s, store.id, name);
       await log(s, store.id, "store.updated", store.id, { fields: Object.keys(body) });
       const [row] = await tx.select().from(S).where(eq(S.id, store.id));
       return { store: merchantStore(row, s.role) };
@@ -89,6 +93,7 @@ export default async function merchantRoutes(app: FastifyInstance) {
 
   route(app, E.setStoreStatus, async ({ userId, params, body }) => withStore(userId, params.storeId, body.status === "closed" ? "store.close" : "store.publish", async (s) => {
     if (body.status === "paused" && s.store.status !== "active") throw conflict("store_not_active");
+    if (body.status === "active" && s.store.planLocked) throw conflict("plan_required");
     if (body.status === "closed" && (await s.tx.select({ id: T.orders.id }).from(T.orders).where(and(eq(T.orders.storeId, s.store.id), inArray(T.orders.status, ["placed", "confirmed", "shipped"]))).limit(1)).length) throw conflict("store_has_open_orders");
     const [row] = await s.tx.update(S).set({ status: body.status, updatedAt: new Date() }).where(eq(S.id, s.store.id)).returning();
     await log(s, s.store.id, `store.${body.status}`, s.store.id, { from: s.store.status });
@@ -111,6 +116,8 @@ export default async function merchantRoutes(app: FastifyInstance) {
     const all = await s.tx.select({ userId: M.userId }).from(M);
     if (all.some((m) => m.userId === u.id)) throw conflict("already_member");
     if (all.length >= MAX_MEMBERS) throw conflict("member_limit_reached", undefined, { max: MAX_MEMBERS });
+    const plan = await planOf(s.tx, s.store.id);
+    if (plan && all.length >= plan.maxMembers) throw conflict("plan_members", undefined, { max: plan.maxMembers });
     await s.tx.insert(M).values({ storeId: s.store.id, userId: u.id, role: body.role, invitedBy: userId });
     await log(s, s.store.id, "member.invited", u.id, { role: body.role });
     await notifyStoreUser(s, { userId: u.id, storeId: s.store.id, type: "store_invite", data: { storeName: s.store.name, role: body.role } });

@@ -88,7 +88,7 @@ export const zMerchantStore = zPublicStore.extend({
   status: z.enum(["draft", "active", "paused", "closed"]),
   moderation: z.enum(["ok", "restricted", "suspended"]), moderationReason: z.string().nullable(),
   marketplaceVisible: z.boolean(), marketplaceStatus: z.enum(["none", "pending", "approved", "rejected"]),
-  contactEmail: z.string().nullable(), contactPhone: z.string().nullable(), updatedAt: zDate,
+  contactEmail: z.string().nullable(), contactPhone: z.string().nullable(), updatedAt: zDate, /** انتهى الاشتراك: مختفٍ عن الزبائن حتى يجدده البائع */ planLocked: z.boolean(), planUntil: zDate.nullable(),
   role: z.enum(STORE_ROLES), permissions: z.array(z.enum(STORE_PERMISSIONS)),
 });
 export type MerchantStore = z.infer<typeof zMerchantStore>;
@@ -130,12 +130,13 @@ const zAddress = z.object({
   postalCode: z.string().nullable(), line1: z.string(), line2: z.string().nullable(), commune: z.number().int().nullable(), isDefault: z.boolean(),
 });
 export type Address = z.infer<typeof zAddress>;
-const zShopper = z.object({ userId: zId, country: zCountry.nullable(), currency: zCurrency.nullable(), marketingOptIn: z.boolean() });
+const zShopper = z.object({ userId: zId, country: zCountry.nullable(), currency: zCurrency.nullable(), marketingOptIn: z.boolean(), /** «هل وصلك طلبك؟» و«قيّم البائع» */ reminders: z.boolean(), /** تخفيض أو توفر منتج في المفضلة */ favAlerts: z.boolean() });
 const zNotification = z.object({ id: zId, type: z.string(), storeId: zId.nullable(), data: z.record(z.string(), z.unknown()), readAt: zDate.nullable(), createdAt: zDate });
 const zActivity = z.object({ id: zId, actorId: zId.nullable(), action: z.string(), targetId: z.string().nullable(), meta: z.record(z.string(), z.unknown()), createdAt: zDate });
 export const zStoreSettings = z.object({
   openRegistration: z.boolean(), maxStoresPerOwner: z.number().int().min(0).max(100), maxProductsPerStore: z.number().int().min(0).max(1_000_000),
   maxVariantsPerProduct: z.number().int().min(1).max(200), maxImagesPerProduct: z.number().int().min(0).max(30), marketplaceRequiresReview: z.boolean(),
+  /** يبدأ العمل بالباقات: شهر مجاني ثم اشتراك */ subscriptions: z.boolean(), /** كيف يحوّل البائع ثمن الباقة (رقم الحساب والاسم) */ payInfo: z.string().trim().max(1000).regex(NO_NUL),
 });
 export type StoreSettings = z.infer<typeof zStoreSettings>;
 const zAdminStore = zMerchantStore.omit({ role: true, permissions: true }).extend({ ownerId: zId });
@@ -147,6 +148,32 @@ const zAdminStoreDetail = zAdminStore.extend({
 const zAdminProduct = zMerchantProduct.extend({ store: z.object({ id: zId, slug: z.string(), name: z.string(), ownerId: zId }) });
 export type AdminProduct = z.infer<typeof zAdminProduct>;
 export type Category = z.infer<typeof zCategory>;
+
+// ───────────────────────── باقات البائعين ─────────────────────────
+export const PLAN_FEATURES = ["coupons", "onlinePay", "carriers", "stats"] as const;
+export type PlanFeature = (typeof PLAN_FEATURES)[number];
+/** الشهر 30 يوماً، والسنة 365 */
+export const PLAN_MONTHS = [1, 3, 12] as const;
+export const planDays = (months: number) => (months === 12 ? 365 : months * 30);
+const zMonths = z.union([z.literal(1), z.literal(3), z.literal(12)]);
+const planLimits = { maxProducts: z.number().int().min(1).max(1_000_000), maxMembers: z.number().int().min(1).max(50), coupons: z.boolean(), onlinePay: z.boolean(), carriers: z.boolean(), stats: z.boolean() };
+const zPlan = z.object({ id: zId, name: i18nText(60), trial: z.boolean(), /** مدة التجربة */ days: z.number().int(), /** ثمن الشهر. null: لم يُحدَّد فلا تُباع */ price: zMoney.nullable(), ...planLimits });
+export type Plan = z.infer<typeof zPlan>;
+const zAdminPlan = zPlan.extend({ active: z.boolean(), stores: z.number().int() });
+export type AdminPlan = z.infer<typeof zAdminPlan>;
+const zPlanRequest = z.object({ id: zId, plan: z.object({ id: zId, name: i18nText(60) }), months: z.number().int(), amount: zMoney, reference: z.string(), status: z.enum(["pending", "approved", "rejected"]), reply: z.string().nullable(), createdAt: zDate });
+export type PlanRequest = z.infer<typeof zPlanRequest>;
+const zAdminPlanRequest = zPlanRequest.extend({ store: z.object({ id: zId, slug: z.string(), name: z.string() }), user: z.object({ username: z.string(), displayName: z.string() }).nullable() });
+export type AdminPlanRequest = z.infer<typeof zAdminPlanRequest>;
+const zStorePlan = z.object({
+  /** false: لم تبدأ الاشتراكات، وكل الميزات مفتوحة */ enabled: z.boolean(),
+  current: z.object({ plan: zPlan, until: zDate, locked: z.boolean() }).nullable(), usage: z.object({ products: z.number().int(), members: z.number().int() }),
+  plans: z.array(zPlan), payInfo: z.string(), requests: z.array(zPlanRequest),
+});
+export type StorePlan = z.infer<typeof zStorePlan>;
+const zPeriod = z.object({ orders: z.number().int(), sales: z.number().int(), units: z.number().int(), cancelled: z.number().int() });
+const zStats = z.object({ currency: zCurrency, now: zPeriod, /** المدة نفسها قبلها */ before: zPeriod, daily: z.array(z.object({ day: z.string(), orders: z.number().int(), sales: z.number().int() })), top: z.array(z.object({ productId: zId, title: i18nText(200), units: z.number().int(), sales: z.number().int() })) });
+export type StoreStats = z.infer<typeof zStats>;
 
 // ───────────────────────── السلة والطلبات ─────────────────────────
 export const ORDER_STATUSES = ["placed", "confirmed", "shipped", "delivered", "cancelled", "returned"] as const;
@@ -402,9 +429,12 @@ export const endpoints = {
   guestReceive: ep({ method: "POST", path: "/guest/orders/:id/received", access: "public", params: ID, body: z.object({ key: zGuestKey }).strict(), response: guestOrder }),
   marketplaceStores: ep({ method: "GET", path: "/marketplace/stores", access: "public", query: z.object({ ...page, ...near, q, country: zCountry.optional() }).refine(both, "location_incomplete"), response: list(zPublicStore) }),
 
+  /** الأسعار لمن يفكر في فتح متجر. enabled=false: لم تبدأ الاشتراكات */
+  plans: ep({ method: "GET", path: "/plans", access: "public", response: z.object({ enabled: z.boolean(), items: z.array(zPlan) }) }),
+
   // المتسوق
   shopper: ep({ method: "GET", path: "/me", access: "user", response: z.object({ shopper: zShopper }) }),
-  updateShopper: ep({ method: "PATCH", path: "/me", access: "user", body: z.object({ country: zCountry.nullable(), currency: zCurrency.nullable(), marketingOptIn: z.boolean() }).partial().strict(), response: z.object({ shopper: zShopper }) }),
+  updateShopper: ep({ method: "PATCH", path: "/me", access: "user", body: z.object({ country: zCountry.nullable(), currency: zCurrency.nullable(), marketingOptIn: z.boolean(), reminders: z.boolean(), favAlerts: z.boolean() }).partial().strict(), response: z.object({ shopper: zShopper }) }),
   addresses: ep({ method: "GET", path: "/me/addresses", access: "user", response: z.object({ items: z.array(zAddress) }) }),
   createAddress: ep({ method: "POST", path: "/me/addresses", access: "user", body: zAddressInput, response: z.object({ address: zAddress }) }),
   updateAddress: ep({ method: "PUT", path: "/me/addresses/:id", access: "user", params: ID, body: zAddressInput, response: z.object({ address: zAddress }) }),
@@ -506,10 +536,14 @@ export const endpoints = {
   replyChat: ep({ method: "POST", path: "/merchant/:storeId/chats/:chatId", access: "verified", params: SC, body: zSend, response: z.object({ message: zMessage }) }),
   readMerchantChat: ep({ method: "POST", path: "/merchant/:storeId/chats/:chatId/read", access: "user", params: SC, response: zOk }),
   blockChat: ep({ method: "POST", path: "/merchant/:storeId/chats/:chatId/block", access: "verified", params: SC, body: z.object({ blocked: z.boolean() }).strict(), response: z.object({ chat: zChat }) }),
+  storePlan: ep({ method: "GET", path: "/merchant/:storeId/plan", access: "user", params: S, response: zStorePlan }),
+  /** يبلّغ عن تحويل دفعه خارج WHSTO. لا يتغير شيء حتى تتأكد الإدارة من وصول المال. total ما رآه البائع */
+  requestPlan: ep({ method: "POST", path: "/merchant/:storeId/plan", access: "verified", params: S, body: z.object({ planId: zId, months: zMonths, total: zMinor, reference: z.string().trim().min(3).max(80).regex(NO_NUL) }).strict(), response: zStorePlan }),
+  storeStats: ep({ method: "GET", path: "/merchant/:storeId/stats", access: "user", params: S, query: z.object({ days: z.coerce.number().int().refine((d) => d === 7 || d === 30 || d === 90).default(30) }), response: zStats }),
   appeal: ep({ method: "POST", path: "/merchant/:storeId/appeals", access: "verified", params: S, body: z.object({ productId: zId.optional(), details: zDetails }).strict(), response: zOk }),
 
   // لوحة الإدارة
-  adminOverview: ep({ method: "GET", path: "/admin/overview", access: "admin", response: z.object({ pendingStores: z.number().int(), openCases: z.number().int() }) }),
+  adminOverview: ep({ method: "GET", path: "/admin/overview", access: "admin", response: z.object({ pendingStores: z.number().int(), openCases: z.number().int(), planRequests: z.number().int() }) }),
   /** بلا اسم الزبون وعنوانه */
   adminOrders: ep({ method: "GET", path: "/admin/orders", access: "admin", query: z.object({ ...page, q, storeId: zId.optional(), status: z.enum(ORDER_STATUSES).optional() }), response: list(zOrderHead) }),
   adminCases: ep({ method: "GET", path: "/admin/cases", access: "admin", query: z.object({ ...page, status: z.enum(["open", "accepted", "rejected"]).optional(), kind: z.enum(["report", "appeal"]).optional() }), response: list(zCase) }),
@@ -526,6 +560,13 @@ export const endpoints = {
   adminHideReview: ep({ method: "POST", path: "/admin/reviews/:id/moderation", access: "admin", params: ID, body: z.object({ hidden: z.boolean(), reason: zReason }).strict(), response: zOk }),
   adminCreateCategory: ep({ method: "POST", path: "/admin/categories", access: "admin", body: z.object({ slug: zSlug, name: i18nRequired(80), parentId: zId.nullable().default(null), sort: z.number().int().min(0).max(10_000).default(0) }).strict(), response: z.object({ category: zCategory }) }),
   adminUpdateCategory: ep({ method: "PATCH", path: "/admin/categories/:id", access: "admin", params: ID, body: z.object({ name: i18nRequired(80), sort: z.number().int().min(0).max(10_000), active: z.boolean() }).partial().strict(), response: z.object({ category: zCategory }) }),
+  adminPlans: ep({ method: "GET", path: "/admin/plans", access: "admin", response: z.object({ items: z.array(zAdminPlan) }) }),
+  adminUpdatePlan: ep({ method: "PATCH", path: "/admin/plans/:id", access: "admin", params: ID, body: z.object({ name: i18nRequired(60), price: zMinor.min(1).nullable(), days: z.number().int().min(1).max(366), active: z.boolean(), ...planLimits }).partial().strict(), response: z.object({ plan: zAdminPlan }) }),
+  adminPlanRequests: ep({ method: "GET", path: "/admin/plan-requests", access: "admin", query: z.object({ ...page, status: z.enum(["pending", "approved", "rejected"]).optional() }), response: list(zAdminPlanRequest) }),
+  /** القبول يعني أن المبلغ وصل فعلاً. السبب إلزامي عند الرفض */
+  adminDecidePlan: ep({ method: "POST", path: "/admin/plan-requests/:id", access: "admin", params: ID, body: z.object({ status: z.enum(["approved", "rejected"]), reply: zReason.optional() }).strict().refine((b) => b.status === "approved" || !!b.reply, "reason_required"), response: zOk }),
+  /** هدية أو تمديد بلا دفع */
+  adminGrantPlan: ep({ method: "POST", path: "/admin/stores/:storeId/plan", access: "admin", params: S, body: z.object({ planId: zId, months: zMonths, reason: zReason }).strict(), response: z.object({ store: zAdminStore }) }),
   adminSettings: ep({ method: "GET", path: "/admin/settings", access: "admin", response: z.object({ settings: zStoreSettings }) }),
   adminUpdateSettings: ep({ method: "PATCH", path: "/admin/settings", access: "admin", body: zStoreSettings.partial().strict(), response: z.object({ settings: zStoreSettings }) }),
 };

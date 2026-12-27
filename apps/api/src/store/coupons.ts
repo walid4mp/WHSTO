@@ -3,6 +3,7 @@ import type { CouponTerms } from "@whsto/store-api";
 import type { Tx } from "../db/index.js";
 import { conflict, notFound } from "../lib/errors.js";
 import type { Buyer } from "./orders.js";
+import { hasFeature } from "./plans.js";
 import * as T from "./schema.js";
 
 const C = T.coupons, O = T.orders;
@@ -13,7 +14,7 @@ export const couponTerms = (c: CouponRow, currency: string): CouponTerms => ({ c
 export async function liveCoupon(tx: Tx, storeId: string, code: string, lock = false) {
   const q = tx.select().from(C).where(and(eq(C.storeId, storeId), eq(C.code, code))), [c] = lock ? await q.for("update") : await q;
   // موقوفة أو غير موجودة: الرد نفسه
-  if (!c?.active) throw notFound("coupon_not_found");
+  if (!c?.active || !await hasFeature(tx, storeId, "coupons")) throw notFound("coupon_not_found");
   if (c.endsAt && c.endsAt.getTime() <= Date.now()) throw conflict("coupon_ended", undefined, { storeId });
   if (c.maxUses !== null && c.used >= c.maxUses) throw conflict("coupon_used_up", undefined, { storeId });
   return c;

@@ -30,20 +30,43 @@ const TEXT: Record<string, L> = {
   store_invite: ["دعوة للانضمام إلى «{storeName}»", "You're invited to join {storeName}", "Invitation à rejoindre {storeName}"],
   marketplace: ["قرار جديد بشأن ظهور متجرك في السوق", "There's a decision on your store's market listing", "Décision sur votre présence au marché"],
   moderation: ["تحديث من إدارة WHSTO عن متجرك", "WHSTO has an update about your store", "WHSTO a mis à jour votre boutique"],
+  case_report: ["رد من إدارة WHSTO على بلاغك", "WHSTO answered your report", "WHSTO a répondu à votre signalement"],
+  case_appeal: ["رد من إدارة WHSTO على اعتراضك", "WHSTO answered your appeal", "WHSTO a répondu à votre recours"],
+  review_hidden: ["أخفت إدارة WHSTO أحد تقييماتك", "WHSTO hid one of your reviews", "WHSTO a masqué un de vos avis"],
+  member_joined: ["انضم عضو جديد إلى متجرك", "A new member joined your store", "Un nouveau membre a rejoint votre boutique"],
+  role_changed: ["تغيّر دورك في «{storeName}»", "Your role at {storeName} changed", "Votre rôle chez {storeName} a changé"],
+  pay_ask: ["أكمل دفع طلبك {number} قبل أن يُلغى", "Finish paying for order {number} before it's cancelled", "Terminez le paiement de {number} avant son annulation"],
+  order_ask: ["هل وصلك طلبك {number}؟", "Did your order {number} arrive?", "Avez-vous reçu votre commande {number} ?"],
+  rate_ask: ["قيّم «{storeName}» وما اشتريته منه", "Rate {storeName} and what you bought", "Notez {storeName} et vos achats"],
+  order_waiting: ["الطلب {number} ينتظر تأكيدك", "Order {number} is waiting for you to confirm", "La commande {number} attend votre confirmation"],
+  order_to_ship: ["الطلب {number} مؤكد ولم يُشحن بعد", "Order {number} is confirmed but not shipped yet", "Commande {number} confirmée, pas encore expédiée"],
+  stock_low: ["بقي {left} فقط من «{title}»", "Only {left} left of {title}", "Plus que {left} de {title}"],
+  stock_out: ["نفد «{title}» من مخزونك", "{title} is out of stock", "{title} est en rupture de stock"],
+  fav_price: ["انخفض سعر «{title}» في مفضلتك", "{title} from your favourites is cheaper now", "{title}, dans vos favoris, a baissé de prix"],
+  fav_stock: ["عاد «{title}» إلى التوفر", "{title} is back in stock", "{title} est de nouveau disponible"],
+  cart_left: ["منتجاتك ما زالت في السلة", "Your items are still in your cart", "Vos articles sont toujours dans le panier"],
+  plan_trial: ["بدأ الشهر المجاني لمتجرك «{storeName}»", "The free trial of {storeName} has started", "L'essai gratuit de {storeName} a commencé"],
+  plan_soon: ["اشتراك «{storeName}» ينتهي قريباً", "The plan for {storeName} ends soon", "L'abonnement de {storeName} se termine bientôt"],
+  plan_ended: ["انتهى اشتراك «{storeName}» واختفى عن الزبائن", "The plan for {storeName} ended and customers can't see it", "L'abonnement de {storeName} est terminé, la boutique est masquée"],
+  plan_active: ["اشتراك «{storeName}» يعمل الآن", "The plan for {storeName} is active", "L'abonnement de {storeName} est actif"],
+  plan_rejected: ["لم يُقبل طلب اشتراك «{storeName}»", "The plan request for {storeName} was turned down", "La demande d'abonnement de {storeName} est refusée"],
+  admin_store: ["متجر ينتظر موافقتك: «{storeName}»", "A store is waiting for approval: {storeName}", "Boutique en attente d'approbation : {storeName}"],
+  admin_case: ["بلاغ أو اعتراض جديد عن «{storeName}»", "New report or appeal about {storeName}", "Nouveau signalement ou recours sur {storeName}"],
+  admin_plan: ["طلب اشتراك جديد من «{storeName}»", "New plan request from {storeName}", "Nouvelle demande d'abonnement de {storeName}"],
   product_moderation: ["تحديث من إدارة WHSTO عن أحد منتجاتك", "WHSTO has an update about one of your products", "WHSTO a mis à jour un de vos produits"],
 };
 export type Notice = { storeId: string; type: string; data?: Record<string, unknown> };
 /** null: نوع لا يستحق إيقاظ الهاتف */
 export function pushText(n: Notice, locale: string): string | null {
   const d = n.data ?? {}, t = TEXT[n.type === "order_update" ? `order_update_${String(d.status)}` : n.type];
-  return t ? t[locale === "en" ? 1 : locale === "fr" ? 2 : 0].replace(/\{(\w+)\}/g, (_, k: string) => String(d[k] ?? "")) : null;
+  return t ? t[locale === "en" ? 1 : locale === "fr" ? 2 : 0].replace(/\{(\w+)\}/g, (_, k: string) => { const v = d[k] ?? "", o = v as Record<string, string>; return typeof v === "object" ? o[locale] || o.ar || o.en || o.fr || "" : String(v); }) : null;
 }
 export function buildMessage(token: string, n: Notice, body: string): Message {
-  const d = n.data ?? {}, about = String(d.orderId ?? d.chatId ?? n.storeId);
+  const d = n.data ?? {}, about = String(d.orderId ?? d.chatId ?? d.productId ?? n.storeId);
   return {
     token, notification: { title: "WHSTO STORE", body },
     // ما يكفي التطبيق ليفتح الشاشة المعنية
-    data: { type: n.type, storeId: n.storeId, orderId: String(d.orderId ?? ""), chatId: String(d.chatId ?? "") },
+    data: { type: n.type, storeId: n.storeId, orderId: String(d.orderId ?? ""), chatId: String(d.chatId ?? ""), productId: String(d.productId ?? "") },
     android: { priority: "high", ttl: 2 * 86400_000, collapseKey: `${n.type}:${about}`.slice(0, 64), notification: { channelId: n.type.startsWith("chat") ? "messages" : "orders", color: "#5b34c4", sound: "default", visibility: "private", tag: `${n.type}:${about}` } },
   };
 }

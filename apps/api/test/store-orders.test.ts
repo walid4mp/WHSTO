@@ -113,7 +113,7 @@ describe("الشراء", () => {
     expect(JSON.stringify(seen) + JSON.stringify(await a.o.c.call(E.merchantOrder, { params: { ...a.params, orderId: id } }))).not.toMatch(/متجر ثان|checkout/);
     expect((await a.o.c.call(E.merchantOrders, { params: a.params, query: { q: "وهران سارة" } })).items).toHaveLength(1);
     expect((await a.o.c.call(E.merchantOrders, { params: a.params, query: { status: "shipped" } })).items).toEqual([]);
-    expect((await a.o.c.call(E.notifications, {})).items[0]).toMatchObject({ type: "order_new", data: { orderId: id } });
+    expect((await a.o.c.call(E.notifications, {})).items.find((n) => n.type === "order_new")).toMatchObject({ type: "order_new", data: { orderId: id } });
     await fails(a.o.c.call(E.merchantOrder, { params: { ...a.params, orderId: r.orders.find((o) => o.id !== id)!.id } }), 404, "order_not_found");
   });
   it("إن تغيّر سعر أو صنف في متجر واحد لا يُنشأ شيء ولا يُخصم شيء", async () => {

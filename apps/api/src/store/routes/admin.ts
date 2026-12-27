@@ -6,6 +6,7 @@ import { conflict, forbidden, notFound } from "../../lib/errors.js";
 import { adminAudit } from "../../lib/audit.js";
 import { log, notifyStoreUser, withPlatform, type Scope } from "../context.js";
 import { adminStore, before, getSettings, matches, merchantProducts, paged, pgCode, route } from "../lib.js";
+import { assertReady, startPlans, stopPlans } from "../plans.js";
 import * as T from "../schema.js";
 import { orderHeads } from "../orders.js";
 
@@ -93,7 +94,7 @@ export default async function adminRoutes(app: FastifyInstance) {
   }), { permission: "store.categories" });
 
   route(app, E.adminOverview, async ({ userId }) => withPlatform(userId, async ({ tx }) => ({
-    pendingStores: (await tx.select({ n: count() }).from(S).where(eq(S.marketplaceStatus, "pending")))[0].n, openCases: (await tx.select({ n: count() }).from(T.cases).where(eq(T.cases.status, "open")))[0].n,
+    pendingStores: (await tx.select({ n: count() }).from(S).where(eq(S.marketplaceStatus, "pending")))[0].n, openCases: (await tx.select({ n: count() }).from(T.cases).where(eq(T.cases.status, "open")))[0].n, planRequests: (await tx.select({ n: count() }).from(T.planRequests).where(eq(T.planRequests.status, "pending")))[0].n,
   })), { permission: "store.view" });
   // البحث برقم الطلب فقط: نص بحث البائع يضم اسم الزبون وهاتفه
   route(app, E.adminOrders, async ({ userId, query: q }) => withPlatform(userId, async ({ tx }) => {
@@ -128,8 +129,12 @@ export default async function adminRoutes(app: FastifyInstance) {
 
   route(app, E.adminSettings, async ({ userId }) => withPlatform(userId, async ({ tx }) => ({ settings: await getSettings(tx) })), { permission: "store.settings" });
   route(app, E.adminUpdateSettings, async ({ req, userId, body }) => withPlatform(userId, async (s) => {
-    const K = T.settings, old = await getSettings(s.tx), value = { ...old, ...body };
+    const K = T.settings;
+    await s.tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended('store:settings', 0))`);
+    const old = await getSettings(s.tx), value = { ...old, ...body };
+    if (value.subscriptions) await assertReady(s.tx, value.payInfo);
     await s.tx.insert(K).values({ key: "platform", value, updatedBy: userId }).onConflictDoUpdate({ target: K.key, set: { value, updatedBy: userId, updatedAt: new Date() } });
+    if (value.subscriptions && !old.subscriptions) await startPlans(s); else if (!value.subscriptions && old.subscriptions) await stopPlans(s);
     await adminAudit(req, "store.settings_update", "store_settings", "platform", body, old, s.tx);
     return { settings: value };
   }), { permission: "store.settings" });

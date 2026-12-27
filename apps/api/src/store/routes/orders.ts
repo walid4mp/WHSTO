@@ -6,9 +6,10 @@ import { schema, type Tx } from "../../db/index.js";
 import { badRequest, conflict, forbidden, notFound } from "../../lib/errors.js";
 import { asGuest, asPlatform, enterStore, leaveStore, log, notifyStoreUser, withGuest, withPublic, withStore, withUser, type Scope, type StoreScope } from "../context.js";
 import { assertClean, assertCountry, before, cleanZones, destination, imageUrl, matches, normalize, paged, pgCode, placeNames, publicRate, route } from "../lib.js";
-import { addressOf, fullOrder, lockOrder, money, move, notifyTeam, orderHeads, ownedBy, shopperOrder, type Buyer, type OrderRow } from "../orders.js";
+import { addressOf, fullOrder, lockOrder, money, move, notifyMembers, notifyTeam, orderHeads, ownedBy, shopperOrder, type Buyer, type OrderRow } from "../orders.js";
 import { couponTerms, takeCoupon } from "../coupons.js";
 import { closePayment, onlineFor } from "../payments.js";
+import { notifyStaff } from "../notify.js";
 import * as T from "../schema.js";
 import { customer } from "./shopper.js";
 
@@ -35,7 +36,7 @@ async function cartStore(tx: Tx, from: string | GuestLine[], storeId: string, lo
   const variants = lock ? await vq.for("update") : await vq;
   const products = await tx.select().from(P).where(inArray(P.id, variants.map((v) => v.productId)));
   const media = await tx.select().from(T.productMedia).where(inArray(T.productMedia.productId, products.map((p) => p.id))).orderBy(asc(T.productMedia.position));
-  const open = store.status === "active" && store.moderation !== "suspended";
+  const open = store.status === "active" && store.moderation !== "suspended" && !store.planLocked;
   const lines = cart.map((c) => {
     const v = variants.find((x) => x.id === c.variantId)!, p = products.find((x) => x.id === v.productId)!;
     const live = open && v.active && p.status === "active" && p.moderation === "ok", left = v.trackStock ? v.stock : null;
@@ -53,6 +54,7 @@ const storeView = (c: NonNullable<Awaited<ReturnType<typeof cartStore>>>, to: Re
   };
 };
 
+const LOW_STOCK = 3;
 type Pick = { storeId: string; rateId: string; total: number; note?: string; coupon?: string; payment: "cod" | "online" };
 /** ينشئ طلباً لكل متجر داخل معاملة واحدة: إما كلها أو لا شيء */
 async function placeOrders(s: Scope, who: Buyer, checkoutId: string, address: T.OrderAddress, picks: Pick[], from: (storeId: string) => string | GuestLine[]) {
@@ -77,6 +79,8 @@ async function placeOrders(s: Scope, who: Buyer, checkoutId: string, address: T.
     })));
     const take = c.lines.filter((l) => l.v.trackStock).sort((m, n) => (m.v.id < n.v.id ? -1 : 1));
     if (take.length) await tx.insert(T.movements).values(take.map((l) => ({ storeId: x.storeId, variantId: l.v.id, delta: -l.qty, reason: "order" as const, note: number })));
+    // مرة واحدة عند عبور الحد، لا مع كل طلب بعده
+    for (const l of take) { const left = l.v.stock - l.qty; if (left <= LOW_STOCK && (left === 0 || l.v.stock > LOW_STOCK)) await notifyMembers(s, x.storeId, "inventory.write", left ? "stock_low" : "stock_out", { productId: l.p.id, title: l.p.title, left }); }
     await tx.insert(T.orderEvents).values({ storeId: x.storeId, orderId: o.id, type: "placed", by: "customer", actorId: who.userId });
     if (who.userId !== null) await tx.delete(K).where(and(eq(K.userId, who.userId), eq(K.storeId, x.storeId)));
     if (!online) await notifyTeam(s, { id: o.id, number, storeId: x.storeId }, "order_new"); // الإلكتروني يُبلَّغ به البائع بعد الدفع
@@ -219,7 +223,8 @@ export default async function orderRoutes(app: FastifyInstance) {
     return { claimed };
   }), { perHour: 60 });
 
-  route(app, E.report, async ({ userId, body }) => withUser(userId, async ({ tx }) => {
+  route(app, E.report, async ({ userId, body }) => withUser(userId, async (s) => {
+    const { tx } = s;
     if (body.orderId && !(await tx.select({ id: O.id }).from(O).where(and(eq(O.id, body.orderId), eq(O.userId, userId), eq(O.storeId, body.storeId)))).length) throw notFound("order_not_found");
     // متجر أُخفي بعد الطلب يبقى قابلاً للبلاغ من صاحب الطلب
     if (!body.orderId) {
@@ -229,6 +234,10 @@ export default async function orderRoutes(app: FastifyInstance) {
     }
     if (body.productId && !(await tx.select({ id: P.id }).from(P).where(and(eq(P.id, body.productId), eq(P.storeId, body.storeId)))).length) throw notFound("product_not_found");
     await openCase(tx, { ...body, kind: "report", userId });
+    await enterStore(tx, body.storeId);
+    const [st] = await tx.select({ name: S.name }).from(S).where(eq(S.id, body.storeId));
+    await notifyStaff(s, body.storeId, "store.moderate", "admin_case", { storeName: st.name });
+    await leaveStore(tx);
     return { ok: true as const };
   }), { perHour: 20 });
 
@@ -309,6 +318,7 @@ export default async function orderRoutes(app: FastifyInstance) {
       if (p.m === "ok") throw conflict("nothing_to_appeal");
     } else if (s.store.moderation === "ok" && s.store.marketplaceStatus !== "rejected") throw conflict("nothing_to_appeal");
     await openCase(s.tx, { ...body, kind: "appeal", reason: "appeal", storeId: s.store.id, userId });
+    await notifyStaff(s, s.store.id, "store.moderate", "admin_case", { storeName: s.store.name });
     return { ok: true as const };
   }), { perHour: 20 });
 }

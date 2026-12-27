@@ -115,7 +115,7 @@ describe("القسائم", () => {
     await dbError(inStore(({ tx }) => tx.update(T.orders).set({ discountMinor: 1 }).where(eq(T.orders.id, o.id))), /immutable/);
     await dbError(inStore(({ tx }) => tx.execute(sql`INSERT INTO store.orders (number, checkout_id, user_id, store_id, store_name, currency, subtotal_minor, shipping_minor, total_minor, shipping, address) VALUES ('WS-BAD', ${key()}, ${x.o.id}, ${x.s.id}, 'x', 'DZD', 1000, 0, 500, '{}', '{}')`)), /orders_total_check/);
   });
-  it("الهجرة لا تتراجع مع طلب بخصم", async () => { await expect(migrateDown(true)).rejects.toThrow(/discounted orders exist/); });
+  it("الهجرة لا تتراجع مع طلب بخصم", async () => { expect(await migrateDown(true)).toBe("0007_plans_reminders"); await expect(migrateDown(true)).rejects.toThrow(/discounted orders exist/); await migrateUp(); });
 });
 
 describe("المفضلة", () => {
