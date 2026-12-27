@@ -1,13 +1,13 @@
 import type { FastifyInstance } from "fastify";
-import { and, asc, count, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { endpoints as E, type Address } from "@whsto/store-api";
 import { badRequest, conflict, notFound } from "../../lib/errors.js";
-import { enterStore, log, notifyStoreUser, withUser, type Scope } from "../context.js";
+import { enterStore, log, notifyStoreUser, withSystem, withUser, type Scope } from "../context.js";
 import { assertCountry, assertCurrency, before, paged, placeNames, route } from "../lib.js";
 import * as T from "../schema.js";
 
 const C = T.customers, A = T.addresses, N = T.notifications, M = T.members;
-const MAX_ADDRESSES = 20;
+const MAX_ADDRESSES = 20, MAX_PHONES = 10;
 /** اسم المدينة والولاية من البلدية المختارة لا مما أرسله العميل */
 const placed = <B extends { commune: number | null; city: string | null; region: string | null }>(b: B) => ({ ...b, ...(b.commune ? placeNames(b.commune) : { city: b.city! }) });
 const view = ({ userId: _u, createdAt: _c, ...a }: typeof A.$inferSelect): Address => a;
@@ -110,4 +110,14 @@ export default async function shopperRoutes(app: FastifyInstance) {
     await log(s, params.storeId, m.status === "active" ? "member.left" : "member.declined", userId);
     return { ok: true as const };
   }));
+
+  // جهاز واحد = حساب واحد: من سجّل دخوله على الهاتف الآن يستقبل الإشعارات، لا من سبقه
+  route(app, E.savePush, async ({ userId, body }) => withSystem(async ({ tx }) => {
+    await tx.execute(sql`SELECT set_config('store.user_id', ${userId}, true)`);
+    await tx.insert(T.pushTokens).values({ ...body, userId }).onConflictDoUpdate({ target: T.pushTokens.token, set: { userId, locale: body.locale } });
+    const old = await tx.select({ token: T.pushTokens.token }).from(T.pushTokens).where(eq(T.pushTokens.userId, userId)).orderBy(desc(T.pushTokens.createdAt)).offset(MAX_PHONES);
+    if (old.length) await tx.delete(T.pushTokens).where(inArray(T.pushTokens.token, old.map((x) => x.token)));
+    return { ok: true as const };
+  }), { perHour: 60 });
+  route(app, E.removePush, async ({ userId, body }) => withUser(userId, async ({ tx }) => { await tx.delete(T.pushTokens).where(and(eq(T.pushTokens.token, body.token), eq(T.pushTokens.userId, userId))); return { ok: true as const }; }), { perHour: 60 });
 }

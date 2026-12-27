@@ -1,45 +1,50 @@
-import { useState, type CSSProperties } from "react";
+import type { CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { endpoints as E } from "@whsto/store-api";
-import { distanceText, kmBetween, pick, placeLabel, rough } from "@whsto/store-shared";
+import { endpoints as E, SORTS } from "@whsto/store-api";
+import { BROWSE, browseQuery, distanceText, kmBetween, pick, placeLabel, rough, type Browse } from "@whsto/store-shared";
+import { BrowseBar, CategoryDots } from "../Browse";
 import { store } from "../lib/api";
 import { useT } from "../lib/i18n";
 import { usePlace } from "../lib/place";
 import { countries, countryName, useLoad, usePages } from "../lib/util";
-import { PlaceDialog } from "../Places";
-import { ProductGrid } from "../ProductGrid";
+import { ProductGrid, RailSection } from "../ProductGrid";
 import { Shopfront } from "../Shopfront";
-import { Icon, Load, More, useTitle } from "../ui";
+import { Load, More, useTitle } from "../ui";
 
 const at = (i: number) => ({ "--i": Math.min(i, 7) }) as CSSProperties;
+/** الترتيب والتصفية في الرابط: زر الرجوع والمشاركة يعملان */
+function useBrowse(): [Browse, URLSearchParams, (b: Browse) => void, (k: string, v: string) => void] {
+  const [sp, setSp] = useSearchParams(), { place } = usePlace(), s = sp.get("sort"), on = (k: string) => sp.get(k) === "1", num = (k: string) => (sp.get(k) ?? "").slice(0, 12);
+  const b: Browse = { sort: on("near") && place ? "near" : SORTS.find((x) => x === s) ?? BROWSE.sort, min: num("min"), max: num("max"), sale: on("sale"), stock: on("stock"), stars: on("stars") };
+  const put = (e: Record<string, string>) => setSp((p) => { const n = new URLSearchParams(p); for (const [k, v] of Object.entries(e)) if (v) n.set(k, v); else n.delete(k); return n; }, { preventScrollReset: true }), flag = (v: boolean) => (v ? "1" : "");
+  return [b, sp, (x) => put({ near: flag(x.sort === "near"), sort: x.sort === "near" || x.sort === "new" ? "" : x.sort, min: x.min.trim(), max: x.max.trim(), sale: flag(x.sale), stock: flag(x.stock), stars: flag(x.stars) }), (k, v) => put({ [k]: v })];
+}
 export default function Market() {
-  const { t, lang } = useT(), [sp, setSp] = useSearchParams(), { place } = usePlace(), [asking, setAsking] = useState(false);
-  const q = sp.get("q")?.slice(0, 100) || undefined, categoryId = sp.get("category") || undefined, country = sp.get("country") || undefined;
-  const near = sp.get("near") === "1" && place ? place : null, pos = near ? rough(near) : {}, key = JSON.stringify([q, categoryId, country, pos]);
-  useTitle(q ? t("market.results", { q }) : undefined);
-  const cats = useLoad("cats", () => store.call(E.categories, {}));
+  const { t, lang } = useT(), { place } = usePlace(), [b, sp, setB, set] = useBrowse();
+  const q = sp.get("q")?.slice(0, 100) || undefined, categoryId = sp.get("category") || undefined, country = sp.get("country") || undefined, near = b.sort === "near" ? place : null, pos = near ? rough(near) : {};
+  const f = { ...browseQuery(b, "DZD", near && rough(near)), q, categoryId, country }, home = !q && !categoryId && !country && !b.sale && !b.stock && !b.stars && !b.min && !b.max, filtered = !home;
+  const cats = useLoad("cats", () => store.call(E.categories, {})), cat = cats.data?.items.find((x) => x.id === categoryId), subs = cats.data?.items.filter((x) => x.parentId === categoryId && categoryId) ?? [];
   const stores = usePages(`s${JSON.stringify([q, country, pos])}`, (cursor) => store.call(E.marketplaceStores, { query: { q, country, ...pos, cursor, limit: 12 } }));
-  const items = usePages(`p${key}`, (cursor) => store.call(E.marketplaceProducts, { query: { q, categoryId, country, ...pos, cursor, limit: 24 } }));
-  const set = (k: string, v: string) => setSp((p) => { const n = new URLSearchParams(p); if (v) n.set(k, v); else n.delete(k); return n; });
-  const filtered = !!(q || categoryId || country), empty = !!stores.data && !stores.data.items.length && !filtered && !near, here = near ? placeLabel(near, lang) : "";
-  return <>
-    <section className="street" aria-labelledby="street-h">
-      <div className="wrap sky"><h1 id="street-h">{q ? t("market.results", { q }) : near ? t("market.near_stores", { place: here }) : stores.data || stores.error ? t(empty ? "market.first" : "market.lead") : "\u00a0"}</h1>
-        <div className="sort" role="group" aria-label={t("market.sort")}><button aria-pressed={!near} onClick={() => set("near", "")}>{t("market.newest")}</button><button aria-pressed={!!near} onClick={() => (place ? set("near", "1") : setAsking(true))}><Icon name="pin" />{t("market.nearest")}</button></div></div>
-      <Load of={stores}>{(d) => d.items.length ? <ul className="row">{d.items.map((s, i) => <li key={s.id} style={at(i)}><Shopfront store={s} to={`/s/${s.slug}`} place={near && s.location ? distanceText(t, kmBetween(near, s.location)) : countryName(s.country, lang)} /></li>)}
-          {d.nextCursor && <li className="next"><button className="btn" disabled={stores.busy} onClick={() => void stores.more()}>{t("c.more")}</button></li>}</ul>
-        : near ? <p className="wrap none">{t("market.no_near")}</p> : filtered ? <p className="wrap none">{t("market.no_stores")}</p> : <FirstShop />}</Load>
-      <div className="pavement" />
-    </section>
-    <section className="wrap" aria-labelledby="prod-h">
-      <div className="bar"><h2 id="prod-h">{near ? t("market.near_products", { place: here }) : t("market.products")}</h2>
-        <select aria-label={t("market.country")} value={country ?? ""} onChange={(e) => set("country", e.target.value)}><option value="">{t("market.everywhere")}</option>{countries(lang).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}</select></div>
-      {!!cats.data?.items.length && <div className="cats" role="group" aria-label={t("prod.category")}><button aria-pressed={!categoryId} onClick={() => set("category", "")}>{t("market.all")}</button>{cats.data.items.map((c) => <button key={c.id} aria-pressed={categoryId === c.id} onClick={() => set("category", c.id)}>{pick(c.name, lang)}</button>)}</div>}
-      <Load of={items}>{(d) => d.items.length ? <ProductGrid items={d.items} showStore from={near} /> : <div className="empty"><p>{t(near ? "market.no_near" : filtered ? "market.no_results" : "market.no_products")}</p>{filtered && <button className="btn" onClick={() => setSp({})}>{t("market.clear")}</button>}</div>}</Load>
+  const items = usePages(`p${JSON.stringify(f)}`, (cursor) => store.call(E.marketplaceProducts, { query: { ...f, cursor, limit: 24 } }));
+  const deals = useLoad(home ? "deals" : "-", async () => (home ? store.call(E.marketplaceProducts, { query: { sale: "1", stock: "1", limit: 12 } }) : null)), top = useLoad(home ? "top" : "-", async () => (home ? store.call(E.marketplaceProducts, { query: { sort: "rating", stars: 4, limit: 12 } }) : null));
+  const here = near ? placeLabel(near, lang) : "", title = q ? t("market.results", { q }) : cat ? pick(cat.name, lang) : b.sale ? t("home.deals") : near ? t("market.near_products", { place: here }) : t("home.for_you"), empty = home && !near && !!stores.data && !stores.data.items.length;
+  useTitle(q || cat || b.sale ? title : undefined);
+  const row = (d: NonNullable<typeof stores.data>) => <ul className="row">{d.items.map((s, i) => <li key={s.id} style={at(i)}><Shopfront store={s} to={`/s/${s.slug}`} place={near && s.location ? distanceText(t, kmBetween(near, s.location)) : countryName(s.country, lang)} /></li>)}{d.nextCursor && <li className="next"><button className="btn" disabled={stores.busy} onClick={() => void stores.more()}>{t("c.more")}</button></li>}</ul>;
+  const street = <section className="street" aria-labelledby="street-h"><div className="wrap sky"><h1 id="street-h">{near ? t("market.near_stores", { place: here }) : stores.data || stores.error ? t(empty ? "market.first" : "market.lead") : "\u00a0"}</h1></div>
+    <Load of={stores}>{(d) => d.items.length ? row(d) : near ? <p className="wrap none">{t("market.no_near")}</p> : <FirstShop />}</Load><div className="pavement" /></section>;
+  return <div className="market">
+    <div className="hang" aria-hidden="true"><span className="awning" /></div>
+    {!!cats.data?.items.length && <div className="wrap"><CategoryDots items={cats.data.items} current={cat?.parentId ?? categoryId} /></div>}
+    {home && <><RailSection title={t("home.deals")} all="/?sale=1" items={deals.data?.items ?? []} />{street}<RailSection title={t("home.top")} all="/?sort=rating&stars=1" items={top.data?.items ?? []} /></>}
+    {filtered && !!q && !!stores.data?.items.length && <section className="street slim" aria-label={t("search.stores")}>{row(stores.data)}</section>}
+    <section className="wrap sect" aria-labelledby="prod-h">
+      <div className="shead">{home ? <h2 id="prod-h">{title}</h2> : <h1 id="prod-h">{title}</h1>}<select aria-label={t("market.country")} value={country ?? ""} onChange={(e) => set("country", e.target.value)}><option value="">{t("market.everywhere")}</option>{countries(lang).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}</select></div>
+      {!!subs.length && <div className="cats" role="group" aria-label={t("prod.category")}>{subs.map((c) => <button key={c.id} onClick={() => set("category", c.id)}>{pick(c.name, lang)}</button>)}</div>}
+      <BrowseBar market currency="DZD" value={b} onChange={setB} />
+      <Load of={items}>{(d) => d.items.length ? <ProductGrid items={d.items} showStore from={near} /> : <div className="empty"><p>{t(near ? "market.no_near" : cat && !q && !country ? "cats.empty" : filtered ? "market.no_results" : "market.no_products")}</p>{(filtered || near) && <Link className="btn" to="/">{t("market.clear")}</Link>}</div>}</Load>
       <More of={items} />
     </section>
-    {asking && <PlaceDialog close={() => setAsking(false)} done={() => set("near", "1")} />}
-  </>;
+  </div>;
 }
 /** شارع لم يفتح فيه أحد بعد: محلات مغلقة، وواحد مضاء ينتظر صاحبه */
 function FirstShop() {

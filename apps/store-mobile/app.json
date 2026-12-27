@@ -22,6 +22,7 @@
       "expo-image",
       ["expo-localization", { "supportsRTL": true }],
       ["expo-splash-screen", { "image": "./assets/splash-icon.png", "imageWidth": 180, "backgroundColor": "#1b1033" }],
+      ["expo-notifications", { "icon": "./assets/notification-icon.png", "color": "#5b34c4", "defaultChannel": "orders" }],
       ["expo-image-picker", {
         "photosPermission": "يحتاج WHSTO STORE إلى صورك لتضيفها إلى منتجاتك. WHSTO STORE needs your photos so you can add them to your products.",
         "cameraPermission": "يحتاج WHSTO STORE إلى الكاميرا لتصوير منتجاتك. WHSTO STORE needs the camera to photograph your products.",
@@ -35,6 +36,6 @@
       }]
     ],
     "experiments": { "typedRoutes": true },
-    "extra": { "apiUrl": "https://whsto-api-new.onrender.com", "webUrl": "https://store.whsto.com" }
+    "extra": { "apiUrl": "https://whsto-api-new.onrender.com", "webUrl": "https://whsto-store.onrender.com" }
   }
 }

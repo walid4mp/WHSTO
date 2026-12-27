@@ -40,7 +40,7 @@ function View({ s, o, set, reload }: { s: Panel["s"]; o: Order; set(o: Order): v
     {!ask && <ErrorNote error={move.error ?? pay.error} />}
     {write && (next.length > 0 || money) && <div className="acts nexts">{money && <button className="btn main" disabled={pay.busy} onClick={() => void pay.run(money)}>{t(`so.do.${money}`)}</button>}
       {next.map((n, i) => <button key={n} className={`btn ${n === "cancelled" || n === "returned" ? "risk" : i === 0 && !money ? "main" : ""}`} disabled={move.busy} onClick={() => go(n)}>{t(`so.do.${n as Next}`)}</button>)}</div>}
-    <OrderBody o={o} link={(i) => `/sell/${s.id}/products/${i.productId}`} />
+    <OrderBody seller o={o} link={(i) => `/sell/${s.id}/products/${i.productId}`} />
     {ask && <Ask to={ask} busy={move.busy} error={move.error} close={() => { setAsk(undefined); move.setError(undefined); }} go={(x) => void move.run(ask, x)} />}</>;
 }
 function Ask({ to, busy, error, close, go }: { to: Next; busy: boolean; error: unknown; close(): void; go(x: { note?: string; tracking?: { carrier: string; number: string; url: string | null }; restock?: boolean }): void }) {

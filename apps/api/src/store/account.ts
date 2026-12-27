@@ -2,6 +2,7 @@ import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import type { Tx } from "../db/index.js";
 import { conflict } from "../lib/errors.js";
 import { enterRole, enterStore, leaveRole } from "./context.js";
+import { refreshRating } from "./reviews.js";
 import * as T from "./schema.js";
 
 const asUser = (tx: Tx, id: string) => tx.execute(sql`SELECT set_config('store.user_id', ${id}, true), set_config('store.store_id', '', true), set_config('store.platform', '', true)`);
@@ -27,6 +28,10 @@ export async function eraseStoreAccount(tx: Tx, userId: string) {
   // الطلبات تبقى للبائع سجلاً بلا اسم ولا عنوان
   await tx.update(T.orders).set({ address: {}, note: null, searchText: sql`lower(${T.orders.number})` }).where(eq(T.orders.userId, userId));
   await tx.delete(T.chats).where(eq(T.chats.userId, userId)); // ورسائلها معها
+  const said = await tx.delete(T.reviews).where(eq(T.reviews.userId, userId)).returning({ storeId: T.reviews.storeId, productId: T.reviews.productId });
+  for (const r of said) { await enterStore(tx, r.storeId); await refreshRating(tx, r.storeId, r.productId); } // المتوسط بلا رأي من غادر
+  if (said.length) await asUser(tx, userId);
+  await tx.delete(T.pushTokens).where(eq(T.pushTokens.userId, userId));
   await tx.delete(T.cases).where(eq(T.cases.userId, userId));
   await tx.delete(T.notifications).where(eq(T.notifications.userId, userId));
   await tx.delete(T.members).where(and(eq(T.members.userId, userId), ne(T.members.role, "owner")));

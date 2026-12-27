@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { can, type Order, type OrderStatus } from "@whsto/store-api";
 import type { Tx } from "../db/index.js";
 import { notFound } from "../lib/errors.js";
@@ -29,18 +29,24 @@ export async function fullOrder(tx: Tx, id: string, seller = false): Promise<Ord
   const [last] = o.paymentMethod === "online" ? await tx.select({ live: T.payments.live }).from(T.payments).where(eq(T.payments.orderId, id)).orderBy(desc(T.payments.status), desc(T.payments.createdAt)).limit(1) : [];
   const [k] = seller ? await tx.select().from(T.parcels).where(eq(T.parcels.orderId, id)) : [];
   return {
-    testPayment: last?.live === false, parcel: k ? { provider: k.provider, status: k.status, label: k.label, state: k.state, checkedAt: k.checkedAt.toISOString() } : null,
+    guest: o.userId === null, testPayment: last?.live === false, parcel: k ? { provider: k.provider, status: k.status, label: k.label, state: k.state, checkedAt: k.checkedAt.toISOString() } : null,
     ...(await orderHeads(tx, [o]))[0], subtotal: money(o.subtotalMinor, o.currency), shippingPrice: money(o.shippingMinor, o.currency), shipping: { ...o.shipping, kind: o.shipping.kind ?? "home" }, address: addressOf(o), note: o.note, tracking: o.tracking,
     events: events.map((e) => ({ id: e.id, type: e.type, by: e.by, note: e.note, createdAt: e.createdAt.toISOString() })),
   };
 }
+/** صاحب الطلب: حساب، أو بصمة مفتاح من اشترى بلا حساب */
+export type Buyer = { userId: string } | { userId: null; guest: string };
 /** طلب الزبون نفسه، مع تواصل البائع. يدخل سياق المتجر لأن المتجر قد يكون مخفياً عن العموم */
-export async function shopperOrder(tx: Tx, userId: string, id: string) {
-  const [o] = await tx.select({ storeId: O.storeId }).from(O).where(and(eq(O.id, id), eq(O.userId, userId)));
+export const ownedBy = (who: Buyer) => (who.userId === null ? eq(O.guestKey, who.guest) : eq(O.userId, who.userId));
+export async function shopperOrder(tx: Tx, who: Buyer, id: string) {
+  const [o] = await tx.select({ storeId: O.storeId }).from(O).where(and(eq(O.id, id), ownedBy(who)));
   if (!o) throw notFound("order_not_found");
   await enterStore(tx, o.storeId);
   const [s] = await tx.select().from(S).where(eq(S.id, o.storeId));
-  return { order: { ...(await fullOrder(tx, id)), contact: { email: s.contactEmail, phone: s.contactPhone }, slug: s.status === "active" && s.moderation !== "suspended" ? s.slug : null } };
+  // رأيه في المتجر قد يكون كُتب بعد طلب سابق: واحد لكل متجر
+  const ids = who.userId === null ? [] : (await tx.select({ id: L.productId }).from(L).where(eq(L.orderId, id))).map((x) => x.id);
+  const reviews = who.userId === null ? [] : await tx.select().from(T.reviews).where(and(eq(T.reviews.userId, who.userId), eq(T.reviews.storeId, o.storeId), or(isNull(T.reviews.productId), inArray(T.reviews.productId, ids))));
+  return { order: { ...(await fullOrder(tx, id)), reviews: reviews.map((r) => ({ id: r.id, productId: r.productId, rating: r.rating, body: r.body, reply: r.reply })), contact: { email: s.contactEmail, phone: s.contactPhone }, slug: s.status === "active" && s.moderation !== "suspended" ? s.slug : null } };
 }
 
 // ── تغيير الطلب (داخل سياق المتجر) ──
@@ -51,6 +57,10 @@ async function restock(s: Scope, o: OrderRow, reason: "cancel" | "return") {
 export async function move(s: Scope, o: OrderRow, to: OrderStatus, by: "customer" | "seller" | "system", x: { note?: string; tracking?: OrderRow["tracking"]; restock?: boolean } = {}) {
   await s.tx.update(O).set({ status: to, updatedAt: new Date(), ...(x.tracking ? { tracking: x.tracking } : {}) }).where(eq(O.id, o.id));
   await s.tx.insert(T.orderEvents).values({ storeId: o.storeId, orderId: o.id, type: to, by, actorId: s.userId, note: x.note || null });
+  // المبيعات: ما وصل ولم يُرجع
+  const n = to === "delivered" ? 1 : to === "returned" && o.status === "delivered" ? -1 : 0;
+  if (n) await s.tx.update(T.products).set({ sold: sql`greatest(0, ${T.products.sold} + ${n} * (SELECT sum(i.qty)::int FROM store.order_items i WHERE i.order_id = ${o.id} AND i.product_id = "products"."id"))` })
+    .where(inArray(T.products.id, s.tx.select({ id: L.productId }).from(L).where(eq(L.orderId, o.id))));
   if (to === "cancelled") await restock(s, o, "cancel");
   if (to === "returned" && x.restock) await restock(s, o, "return");
 }

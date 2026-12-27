@@ -1,23 +1,26 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { endpoints as E, StoreApiError, type PublicRate, type PublicStore } from "@whsto/store-api";
-import { distanceText, join, kmBetween, mapLink, pick } from "@whsto/store-shared";
+import { BROWSE, browseQuery, distanceText, join, kmBetween, mapLink, pick } from "@whsto/store-shared";
+import { BrowseBar } from "../Browse";
 import { store } from "../lib/api";
 import { useT } from "../lib/i18n";
 import { useDz, usePlace } from "../lib/place";
 import { countryName, useAction, useLoad, usePages } from "../lib/util";
 import { ProductGrid } from "../ProductGrid";
+import { Reviews, Score } from "../Reviews";
 import { Report } from "../Report";
 import { frontStyle } from "../Shopfront";
 import { Icon, Load, More, useTitle, useToast } from "../ui";
 
 export default function StorePage() {
-  const slug = useParams().slug!, nav = useNavigate(), { t } = useT(), [q, setQ] = useState(""), [typed, setTyped] = useState("");
+  const slug = useParams().slug!, nav = useNavigate(), { t } = useT(), [q, setQ] = useState(""), [typed, setTyped] = useState(""), [b, setB] = useState(BROWSE);
   const l = useLoad(slug, () => store.call(E.storeBySlug, { params: { slug } }));
-  const items = usePages(`${slug}|${q}`, (cursor) => store.call(E.storeProducts, { params: { slug }, query: { q: q || undefined, cursor, limit: 24 } }));
+  const { currency: _one, ...f } = browseQuery(b, l.data?.store.currency ?? "DZD"); // متجر واحد = عملة واحدة
+  const items = usePages(JSON.stringify([slug, q, f]), (cursor) => store.call(E.storeProducts, { params: { slug }, query: { ...f, q: q || undefined, cursor, limit: 24 } }));
   const moved = l.data?.movedTo;
   useEffect(() => { if (moved) nav(`/s/${moved}`, { replace: true }); }, [moved]);
-  useEffect(() => { setQ(""); setTyped(""); }, [slug]);
+  useEffect(() => { setQ(""); setTyped(""); setB(BROWSE); }, [slug]);
   useTitle(l.data?.store.name);
   if (l.error instanceof StoreApiError && (l.error.status === 404 || l.error.status === 400)) return <div className="empty"><h1>{t("store.gone")}</h1><Link className="btn" to="/">{t("c.go_market")}</Link></div>;
   return <Load of={l}>{({ store: s, products, delivery }) => <div className={`shop ${s.theme.template}`} style={frontStyle(s)}>
@@ -30,8 +33,10 @@ export default function StorePage() {
         <Profile s={s} products={products} delivery={delivery} />
         <div className="bar"><h2>{t("store.products")}</h2>
           <form role="search" className="find" onSubmit={(e) => { e.preventDefault(); setQ(typed.trim()); }}><input type="search" maxLength={100} aria-label={t("store.search")} placeholder={t("store.search")} value={typed} onChange={(e) => { setTyped(e.target.value); if (!e.target.value) setQ(""); }} /><button aria-label={t("nav.search_go")}><Icon name="search" /></button></form></div>
-        <Load of={items}>{(d) => d.items.length ? <ProductGrid items={d.items} /> : <div className="empty"><p>{t(q ? "market.no_results" : "store.empty")}</p></div>}</Load>
+        <BrowseBar currency={s.currency} value={b} onChange={setB} />
+        <Load of={items}>{(d) => d.items.length ? <ProductGrid items={d.items} /> : <div className="empty"><p>{t(q || b !== BROWSE ? "market.no_results" : "store.empty")}</p>{(q || b !== BROWSE) && <button className="btn" onClick={() => { setQ(""); setTyped(""); setB(BROWSE); }}>{t("market.clear")}</button>}</div>}</Load>
         <More of={items} />
+        <Reviews of={{ slug: s.slug }} />
         <p className="more"><Report label={t("report.store")} storeId={s.id} /></p>
       </div>
     </div>}</Load>;
@@ -55,7 +60,7 @@ function Profile({ s, products, delivery }: { s: PublicStore; products: number; 
       <div className="acts"><Link className="btn main" to={`/chats/${s.id}`}><Icon name="chat" />{t("store.message")}</Link>
         {l?.exact && <a className="btn" href={mapLink(l)} target="_blank" rel="noopener noreferrer"><Icon name="pin" />{t("store.directions")}</a>}
         <button className="btn" onClick={() => void share.run()}><Icon name="share" />{t("store.share")}</button></div></div>
-    <dl><div><dt>{t("store.count")}</dt><dd>{new Intl.NumberFormat(lang === "ar" ? "ar-DZ" : lang).format(products)}</dd></div>
+    <dl>{s.rating.count > 0 && <div><dt>{t("sell.tab.reviews")}</dt><dd><Score value={s.rating.average} count={s.rating.count} /></dd></div>}<div><dt>{t("store.count")}</dt><dd>{new Intl.NumberFormat(lang === "ar" ? "ar-DZ" : lang).format(products)}</dd></div>
       <div><dt>{t("store.since")}</dt><dd>{new Intl.DateTimeFormat(lang === "ar" ? "ar-DZ" : lang, { month: "long", year: "numeric" }).format(new Date(s.createdAt))}</dd></div>
       {l && <div><dt>{t("store.where")}</dt><dd><Where s={s} /></dd></div>}
       <div><dt>{t("store.delivers")}</dt><dd>{delivery.some((r) => !r.countries.length) ? t("ship.everywhere") : names.some(Boolean) ? join(names, lang) : t("store.no_delivery")}</dd></div></dl>

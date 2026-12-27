@@ -3,6 +3,7 @@ import { can, type StorePermission, type StoreRole } from "@whsto/store-api";
 import { db, type Tx } from "../db/index.js";
 import { conflict, forbidden, notFound } from "../lib/errors.js";
 import { emitToUser } from "../lib/realtime.js";
+import { pushToPhone } from "./push.js";
 import * as T from "./schema.js";
 
 /**
@@ -21,11 +22,11 @@ export const enterRole = (tx: Tx) => tx.execute(sql`SELECT set_config('role', ${
 export const leaveRole = (tx: Tx) => tx.execute(sql`SELECT set_config('role', 'none', true)`);
 /** بلا أي سياق: يُثبت أن السياسات تخفي كل شيء */
 export const withoutContext = <R>(fn: (tx: Tx) => Promise<R>) => db.transaction(async (tx) => { await enterRole(tx); return fn(tx); });
-async function run<R>(ctx: { user?: string; platform?: boolean }, fn: (s: Scope) => Promise<R>): Promise<R> {
+async function run<R>(ctx: { user?: string; guest?: string; platform?: boolean }, fn: (s: Scope) => Promise<R>): Promise<R> {
   const after: Array<() => void> = [];
   const r = await db.transaction(async (tx) => {
     await enterRole(tx);
-    await tx.execute(sql`SELECT set_config('store.user_id', ${ctx.user ?? ""}, true), set_config('store.store_id', '', true), set_config('store.platform', ${ctx.platform ? "on" : ""}, true)`);
+    await tx.execute(sql`SELECT set_config('store.user_id', ${ctx.user ?? ""}, true), set_config('store.store_id', '', true), set_config('store.platform', ${ctx.platform ? "on" : ""}, true), set_config('store.guest_key', ${ctx.guest ?? ""}, true)`);
     return fn({ tx, userId: ctx.user ?? null, after });
   });
   for (const f of after) f(); // بعد الحفظ فقط: لا إشعار لحظي لعملية أُلغيت
@@ -33,6 +34,9 @@ async function run<R>(ctx: { user?: string; platform?: boolean }, fn: (s: Scope)
 }
 export const withPublic = <R>(fn: (s: Scope) => Promise<R>) => run({}, fn);
 export const withUser = <R>(user: string, fn: (s: Scope) => Promise<R>) => run({ user }, fn);
+/** زبون بلا حساب: يرى طلبات مفتاحه وحدها. guest بصمة المفتاح لا المفتاح نفسه */
+export const withGuest = <R>(guest: string, fn: (s: Scope) => Promise<R>) => run({ guest }, fn);
+export const asGuest = (tx: Tx, guest: string) => tx.execute(sql`SELECT set_config('store.guest_key', ${guest}, true), set_config('store.store_id', '', true)`);
 export const withPlatform = <R>(user: string, fn: (s: Scope) => Promise<R>) => run({ user, platform: true }, fn);
 
 /** عمل النظام في متجر واحد بلا مستخدم (تأكيد دفعة من المزود) */
@@ -81,7 +85,9 @@ export async function log(s: Scope, storeId: string, action: string, targetId?: 
   // قرارات الإدارة تظهر للبائع دون هوية المشرف (هويته في سجل تدقيق WHSTO)
   await s.tx.insert(T.activity).values({ storeId, actorId: action.startsWith("platform.") ? null : s.userId, action, targetId, meta });
 }
-export async function notifyStoreUser(s: Scope, n: { userId: string; storeId: string; type: string; data?: Record<string, unknown> }) {
-  await s.tx.insert(T.notifications).values({ ...n, data: n.data ?? {} });
-  s.after.push(() => emitToUser(n.userId, "store:notification", { type: n.type, storeId: n.storeId }));
+export async function notifyStoreUser(s: Scope, n: { /** null: زبون بلا حساب، لا أحد يُبلَّغ */ userId: string | null; storeId: string; type: string; data?: Record<string, unknown> }) {
+  const { userId } = n;
+  if (!userId) return;
+  await s.tx.insert(T.notifications).values({ ...n, userId, data: n.data ?? {} });
+  s.after.push(() => { emitToUser(userId, "store:notification", { type: n.type, storeId: n.storeId }); pushToPhone(userId, n); });
 }

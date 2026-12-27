@@ -78,14 +78,14 @@ export function cleanZones(zones: number[]) {
 export const placeNames = (commune: number) => { const c = communeOf(commune); if (!c) throw badRequest("unknown_commune"); return { city: c.ar, region: wilayaOf(c.wilaya)!.ar }; };
 type Point = { lat: number; lng: number };
 export const meters = (at: Point) => sql<number>`round(12742000 * asin(sqrt(least(1, power(sin(radians(${T.stores.lat} - ${at.lat}) / 2), 2) + cos(radians(${at.lat})) * cos(radians(${T.stores.lat})) * power(sin(radians(${T.stores.lng} - ${at.lng}) / 2), 2)))))::int`;
-/** ترقيم بالمسافة: من الأقرب إلى الأبعد */
+/** ترقيم برقم صاعد (مسافة، أو سعر، أو سالب التقييم) ثم المعرّف */
 export function beyond(cursor: string | undefined, dist: SQL, id: AnyPgColumn): SQL | undefined {
   if (!cursor) return undefined;
   const [m, i] = Buffer.from(cursor, "base64url").toString().split("|");
-  if (!/^\d{1,9}$/.test(m) || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(i ?? "")) throw badRequest("invalid_cursor");
-  return sql`(${dist}, ${id}) > (${Number(m)}::int, ${i}::uuid)`;
+  if (!/^-?\d{1,13}$/.test(m) || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(i ?? "")) throw badRequest("invalid_cursor");
+  return sql`(${dist}, ${id}) > (${Number(m)}::bigint, ${i}::uuid)`;
 }
-export function pagedByDistance<R>(rows: Array<{ id: string; m: number }>, limit: number, items: R[]) {
+export function pagedByNumber<R>(rows: Array<{ id: string; m: number }>, limit: number, items: R[]) {
   const last = rows[limit - 1];
   return { items: items.slice(0, limit), nextCursor: rows.length > limit && last ? Buffer.from(`${last.m}|${last.id}`).toString("base64url") : null };
 }
@@ -113,12 +113,13 @@ export async function assertImages(tx: Tx, userId: string, ids: string[], existi
 type StoreRow = typeof T.stores.$inferSelect;
 type PlaceCols = Pick<StoreRow, "commune" | "lat" | "lng" | "pinned" | "placeNote">;
 export const locationOf = (s: PlaceCols) => (s.lat === null || s.lng === null ? null : { commune: s.commune, lat: s.lat, lng: s.lng, exact: s.pinned, note: s.placeNote });
+export const ratingOf = (r: { ratingSum: number; ratingCount: number }) => ({ average: r.ratingCount ? Math.round((r.ratingSum / r.ratingCount) * 10) / 10 : null, count: r.ratingCount });
 type RateRow = typeof T.rates.$inferSelect;
 export const publicRate = (r: RateRow, c: string) => ({ id: r.id, name: r.name, kind: r.kind, countries: r.countries, zones: r.zones, price: money(r.priceMinor, c), freeOver: r.freeOverMinor === null ? null : money(r.freeOverMinor, c), minDays: r.minDays, maxDays: r.maxDays });
 export const activeRates = async (tx: Tx, s: { id: string; currency: string }) => (await tx.select().from(T.rates).where(and(eq(T.rates.storeId, s.id), eq(T.rates.active, true))).orderBy(asc(T.rates.priceMinor), asc(T.rates.createdAt))).map((r) => publicRate(r, s.currency));
 export const publicStore = (s: StoreRow) => ({
   id: s.id, slug: s.slug, name: s.name, description: s.description, country: s.country, currency: s.currency, defaultLocale: s.defaultLocale,
-  logoUrl: imageUrl(s.logoMediaId), coverUrl: imageUrl(s.coverMediaId), theme: s.theme, location: locationOf(s), createdAt: s.createdAt.toISOString(),
+  logoUrl: imageUrl(s.logoMediaId), coverUrl: imageUrl(s.coverMediaId), theme: s.theme, location: locationOf(s), createdAt: s.createdAt.toISOString(), rating: ratingOf(s),
 });
 export const adminStore = (s: StoreRow) => ({
   ...publicStore(s), ownerId: s.ownerId, status: s.status, moderation: s.moderation, moderationReason: s.moderationReason, marketplaceVisible: s.marketplaceVisible,
@@ -150,12 +151,12 @@ export async function merchantProducts(tx: Tx, rows: ProductRow[], currencyOf: s
   }; });
 }
 /** للعموم: لا كمية ولا SKU، بل «متوفر» فقط */
-export async function publicProducts(tx: Tx, rows: Array<{ p: ProductRow; s: { id: string; slug: string; name: string; currency: string } & PlaceCols }>): Promise<PublicProduct[]> {
+export async function publicProducts(tx: Tx, rows: Array<{ p: ProductRow; s: { id: string; slug: string; name: string; currency: string; ratingSum: number; ratingCount: number; theme: typeof T.stores.$inferSelect["theme"] } & PlaceCols }>): Promise<PublicProduct[]> {
   const r = await related(tx, rows.map((x) => x.p));
   const ship = new Set(rows.length ? (await tx.selectDistinct({ id: T.rates.storeId }).from(T.rates).where(and(inArray(T.rates.storeId, [...new Set(rows.map((x) => x.s.id))]), eq(T.rates.active, true)))).map((x) => x.id) : []);
   return rows.map(({ p, s }) => ({
-    id: p.id, title: p.title, description: p.description, categoryId: p.categoryId, type: p.productType, images: images(r.media, p.id), createdAt: p.createdAt.toISOString(),
-    store: { id: s.id, slug: s.slug, name: s.name, acceptsOrders: ship.has(s.id), location: locationOf(s) },
+    id: p.id, title: p.title, description: p.description, categoryId: p.categoryId, type: p.productType, images: images(r.media, p.id), createdAt: p.createdAt.toISOString(), rating: ratingOf(p), sold: p.sold,
+    store: { id: s.id, slug: s.slug, name: s.name, accent: s.theme.accent ?? null, acceptsOrders: ship.has(s.id), location: locationOf(s), rating: ratingOf(s) },
     variants: r.variants.filter((v) => v.productId === p.id && v.active).map((v) => ({
       id: v.id, options: v.options, price: money(v.priceMinor, s.currency), compareAt: v.compareAtMinor === null ? null : money(v.compareAtMinor, s.currency), inStock: !v.trackStock || v.stock > 0,
     })),

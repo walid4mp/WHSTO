@@ -1,6 +1,6 @@
 /** قسم WHSTO STORE في لوحة الإدارة: طلبات السوق، المتاجر، المنتجات، التصنيفات، الإعدادات */
 import { useEffect, useState } from "react";
-import { endpoints as E, formatMoney, STORE_PREFIX, ORDER_STATUSES, type AdminProduct, type AdminStore, type CallArgs, type Category, type Endpoint, type Result, type StoreCase, type StoreSettings } from "@whsto/store-api";
+import { endpoints as E, formatMoney, STORE_PREFIX, ORDER_STATUSES, type AdminProduct, type AdminReview, type AdminStore, type CallArgs, type Category, type Endpoint, type Result, type StoreCase, type StoreSettings } from "@whsto/store-api";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { errorText } from "../../lib/errors";
@@ -51,12 +51,12 @@ function Filter({ label, value, onChange, group, values }: { label: string; valu
   return <select className="input" style={{ width: "auto" }} aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}><option value="">{label}: {t("common.all")}</option>{values.map((v) => <option key={v} value={v}>{t(`storeAdmin.${group}.${v}`)}</option>)}</select>;
 }
 
-type Tab = "requests" | "cases" | "stores" | "products" | "orders" | "categories" | "settings";
+type Tab = "requests" | "cases" | "stores" | "products" | "reviews" | "orders" | "categories" | "settings";
 export default function StoreAdmin({ can }: { can: Can }) {
   const { t } = useI18n();
   const [tab, setTab] = useState<Tab>("requests");
   const n = useAsync(() => call(E.adminOverview, {}), [tab]).data, waits: Partial<Record<Tab, number>> = { requests: n?.pendingStores, cases: n?.openCases };
-  const tabs = (["requests", "cases", "stores", "products", "orders", "categories", "settings"] as const).filter((k) => (k !== "cases" || can("store.moderate")) && (k !== "categories" || can("store.categories")) && (k !== "settings" || can("store.settings")));
+  const tabs = (["requests", "cases", "stores", "products", "reviews", "orders", "categories", "settings"] as const).filter((k) => (k !== "cases" || can("store.moderate")) && (k !== "categories" || can("store.categories")) && (k !== "settings" || can("store.settings")));
   return (
     <>
       <Head title={t("admin.store")} />
@@ -66,6 +66,7 @@ export default function StoreAdmin({ can }: { can: Can }) {
       {tab === "cases" && <Cases can={can} />}
       {tab === "orders" && <Orders />}
       {tab === "products" && <Products can={can} />}
+      {tab === "reviews" && <Reviews can={can} />}
       {tab === "categories" && <Categories />}
       {tab === "settings" && <Settings />}
     </>
@@ -221,6 +222,27 @@ function ProductList({ can, storeId, q, status, moderation, showStore }: { can: 
         {can("store.moderate") && x.store.ownerId !== user?.id && <button className="btn btn-ghost btn-sm" disabled={busy} aria-label={`${t(`storeAdmin.do.product_${x.moderation === "ok" ? "removed" : "ok"}`)}: ${loc(x.title)}`} onClick={() => decide(x)}>{t(x.moderation === "ok" ? "storeAdmin.remove" : "storeAdmin.restore")}</button>}
       </li>)}</ul>
     )}</Async>
+    <More p={p} />{el}
+  </>;
+}
+
+/** إخفاء تقييم مسيء أو كاذب، بسبب يُحفظ ويصل صاحبه */
+function Reviews({ can }: { can: Can }) {
+  const { t, locale } = useI18n(), loc = useLocalized(), toast = useToast(), { user } = useAuth(), { ask, el } = useReason(), [only, setOnly] = useState(false), [busy, setBusy] = useState(false);
+  const p = usePages((cursor) => call(E.adminReviews, { query: { cursor, hidden: only ? "1" : undefined } }), [only]);
+  const decide = async (r: AdminReview) => {
+    const reason = await ask(t(`storeAdmin.do.review_${r.hidden ? "show" : "hide"}`), { min: REASON_MIN, max: 500, hint: t("storeAdmin.reasonHint") }); if (!reason) return;
+    setBusy(true);
+    try { await call(E.adminHideReview, { params: { id: r.id }, body: { hidden: !r.hidden, reason } }); toast(t("common.saved")); } catch (e) { toast(errorText(e, t)); } finally { setBusy(false); p.reload(); }
+  };
+  return <>
+    <p className="small muted" style={{ marginBottom: 16 }}>{t("storeAdmin.reviewsHint")}</p>
+    <div className="row wrap" style={{ marginBottom: 16 }}><select className="input" style={{ width: "auto" }} aria-label={t("common.status")} value={only ? "1" : ""} onChange={(e) => setOnly(!!e.target.value)}><option value="">{t("common.all")}</option><option value="1">{t("storeAdmin.rvHidden")}</option></select></div>
+    <Async s={p.s}>{() => p.items.length === 0 ? <Empty icon="store" title={t("storeAdmin.noReviews")} /> : <ul className="plain store-cases">{p.items.map((r) => <li key={r.id} className="stack-1">
+      <div className="row wrap"><b>{fmtNum(r.rating, locale)}/{fmtNum(5, locale)}</b><span className={`badge ${r.hidden ? "badge-danger" : "badge-success"}`}>{t(r.hidden ? "storeAdmin.rvHidden" : "storeAdmin.rvShown")}</span><span className="xs faint">{fmtDate(r.createdAt, locale)}</span></div>
+      {r.body && <p className="small" dir="auto" style={{ whiteSpace: "pre-line" }}>{r.body}</p>}{r.reply && <p className="small"><b>{t("storeAdmin.reply")}:</b> <span dir="auto">{r.reply}</span></p>}{r.hiddenReason && <p className="small"><b>{t("common.reason")}:</b> <span dir="auto">{r.hiddenReason}</span></p>}
+      <p className="xs muted">{r.product ? loc(r.product.title) : t("storeAdmin.ofStore")}, {r.store.name}. {t("storeAdmin.from_user")}: {r.user.displayName} <bdi dir="ltr">@{r.user.username}</bdi></p>
+      {can("store.moderate") && (r.store.ownerId === user?.id || r.user.id === user?.id ? <span className="xs muted">{t("storeAdmin.ownStore")}</span> : <div><button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => decide(r)}>{t(`storeAdmin.do.review_${r.hidden ? "show" : "hide"}`)}</button></div>)}</li>)}</ul>}</Async>
     <More p={p} />{el}
   </>;
 }
