@@ -6,6 +6,7 @@ import { endpoints as E, formatMoney, ratesFor, type PublicProduct, type PublicR
 import { accentOf, days, isGone, join, offOf, pick, placeLabel, short } from "@whsto/store-shared";
 import { ProductRail } from "../../components/feed";
 import { PlaceButton } from "../../components/places";
+import { PostToWhsto } from "../../components/social";
 import { Reviews } from "../../components/reviews";
 import { Badge, Qty, Report } from "../../components/shop";
 import { Btn, Card, Corner, Empty, ErrorNote, H, Icon, IconBtn, Img, LinkTxt, Load, Note, Row, Score, Screen, Section, Sum, Tag, Txt } from "../../components/ui";
@@ -61,6 +62,7 @@ function View_({ p, delivery, reload }: { p: PublicProduct; delivery: PublicRate
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}><Txt w={700}>{t("prod.stock")}</Txt><Qty value={qty} label={t("prod.stock")} onChange={setQty} /></View></Card>
       {!p.store.acceptsOrders ? <Note>{t("product.no_orders")}</Note> : <Reach rates={delivery} />}
       <Card><Pressable accessibilityRole="link" accessibilityLabel={p.store.name} onPress={shop} style={{ flexDirection: "row", alignItems: "center", gap: 12 }}><Badge name={p.store.name} accent={accentOf({ slug: p.store.slug, theme: { accent: p.store.accent ?? undefined } })} size={46} /><View style={{ flex: 1 }}><Txt w={700}>{p.store.name}</Txt><Score value={p.store.rating.average} count={p.store.rating.count} /></View><Txt size={14} w={500} color={c.main}>{t("product.visit")}</Txt><Icon name="next" flip={rtl} size={16} color={c.main} /></Pressable></Card>
+      {me && <PostToWhsto id={p.id} title={title} />}
       {!!about && <Card><H size={18}>{t("product.about")}</H><Txt>{about}</Txt></Card>}
       <Reviews of={{ product: p.id }} /></View>
     <Similar p={p} /><View style={{ paddingHorizontal: PAD }}><Report label={t("report.product")} storeId={p.store.id} productId={p.id} /></View></Screen>;

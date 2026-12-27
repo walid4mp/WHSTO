@@ -1,5 +1,6 @@
 import { memo, useEffect, useState } from "react";
 import { PostLinkButton } from "./PostLink";
+import { WithProduct } from "./Shop";
 import { GiftPicker } from "./Gifts";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type LayoutChangeEvent, type StyleProp, type TextStyle } from "react-native";
 import { Image } from "expo-image";
@@ -384,7 +385,7 @@ function PostBody({ post: initial, onRemoved, onAuthorHidden, showPinned, onRepo
         {user && <Action icon="more" label={t("postMenu.options")} onPress={menu.openMenu} />}
       </Row>
       {post.headline && <Txt variant="bold">{post.headline}</Txt>}
-      {post.body ? <BodyText text={post.body} /> : null}
+      {post.body ? <WithProduct text={post.body}>{(text) => <BodyText text={text} />}</WithProduct> : null}
       {post.poll && <Poll post={post} onChange={setPost} />}
       <Media media={post.media} onDoubleTap={post.counts && user ? likeFromMedia : undefined} />
       <PostLinkButton link={post.link} />

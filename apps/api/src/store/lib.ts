@@ -123,7 +123,7 @@ export const publicStore = (s: StoreRow) => ({
 });
 export const adminStore = (s: StoreRow) => ({
   ...publicStore(s), ownerId: s.ownerId, status: s.status, moderation: s.moderation, moderationReason: s.moderationReason, marketplaceVisible: s.marketplaceVisible,
-  marketplaceStatus: s.marketplaceStatus, contactEmail: s.contactEmail, contactPhone: s.contactPhone, updatedAt: s.updatedAt.toISOString(), planLocked: s.planLocked, planUntil: s.planUntil?.toISOString() ?? null,
+  marketplaceStatus: s.marketplaceStatus, showOnProfile: s.showOnProfile, contactEmail: s.contactEmail, contactPhone: s.contactPhone, updatedAt: s.updatedAt.toISOString(), planLocked: s.planLocked, planUntil: s.planUntil?.toISOString() ?? null,
 });
 export const merchantStore = (s: StoreRow, role: StoreRole) => ({ ...adminStore(s), role, permissions: [...ROLE_PERMISSIONS[role]] });
 

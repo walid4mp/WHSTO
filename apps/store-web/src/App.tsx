@@ -6,6 +6,7 @@ import { useAuth } from "./lib/auth";
 import { useCart } from "./lib/cart";
 import { LANGS, useT, type Lang } from "./lib/i18n";
 import { PlaceButton } from "./Places";
+import { Handoff } from "./Social";
 import { Icon, useTitle, useToast } from "./ui";
 import Market from "./pages/Market";
 import StorePage from "./pages/StorePage";
@@ -67,7 +68,7 @@ function Shell() {
   const { t } = useT(), { pathname } = useLocation(), { me } = useAuth();
   useEffect(() => { window.scrollTo(0, 0); }, [pathname]);
   return <>
-    <a className="skip" href="#main">{t("nav.skip")}</a><Header />
+    <a className="skip" href="#main">{t("nav.skip")}</a><Header /><Handoff />
     {me && !me.emailVerified && !me.phoneVerified && pathname !== "/verify" && <p className="strip">{t("auth.unverified")} <Link to="/verify">{t("auth.verify")}</Link></p>}
     <main id="main" tabIndex={-1}><Suspense fallback={<div className="loading" />}><Outlet /></Suspense></main>
     <footer><Language /><a href="https://www.whsto.com">{t("nav.whsto")}</a><a href="https://www.whsto.com/WHSTO.SOCIAL/p/terms">{t("auth.read_terms")}</a><Link to="/sell/new">{t("market.open_store")}</Link><small>{t("place.osm")}</small></footer>

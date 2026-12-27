@@ -5,6 +5,7 @@ import { ActivityIndicator, Pressable, View } from "react-native";
 import { can, endpoints as E, type MerchantProduct, type MerchantStore } from "@whsto/store-api";
 import { blankDraft, blankVariant, fromProduct, isGone, LANGS, pick, saveProduct, type Draft, type DraftVariant, type Lang } from "@whsto/store-shared";
 import { Appeal, StockSheet } from "../../../../components/sell";
+import { PostToWhsto } from "../../../../components/social";
 import { Gate, Unverified } from "../../../../components/shop";
 import { Btn, Check, Empty, ErrorNote, Field, H, Img, LinkTxt, Load, Note, Row, Screen, Select, Tag, Txt, useToast } from "../../../../components/ui";
 import { store, uploadImage } from "../../../../lib/api";
@@ -37,7 +38,7 @@ function Editor({ s, initial }: { s: MerchantStore; initial: MerchantProduct | n
   });
   const busy = save.busy || add.busy, stockV = d.variants.find((v) => v.id && v.id === stockOf), rtl = tab === "ar", dir = { style: { textAlign: rtl ? "right" : "left", writingDirection: rtl ? "rtl" : "ltr" } as const };
   return <Screen title={t(server ? "prod.edit" : "prod.new")} foot={writable && <><ErrorNote error={save.error} /><Btn kind="main" title={t(server ? "c.save" : "prod.publish")} busy={save.busy} disabled={add.busy} onPress={() => void save.run(server ? undefined : "active")} />{!server && <Btn title={t("prod.save_draft")} disabled={busy} onPress={() => void save.run("draft")} />}</>}>
-    <Unverified />{server && <Row><Tag tone={live ? "good" : "plain"}>{t(`prod.status.${server.status}`)}</Tag>{live && s.status === "active" && server.moderation === "ok" && !locked && <LinkTxt onPress={() => router.push(`/p/${server.id}`)}>{t("prod.view")}</LinkTxt>}</Row>}
+    <Unverified />{server && <Row><Tag tone={live ? "good" : "plain"}>{t(`prod.status.${server.status}`)}</Tag>{live && s.status === "active" && server.moderation === "ok" && !locked && <><LinkTxt onPress={() => router.push(`/p/${server.id}`)}>{t("prod.view")}</LinkTxt><PostToWhsto id={server.id} title={pick(server.title, lang, s.defaultLocale)} /></>}</Row>}
     {server?.moderation === "removed" && <Note bad><Txt color={c.bad}>{t("prod.removed", { reason: server.moderationReason ?? "" })}</Txt>{can(s.role, "store.update") && <Appeal storeId={s.id} productId={server.id} />}</Note>}{live && s.status !== "active" && <Note>{t("prod.store_unpublished")}</Note>}
 
     <View style={{ gap: 10 }}><H size={18}>{t("prod.images")}</H>{d.images.length > 1 && <Txt size={14} dim>{t("prod.images_hint")}</Txt>}<Row style={{ alignItems: "flex-start" }}>{d.images.map((im, i) => <View key={im.mediaId} style={{ width: 96 }}><Img url={im.url} size={96} label={t("product.image", { n: i + 1 })} />{writable && <>{i > 0 && <LinkTxt onPress={() => patch({ images: [im, ...d.images.filter((x) => x !== im)] })}>{t("prod.move_first")}</LinkTxt>}<LinkTxt onPress={() => patch({ images: d.images.filter((x) => x !== im) })}>{t("c.remove")}</LinkTxt></>}</View>)}{add.busy && <View style={{ width: 96, height: 120, justifyContent: "center" }}><ActivityIndicator color={c.main} accessibilityLabel={t("sell.uploading")} /></View>}</Row>

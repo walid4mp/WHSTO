@@ -13,7 +13,7 @@ import { locOf, ShopPlace } from "./ShopPlace";
 
 export default function Settings({ s, set, locked, lang }: Panel) {
   const { t } = useT(), toast = useToast(), [tab, setTab] = useState<Lang>(s.defaultLocale), [closing, setClosing] = useState(false), [uploading, setUploading] = useState(false);
-  const pub = { name: s.name, slug: s.slug, country: s.country, currency: s.currency, defaultLocale: s.defaultLocale, description: s.description, theme: s.theme, contactEmail: s.contactEmail, contactPhone: s.contactPhone, marketplaceVisible: s.marketplaceVisible };
+  const pub = { name: s.name, slug: s.slug, country: s.country, currency: s.currency, defaultLocale: s.defaultLocale, description: s.description, theme: s.theme, contactEmail: s.contactEmail, contactPhone: s.contactPhone, marketplaceVisible: s.marketplaceVisible, showOnProfile: s.showOnProfile };
   const [f, setF] = useState(pub), up = (x: Partial<typeof f>) => setF((p) => ({ ...p, ...x }));
   const [logo, setLogo] = useState<Image | null>(), [cover, setCover] = useState<Image | null>();
   const [loc, setLoc] = useState(locOf(s.location)), moved = JSON.stringify(loc) !== JSON.stringify(locOf(s.location));
@@ -39,6 +39,7 @@ export default function Settings({ s, set, locked, lang }: Panel) {
     <div className="two"><Input label={t("sell.contact_email")} hint={t("sell.contact_hint")} optional type="email" dir="ltr" value={f.contactEmail ?? ""} onText={(contactEmail) => up({ contactEmail })} />
       <Input label={t("sell.contact_phone")} hint={t("sell.contact_hint")} optional type="tel" dir="ltr" maxLength={24} value={f.contactPhone ?? ""} onText={(contactPhone) => up({ contactPhone })} /></div>
     <Check label={t("sell.market_toggle")} hint={s.marketplaceVisible && s.marketplaceStatus !== "none" ? t(`sell.market.${s.marketplaceStatus}`) : t("sell.market_hint")} checked={f.marketplaceVisible} onChange={(marketplaceVisible) => up({ marketplaceVisible })} />
+    <Check label={t("sell.profile_toggle")} hint={t("sell.profile_hint")} checked={f.showOnProfile} onChange={(showOnProfile) => up({ showOnProfile })} />
     </fieldset><ErrorNote error={go.error} />{!locked && <div className="savebar"><Submit busy={go.busy || uploading}>{t("c.save")}</Submit></div>}
     {!locked && can(s.role, "store.close") && <button type="button" className="btn risk" onClick={() => setClosing(true)}>{t("sell.close")}</button>}
   </form><aside><Shopfront store={{ slug: s.slug, name: f.name, theme: f.theme, logoUrl, coverUrl }} place={countryName(f.country, lang)} /></aside>

@@ -213,6 +213,7 @@ describe("باقات البائعين", () => {
     const x = await shop(); await setUntil(x.s.id, Date.now() - 1000); await sweepPlans(); expect(await visible(x)).toBe(false);
     await settings({ subscriptions: false }); expect(await visible(x)).toBe(true);
     await x.o.c.call(E.createCoupon, { params: x.params, body: { code: "BACK10", percent: 10 } });
+    expect(await migrateDown(true)).toBe("0008_social_link");
     await expect(migrateDown(true)).rejects.toThrow(/plan requests exist/);
     await db.execute(sql`SELECT 1`);
   });

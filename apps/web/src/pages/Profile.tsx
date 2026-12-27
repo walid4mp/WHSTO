@@ -20,6 +20,7 @@ import { AnimatedAvatar, ProfileBackground, type ProfileBg } from "../components
 import { ProfileDecorEditor } from "../components/ProfileDecorEditor";
 import GiftPicker from "../components/Gifts";
 import { PlanBadge } from "../components/PlanBadge";
+import { ProfileShops } from "../components/Shop";
 
 type P = Record<string, any>;
 
@@ -165,6 +166,7 @@ export default function Profile() {
           {p.bio && <p dir="auto" style={{ whiteSpace: "pre-wrap" }}>{p.bio}</p>}
           {p.location && <div className="small muted row" data-testid="profile-location" style={{ gap: 4 }}>📍 <span dir="auto">{p.location}</span></div>}
           {p.website && <a href={p.website} target="_blank" rel="noopener noreferrer nofollow" style={{ color: "var(--link)" }} className="small">{p.website.replace(/^https?:\/\//, "")}</a>}
+          <ProfileShops userId={p.id} />
           {p.relationship && <div className="small muted" style={{ marginTop: 8 }}>♥ <Link to={`/u/${p.relationship.partner.username}`}>@{p.relationship.partner.username}</Link></div>}
           <div className="row-2 appear" style={{ marginTop: 16, ...stagger(3) }}>
             <span><b>{fmtNum(p.postCount, locale)}</b> <span className="muted small">{t("profile.posts")}</span></span>

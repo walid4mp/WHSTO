@@ -415,6 +415,7 @@ describe("الهجرات", () => {
     const before = await snap();
     await expect(migrateDown()).rejects.toThrow(/--with-data/);
     expect(await pendingMigrations()).toEqual([]);
+    expect(await migrateDown(true)).toBe("0008_social_link");
     expect(await migrateDown(true)).toBe("0007_plans_reminders");
     expect(await migrateDown(true)).toBe("0006_coupons_favorites");
     expect(await migrateDown(true)).toBe("0005_market");
@@ -423,14 +424,14 @@ describe("الهجرات", () => {
     expect(await migrateDown(true)).toBe("0002_orders");
     // التراجع عن الطلبات وحدها يُبقي المتاجر وعزلها
     expect((await pool.query("SELECT to_regclass('store.orders') o, (SELECT relforcerowsecurity FROM pg_class WHERE oid = 'store.stores'::regclass) f")).rows[0]).toEqual({ o: null, f: true });
-    expect(await pendingMigrations()).toEqual(["0002_orders", "0003_places_chat", "0004_payments_carriers", "0005_market", "0006_coupons_favorites", "0007_plans_reminders"]);
+    expect(await pendingMigrations()).toEqual(["0002_orders", "0003_places_chat", "0004_payments_carriers", "0005_market", "0006_coupons_favorites", "0007_plans_reminders", "0008_social_link"]);
     expect(await migrateDown(true)).toBe("0001_foundation");
     expect((await pool.query("SELECT to_regnamespace('store') s, to_regclass('public.__store_migrations') t")).rows[0]).toEqual({ s: null, t: null });
     expect(await snap()).toEqual(before);
-    expect(await pendingMigrations()).toEqual(["0001_foundation", "0002_orders", "0003_places_chat", "0004_payments_carriers", "0005_market", "0006_coupons_favorites", "0007_plans_reminders"]);
-    expect(await migrateUp()).toEqual(["0001_foundation", "0002_orders", "0003_places_chat", "0004_payments_carriers", "0005_market", "0006_coupons_favorites", "0007_plans_reminders"]);
+    expect(await pendingMigrations()).toEqual(["0001_foundation", "0002_orders", "0003_places_chat", "0004_payments_carriers", "0005_market", "0006_coupons_favorites", "0007_plans_reminders", "0008_social_link"]);
+    expect(await migrateUp()).toEqual(["0001_foundation", "0002_orders", "0003_places_chat", "0004_payments_carriers", "0005_market", "0006_coupons_favorites", "0007_plans_reminders", "0008_social_link"]);
     expect(await migrateUp()).toEqual([]);
-    expect([await migrateDown(), await migrateDown(), await migrateDown(), await migrateDown(), await migrateDown(), await migrateDown(), await migrateDown()]).toEqual(["0007_plans_reminders", "0006_coupons_favorites", "0005_market", "0004_payments_carriers", "0003_places_chat", "0002_orders", "0001_foundation"]); // فارغ: مسموح
+    expect([await migrateDown(), await migrateDown(), await migrateDown(), await migrateDown(), await migrateDown(), await migrateDown(), await migrateDown(), await migrateDown()]).toEqual(["0008_social_link", "0007_plans_reminders", "0006_coupons_favorites", "0005_market", "0004_payments_carriers", "0003_places_chat", "0002_orders", "0001_foundation"]); // فارغ: مسموح
     await db.execute(sql`SELECT 1`);
   });
 });

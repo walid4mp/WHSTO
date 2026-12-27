@@ -5,6 +5,7 @@ import { notFound } from "../../lib/errors.js";
 import type { Tx } from "../../db/index.js";
 import { withPublic } from "../context.js";
 import { activeRates, before, beyond, getSettings, imageUrl, matches, meters, paged, pagedByNumber, publicProducts, publicStore, route } from "../lib.js";
+import { config } from "../../config.js";
 import * as T from "../schema.js";
 
 const P = T.products, S = T.stores;
@@ -39,7 +40,7 @@ async function listProducts(tx: Tx, scope: SQL | undefined, q: Filters) {
 
 export default async function publicRoutes(app: FastifyInstance) {
   route(app, E.config, async () => withPublic(async ({ tx }) => ({
-    openRegistration: (await getSettings(tx)).openRegistration, themes: [...THEMES], roles: Object.fromEntries(Object.entries(ROLE_PERMISSIONS).map(([k, v]) => [k, [...v]])),
+    webUrl: config.STORE_WEB_URL.replace(/\/$/, ""), openRegistration: (await getSettings(tx)).openRegistration, themes: [...THEMES], roles: Object.fromEntries(Object.entries(ROLE_PERMISSIONS).map(([k, v]) => [k, [...v]])),
   })));
   route(app, E.categories, async () => withPublic(async ({ tx }) => {
     const items = await tx.select().from(T.categories).where(eq(T.categories.active, true)).orderBy(asc(T.categories.sort), asc(T.categories.slug));

@@ -15,6 +15,7 @@ import connectRoutes from "./routes/connect.js";
 import { sweepPayments } from "./payments.js";
 import { sweepReminders } from "./notify.js";
 import { sweepPlans } from "./plans.js";
+import linkRoutes from "./routes/link.js";
 import planRoutes from "./routes/plans.js";
 import { config } from "../config.js";
 import reviewRoutes from "./routes/reviews.js";
@@ -33,7 +34,7 @@ export async function storeModule(app: FastifyInstance) {
   if (bypass !== false) { app.log.error("store: disabled — database role bypasses row level security"); return; }
 
   onAccountDelete("store", checkStoreAccount);
-  for (const r of [publicRoutes, previewRoutes, shopperRoutes, merchantRoutes, catalogRoutes, orderRoutes, chatRoutes, connectRoutes, reviewRoutes, couponRoutes, planRoutes, adminRoutes]) await app.register(r);
+  for (const r of [publicRoutes, previewRoutes, shopperRoutes, merchantRoutes, catalogRoutes, orderRoutes, chatRoutes, connectRoutes, reviewRoutes, couponRoutes, planRoutes, linkRoutes, adminRoutes]) await app.register(r);
   if (config.NODE_ENV === "test") return;
   // دورة واحدة في كل خادم. تكرارها بين الخوادم آمن: كل تغيير تحت قفل الطلب
   let busy = false, reminded = 0;

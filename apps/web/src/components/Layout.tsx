@@ -13,6 +13,7 @@ import { FxProvider } from "./motion";
 import { loadCustomTones, loadTonePrefs, playMessageTone, playNotificationTone, type MessageTone } from "../lib/tones";
 import { TrialPrompt } from "./Plans";
 import { AvatarOpenHost } from "./stories/AvatarOpenHost";
+import { ShopNav } from "./Shop";
 import { pub } from "../lib/base";
 
 export function Brand() {
@@ -79,6 +80,7 @@ export default function Layout() {
       <aside className="sidenav" aria-label="main">
         <Brand />
         <nav style={{ display: "grid", gap: 2, overflowY: "auto" }}>
+          <ShopNav className="navlink" />
           {links.map(([to, icon, label, count]) => (
             <NavLink key={to} to={to} className={({ isActive }) => `navlink ${isActive ? "active" : ""}`} onClick={() => { tabPressed(to); if (to === "/notifications") setUnread((u) => ({ ...u, notif: 0 })); }}>
               <Icon name={icon} /> <span>{label}</span>{count ? <span className="count">{count > 99 ? "99+" : count}</span> : null}
@@ -113,6 +115,7 @@ export default function Layout() {
             <div className="more-sheet" role="dialog" aria-label={t("common.more")} onClick={(e) => e.stopPropagation()} data-testid="more-sheet">
               {user && <Link to={`/u/${user.username}`} className="more-profile" onClick={() => setMore(false)}><Avatar src={user.avatarUrl} name={user.displayName} size={40} /><span className="stack-0"><b className="ellipsis">{user.displayName}</b><span className="small faint">{t("nav.profile")}</span></span></Link>}
               <div className="more-grid">
+                <ShopNav className="more-item" onOpen={() => setMore(false)} />
                 {links.filter(([to]) => !["/home", "/explore", "/reels", "/messages"].includes(to)).map(([to, icon, label, count]) => (
                   <NavLink key={to} to={to} className={({ isActive }) => `more-item ${isActive ? "active" : ""}`} onClick={() => { setMore(false); if (to === "/notifications") setUnread((u) => ({ ...u, notif: 0 })); }}>
                     <Icon name={icon} /><span>{label}</span>{count ? <span className="count">{count > 99 ? "99+" : count}</span> : null}

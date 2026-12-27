@@ -87,7 +87,7 @@ export type PublicStore = z.infer<typeof zPublicStore>;
 export const zMerchantStore = zPublicStore.extend({
   status: z.enum(["draft", "active", "paused", "closed"]),
   moderation: z.enum(["ok", "restricted", "suspended"]), moderationReason: z.string().nullable(),
-  marketplaceVisible: z.boolean(), marketplaceStatus: z.enum(["none", "pending", "approved", "rejected"]),
+  marketplaceVisible: z.boolean(), marketplaceStatus: z.enum(["none", "pending", "approved", "rejected"]), /** زر المتجر في ملف صاحبه على WHSTO SOCIAL */ showOnProfile: z.boolean(),
   contactEmail: z.string().nullable(), contactPhone: z.string().nullable(), updatedAt: zDate, /** انتهى الاشتراك: مختفٍ عن الزبائن حتى يجدده البائع */ planLocked: z.boolean(), planUntil: zDate.nullable(),
   role: z.enum(STORE_ROLES), permissions: z.array(z.enum(STORE_PERMISSIONS)),
 });
@@ -311,10 +311,10 @@ const storeFields = {
 };
 export const zCreateStore = z.object({
   slug: zSlug, name: storeFields.name, country: zCountry, currency: zCurrency, description: storeFields.description.default({}),
-  defaultLocale: z.enum(LOCALES).default("ar"), theme: zTheme.default({ template: "classic" }), marketplaceVisible: z.boolean().default(false),
+  defaultLocale: z.enum(LOCALES).default("ar"), theme: zTheme.default({ template: "classic" }), marketplaceVisible: z.boolean().default(false), showOnProfile: z.boolean().default(true),
 }).strict();
 export const zUpdateStore = z.object({
-  ...storeFields, slug: zSlug, currency: zCurrency, logoMediaId: zId.nullable(), coverMediaId: zId.nullable(), marketplaceVisible: z.boolean(),
+  ...storeFields, slug: zSlug, currency: zCurrency, logoMediaId: zId.nullable(), coverMediaId: zId.nullable(), marketplaceVisible: z.boolean(), showOnProfile: z.boolean(),
   /** موقع المحل. بلا إحداثيات: مركز البلدية. null يحذفه */
   location: z.object({ commune: zCommune.nullable().default(null), lat: z.number().min(-90).max(90).nullable().default(null), lng: z.number().min(-180).max(180).nullable().default(null), note: text(200).nullable().default(null) }).strict()
     .refine((l) => (l.lat === null) === (l.lng === null) && (l.commune !== null || l.lat !== null), "location_incomplete").nullable(),
@@ -403,7 +403,12 @@ const zDetails = z.string().trim().min(10).max(1000).regex(NO_NUL);
 export const STORE_PREFIX = "/v1/store";
 export const endpoints = {
   // عام
-  config: ep({ method: "GET", path: "/config", access: "public", response: z.object({ openRegistration: z.boolean(), themes: z.array(z.string()), roles: z.record(z.string(), z.array(z.string())) }) }),
+  config: ep({ method: "GET", path: "/config", access: "public", response: z.object({ /** عنوان موقع المتجر */ webUrl: z.string(), openRegistration: z.boolean(), themes: z.array(z.string()), roles: z.record(z.string(), z.array(z.string())) }) }),
+  /** متاجر المستخدم كما تظهر في ملفه على WHSTO SOCIAL */
+  ownerStores: ep({ method: "GET", path: "/owners/:userId/stores", access: "public", params: z.object({ userId: zId }), response: z.object({ items: z.array(z.object({ id: zId, slug: z.string(), name: z.string(), logoUrl: z.string().nullable() })) }) }),
+  /** الانتقال من WHSTO SOCIAL إلى المتجر بالحساب نفسه: رمز لمرة واحدة، ثم فتحه بعد أن يؤكد الزائر أنه صاحبه */
+  handoff: ep({ method: "POST", path: "/me/handoff", access: "user", response: z.object({ code: z.string() }) }),
+  openHandoff: ep({ method: "POST", path: "/handoff", access: "public", body: z.object({ code: z.string().min(20).max(1000), confirm: z.boolean().default(false) }).strict(), response: z.object({ user: z.object({ id: zId, username: z.string(), displayName: z.string() }), session: z.object({ accessToken: z.string(), refreshToken: z.string() }).nullable() }) }),
   categories: ep({ method: "GET", path: "/categories", access: "public", response: z.object({ items: z.array(zPublicCategory) }) }),
   storeBySlug: ep({ method: "GET", path: "/stores/:slug", access: "public", params: z.object({ slug: z.string().toLowerCase().max(48) }), response: z.object({ store: zPublicStore, /** الرابط الحالي إن كان المطلوب رابطاً قديماً */ movedTo: z.string().nullable(), products: z.number().int(), delivery: z.array(zPublicRate) }) }),
   storeProducts: ep({ method: "GET", path: "/stores/:slug/products", access: "public", params: z.object({ slug: z.string().toLowerCase().max(48) }), query: z.object({ ...page, ...filters }), response: list(zPublicProduct) }),
