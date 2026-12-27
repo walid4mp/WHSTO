@@ -14,7 +14,7 @@ import { useTabRefresh } from "../lib/tabRefresh";
 import { AboutSheet, VisitorsSheet } from "./AboutAccount";
 import { confirmAction } from "../lib/confirm";
 import { WEB_URL } from "../lib/config";
-import { fmtDate, fmtNum } from "@whsto/i18n";
+import { fmtDate, fmtNum, shopLink } from "@whsto/i18n";
 import { txt, typeOf, useVerificationTypes } from "../lib/verification";
 import { HighlightsRow } from "./stories/Highlights";
 import { GiftPicker } from "./Gifts";
@@ -28,6 +28,7 @@ import type { Post } from "./Post";
 import { isPureRepost } from "./PostMenu";
 import { C, FONT, G, R, S, glow } from "../lib/theme";
 import { PlanBadge } from "./PlanBadge";
+import { ProfileShops } from "./Shop";
 
 type P = Record<string, any>;
 type Tab = "all" | "media" | "reel" | "text" | "reposts";
@@ -150,6 +151,7 @@ export function ProfileView({ username, header, tabRoute }: { username: string; 
           {!!p.location && <Txt variant="muted" testID="profile-location">📍 {p.location}</Txt>}
           {!!p.website && <Txt style={{ color: C.blue }}>{String(p.website).replace(/^https?:\/\//, "")}</Txt>}
         </Appear>
+        <ProfileShops userId={p.id} />
         <Appear index={2}>
         <Row style={{ backgroundColor: C.surface, borderRadius: R.lg, paddingVertical: S(1.5), borderWidth: 1, borderColor: C.border }} gap={0}>
           <Stat n={p.postCount} label={t("profile.posts")} />
@@ -250,7 +252,7 @@ export function ProfileView({ username, header, tabRoute }: { username: string; 
           <Appear index={index} kind="zoom">
           <Pressy onPress={() => router.push(`/post/${src.postId ?? src.id}`)} accessibilityRole="button" accessibilityLabel={`${repost ? t("feed.repost") + ": " : ""}${src.body?.slice(0, 60) || t("profile.posts")}`} scaleTo={0.95}
             style={{ width: cell, height: cell, backgroundColor: C.surface, borderRadius: R.sm, overflow: "hidden", justifyContent: "center", padding: thumb ? 0 : S(1), borderWidth: thumb ? 0 : 1, borderColor: C.border }}>
-            {thumb ? <Image source={{ uri: abs(thumb) }} style={{ width: "100%", height: "100%" }} contentFit="cover" /> : <Txt variant="small" numberOfLines={5}>{src.body || src.poll?.question || ""}</Txt>}
+            {thumb ? <Image source={{ uri: abs(thumb) }} style={{ width: "100%", height: "100%" }} contentFit="cover" /> : <Txt variant="small" numberOfLines={5}>{(src.body && (shopLink(src.body)?.text ?? src.body)) || src.poll?.question || ""}</Txt>}
             {m?.kind === "video" && <View style={{ position: "absolute", top: 6, end: 6 }}><Icon name="reels" size={16} color="#fff" /></View>}
             {(src.media?.length ?? 0) > 1 && <View style={{ position: "absolute", top: 6, start: 6 }}><Icon name="layers" size={16} color="#fff" /></View>}
             {repost && <View style={{ position: "absolute", bottom: 6, start: 6, flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: "rgba(0,0,0,0.55)", borderRadius: R.pill, paddingHorizontal: 6, paddingVertical: 2 }}><Icon name="repost" size={12} color="#fff" /><Txt variant="faint" numberOfLines={1} style={{ color: "#fff", maxWidth: cell - 40 }}>{src.author?.displayName}</Txt></View>}

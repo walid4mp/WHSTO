@@ -4,6 +4,7 @@ import { useI18n } from "../lib/i18n";
 import { G, R, S, glow } from "../lib/theme";
 import { Gradient, Header, Screen, Txt } from "../components/ui";
 import { Icon } from "../components/Icon";
+import { ShopTile } from "../components/Shop";
 
 type Tile = { href: Href; label: string; icon: string; colors: readonly [string, string, ...string[]] };
 
@@ -31,6 +32,7 @@ export default function Hub() {
     <Screen>
       <Header title={t("nav.explore")} onBack={() => router.back()} />
       <ScrollView contentContainerStyle={{ padding: S(2), flexDirection: "row", flexWrap: "wrap", gap: S(1.5) }}>
+        <ShopTile />
         {tiles.map((x) => (
           <Pressable key={x.label} onPress={() => router.push(x.href)} accessibilityRole="button" accessibilityLabel={x.label} style={({ pressed }) => ({ width: w, transform: [{ scale: pressed ? 0.97 : 1 }] })}>
             <Gradient colors={x.colors} style={[{ height: 112, borderRadius: R.lg, padding: S(1.5), justifyContent: "space-between" }, glow(x.colors[0], 12, 0.35)]}>

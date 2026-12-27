@@ -11,8 +11,8 @@ import { Look, type Theme } from "./Look";
 
 export default function NewStore() {
   const { t, lang } = useT(), nav = useNavigate(), toast = useToast(); useTitle(t("sell.new"));
-  const [f, set] = useState({ name: "", slug: "", country: "", currency: "", defaultLocale: lang as Lang }), [own, setOwn] = useState(false), [theme, setTheme] = useState<Theme>({ template: "classic", accent: "#5b34c4" }), [market, setMarket] = useState(true), plans = useLoad("plans", () => store.call(E.plans, {})).data, trial = plans?.items.find((p) => p.trial), from = plans?.items.find((p) => p.price)?.price;
-  const go = useAction(async () => { const r = await store.call(E.createStore, { body: { ...f, theme, marketplaceVisible: market } }); toast(t("sell.created")); nav(`/sell/${r.store.id}/products/new`, { replace: true }); });
+  const [f, set] = useState({ name: "", slug: "", country: "", currency: "", defaultLocale: lang as Lang }), [own, setOwn] = useState(false), [theme, setTheme] = useState<Theme>({ template: "classic", accent: "#5b34c4" }), [market, setMarket] = useState(true), [onProfile, setOnProfile] = useState(true), plans = useLoad("plans", () => store.call(E.plans, {})).data, trial = plans?.items.find((p) => p.trial), from = plans?.items.find((p) => p.price)?.price;
+  const go = useAction(async () => { const r = await store.call(E.createStore, { body: { ...f, theme, marketplaceVisible: market, showOnProfile: onProfile } }); toast(t("sell.created")); nav(`/sell/${r.store.id}/products/new`, { replace: true }); });
   return <div className="wrap split"><form className="form" onSubmit={onSubmit(go.run)}>
     <h1>{t("sell.new")}</h1>
     {plans?.enabled && trial && <p className="note">{t("plan.new_store", { n: trial.days })}{from && <> {t("plan.new_from", { price: formatMoney(from, lang) })}</>}</p>}
@@ -23,6 +23,7 @@ export default function NewStore() {
     <Select label={t("sell.locale")} value={f.defaultLocale} onText={(v) => set({ ...f, defaultLocale: v as Lang })}>{Object.entries(LANGS).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</Select>
     <Look slug={f.slug} theme={theme} onChange={setTheme} />
     <Check label={t("sell.market_toggle")} hint={t("sell.market_hint")} checked={market} onChange={setMarket} />
+    <Check label={t("sell.profile_toggle")} hint={t("sell.profile_hint")} checked={onProfile} onChange={setOnProfile} />
     <ErrorNote error={go.error} /><Submit busy={go.busy}>{t("sell.create")}</Submit>
   </form><aside><Shopfront store={{ slug: f.slug, name: f.name || t("sell.name_sample"), theme, logoUrl: null, coverUrl: null }} place={f.country ? countryName(f.country, lang) : undefined} /></aside></div>;
 }

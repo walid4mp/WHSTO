@@ -4,6 +4,7 @@ import en from "./en";
 import fr from "./fr";
 
 export type { Dict };
+export * from "./shop";
 export type Locale = "ar" | "en" | "fr";
 export const DICTS: Record<Locale, Dict> = { ar, en, fr };
 export const LOCALES: Array<{ code: Locale; label: string }> = [{ code: "ar", label: "العربية" }, { code: "en", label: "English" }, { code: "fr", label: "Français" }];

@@ -7,6 +7,7 @@ import { LANGS, useT, type Lang } from "../../lib/i18n";
 import { useAction, useLoad } from "../../lib/util";
 import { ImagePick } from "../../ImagePick";
 import { Area, Check, ErrorNote, Icon, Input, Load, onSubmit, Select, Submit, useToast } from "../../ui";
+import { PostToWhsto } from "../../Social";
 import { Appeal } from "./Appeal";
 import type { Panel } from "./Manage";
 import { StockDialog } from "./Stock";
@@ -17,7 +18,7 @@ export default function ProductEditor(p: Panel) {
   return <Load of={l}>{(d) => <Editor key={d?.id ?? "new"} {...p} initial={d} />}</Load>;
 }
 
-function Editor({ s, locked, initial }: Panel & { initial: MerchantProduct | null }) {
+function Editor({ s, locked, lang, initial }: Panel & { initial: MerchantProduct | null }) {
   const { t } = useT(), nav = useNavigate(), toast = useToast();
   const [server, setServer] = useState(initial), [d, set] = useState<Draft>(() => (initial ? fromProduct(initial) : blankDraft())), [tab, setTab] = useState<Lang>(s.defaultLocale), [at, setAt] = useState<string>(), [stockOf, setStockOf] = useState<string>(), [uploading, setUploading] = useState(false);
   const cats = useLoad("cats", () => store.call(E.categories, {})), writable = !locked && can(s.role, "products.write"), canStock = !locked && can(s.role, "inventory.write");
@@ -72,7 +73,7 @@ function Editor({ s, locked, initial }: Panel & { initial: MerchantProduct | nul
       {server && !live && <button type="button" className="btn" disabled={busy} onClick={() => void save.run("active")}>{t("prod.publish")}</button>}
       {live && <button type="button" className="btn" disabled={busy} onClick={() => void save.run("draft")}>{t("prod.hide")}</button>}
       {server && server.status !== "archived" && <button type="button" className="btn" disabled={busy} onClick={() => void save.run("archived")}>{t("prod.archive")}</button>}
-      {live && s.status === "active" && server.moderation === "ok" && s.moderation !== "suspended" && <Link to={`/p/${server.id}`}>{t("prod.view")}</Link>}</div>}
+      {live && s.status === "active" && server.moderation === "ok" && s.moderation !== "suspended" && <><Link to={`/p/${server.id}`}>{t("prod.view")}</Link><PostToWhsto id={server.id} title={pick(server.title, lang, s.defaultLocale)} /></>}</div>}
   </form>
   {stockV && <StockDialog storeId={s.id} variantId={stockV.id!} onHand={stockV.onHand} canEdit={canStock} close={() => setStockOf(undefined)} done={(n) => { variant(stockV.key, { onHand: n }); setServer((p) => p && { ...p, variants: p.variants.map((x) => (x.id === stockV.id ? { ...x, stock: n } : x)) }); }} />}</>;
 }

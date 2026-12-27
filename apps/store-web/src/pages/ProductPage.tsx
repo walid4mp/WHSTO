@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { endpoints as E, formatMoney, ratesFor, StoreApiError, type PublicProduct, type PublicRate } from "@whsto/store-api";
 import { days, join, offOf, pick, placeLabel, short } from "@whsto/store-shared";
 import { store } from "../lib/api";
+import { useAuth } from "../lib/auth";
 import { useCart } from "../lib/cart";
 import { Heart } from "../lib/favorites";
 import { useT } from "../lib/i18n";
@@ -15,6 +16,7 @@ import { Reviews, Score } from "../Reviews";
 import { Report } from "../Report";
 import { frontStyle } from "../Shopfront";
 import { useShare } from "../share";
+import { PostToWhsto } from "../Social";
 import { ErrorNote, Icon, Load, useTitle } from "../ui";
 
 export default function ProductPage() {
@@ -33,7 +35,7 @@ function Reach({ rates }: { rates: PublicRate[] }) {
     <PlaceButton className="link" change /></div>;
 }
 function View({ p, delivery }: { p: PublicProduct; delivery: PublicRate[] }) {
-  const { t, lang } = useT(), names = [...new Set(p.variants.flatMap((v) => Object.keys(v.options)))];
+  const { t, lang } = useT(), { me } = useAuth(), names = [...new Set(p.variants.flatMap((v) => Object.keys(v.options)))];
   const first = p.variants.find((v) => v.inStock) ?? p.variants[0];
   const [sel, setSel] = useState<Record<string, string>>(first?.options ?? {}), [img, setImg] = useState(0);
   const v = names.length ? p.variants.find((x) => names.every((n) => x.options[n] === sel[n])) : first;
@@ -56,6 +58,7 @@ function View({ p, delivery }: { p: PublicProduct; delivery: PublicRate[] }) {
       <ErrorNote error={add.error ?? buy.error} /><div role="status">{added && <p className="note">{t("product.added")} <Link to="/cart">{t("cart.view")}</Link></p>}</div>
       {p.store.acceptsOrders && <><Reach rates={delivery} /><p className="fact"><Icon name="cash" />{t("product.cod")}</p></>}
       <div className="seller" style={accent}><span className="logo" aria-hidden="true">{[...p.store.name.trim()][0]}</span><div><Link to={`/s/${p.store.slug}`}>{p.store.name}</Link><Score value={p.store.rating.average} count={p.store.rating.count} /></div><Link className="btn" to={`/chats/${p.store.id}?product=${p.id}`}><Icon name="chat" />{t("product.ask")}</Link></div>
+      {me && <PostToWhsto id={p.id} title={pick(p.title, lang)} />}
     </div>
     <div className="rest">{about && <section><h2>{t("product.about")}</h2><p className="about">{about}</p></section>}<Reviews of={{ product: p.id }} /><Report label={t("report.product")} storeId={p.store.id} productId={p.id} /></div>
   </article><Similar p={p} /></>;

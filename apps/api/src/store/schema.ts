@@ -23,6 +23,7 @@ export const stores = s.table("stores", {
   commune: integer("commune"), lat: doublePrecision("lat"), lng: doublePrecision("lng"), pinned: boolean("pinned").notNull().default(false), placeNote: varchar("place_note", { length: 200 }),
   ratingSum: integer("rating_sum").notNull().default(0), ratingCount: integer("rating_count").notNull().default(0),
   planId: uuid("plan_id"), planUntil: at("plan_until"), planLocked: boolean("plan_locked").notNull().default(false),
+  showOnProfile: boolean("show_on_profile").notNull().default(true),
 });
 export const storeSlugs = s.table("store_slugs", { slug: varchar("slug", { length: 48 }).primaryKey(), storeId: uuid("store_id").notNull(), createdAt: now("created_at") });
 export const members = s.table("members", {

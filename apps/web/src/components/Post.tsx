@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { FeedVideo } from "./FeedVideo";
 import { PostLinkButton } from "./PostLink";
+import { WithProduct } from "./Shop";
 import { Link, useNavigate } from "react-router-dom";
 import { useI18n } from "../lib/i18n";
 import { useAuth } from "../lib/auth";
@@ -274,7 +275,7 @@ function PostBody({ post: initial, onRemoved, onAuthorHidden, showPinned, onRepo
         {user && <button className="icon-btn" aria-label={t("postMenu.options")} aria-haspopup="menu" onClick={menu.openMenu}><Icon name="more" /></button>}
       </header>
       {post.headline && <div className="bold" style={{ marginTop: 12 }}>{post.headline}</div>}
-      {post.body && <BodyText text={post.body} full={!compact} />}
+      {post.body && <WithProduct text={post.body}>{(text) => <BodyText text={text} full={!compact} />}</WithProduct>}
       {post.poll && <Poll post={post} onChange={setPost} />}
       <Media media={post.media} onDoubleTap={post.counts && user ? likeOnly : undefined} />
       <PostLinkButton link={post.link} />

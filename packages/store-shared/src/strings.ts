@@ -967,6 +967,18 @@ export const STRINGS = {
   "err.plan_not_found": ["هذه الباقة لم تعد متاحة. حدّث الصفحة.", "This plan is no longer available. Refresh the page.", "Cet abonnement n'est plus disponible. Actualisez la page."],
   "err.plan_price_changed": ["تغيّر سعر الباقة. حدّث الصفحة قبل أن تحوّل المبلغ.", "The plan's price changed. Refresh the page before you transfer.", "Le prix a changé. Actualisez la page avant de virer."],
   "err.plan_request_waiting": ["لديك طلب اشتراك قيد المراجعة.", "You already have a plan request being reviewed.", "Une demande d'abonnement est déjà en vérification."],
+  "sell.profile_toggle": ["زر متجري في ملفي على WHSTO", "Show my store on my WHSTO profile", "Afficher ma boutique sur mon profil WHSTO"],
+  "sell.profile_hint": ["يظهر زر «زيارة المتجر» في ملفك الشخصي، فيعرف زوارك أن المتجر لك.", "A \"Visit store\" button appears on your profile, so visitors know the store is yours.", "Un bouton « Voir la boutique » apparaît sur votre profil : vos visiteurs sauront que la boutique est à vous."],
+  "wpost.button": ["انشر في WHSTO", "Post on WHSTO", "Publier sur WHSTO"],
+  "wpost.lead": ["يظهر المنشور في حسابك على WHSTO SOCIAL للجميع، ومعه بطاقة المنتج بصورته وسعره الحالي.", "This posts publicly from your WHSTO SOCIAL account, with a product card showing its photo and current price.", "La publication est publique sur votre compte WHSTO SOCIAL, avec une carte montrant la photo et le prix actuel du produit."],
+  "wpost.text": ["النص", "Text", "Texte"],
+  "wpost.go": ["نشر", "Post", "Publier"],
+  "wpost.done": ["نُشر في حسابك على WHSTO SOCIAL.", "Posted to your WHSTO SOCIAL account.", "Publié sur votre compte WHSTO SOCIAL."],
+  "wpost.see": ["عرض المنشور", "View post", "Voir la publication"],
+  "handoff.ask": ["أنت قادم من WHSTO. هل تتابع بحساب {name}؟", "You came from WHSTO. Continue as {name}?", "Vous venez de WHSTO. Continuer en tant que {name} ?"],
+  "handoff.yes": ["متابعة", "Continue", "Continuer"],
+  "handoff.no": ["ليس الآن", "Not now", "Pas maintenant"],
+  "err.handoff_expired": ["انتهت مهلة الدخول التلقائي. سجّل دخولك، أو ارجع إلى WHSTO وافتح المتجر من جديد.", "The automatic sign-in expired. Sign in, or go back to WHSTO and open the store again.", "La connexion automatique a expiré. Connectez-vous, ou retournez sur WHSTO et rouvrez la boutique."],
   "err.plans_off": ["الاشتراكات غير مفعّلة الآن.", "Plans aren't on right now.", "Les abonnements ne sont pas actifs."],
 } satisfies Record<string, readonly [string, string, string]>;
 export type Key = keyof typeof STRINGS;
