@@ -19,6 +19,32 @@ import { reserveAttempt } from "../lib/login-guard.js";
 import { GENDERS, detectCountry, pickAvatar } from "../lib/identity.js";
 import { matchNewPhone } from "./discovery.js";
 
+const mailTime = () => `${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC`;
+const maskEmail = (e: string) => { const [n, d] = e.split("@"); return `${n.slice(0, 1)}***@${d ?? ""}`; };
+/** وصف مختصر للجهاز من user-agent دون تخزين أو إرسال السلسلة كاملة */
+function deviceLabel(ua: string | undefined, name?: string | null) {
+  if (name) return name.slice(0, 60);
+  const s = ua ?? "";
+  const br = /Edg\//.test(s) ? "Edge" : /OPR\//.test(s) ? "Opera" : /Chrome\//.test(s) ? "Chrome" : /Firefox\//.test(s) ? "Firefox" : /Safari\//.test(s) ? "Safari" : /okhttp|Expo|WHSTO/i.test(s) ? "WHSTO app" : "Browser";
+  const os = /Android/.test(s) ? "Android" : /iPhone|iPad|iOS/.test(s) ? "iOS" : /Windows/.test(s) ? "Windows" : /Mac OS/.test(s) ? "macOS" : /Linux/.test(s) ? "Linux" : "";
+  return os ? `${br} · ${os}` : br;
+}
+const maskIp = (ip: string) => (ip.includes(".") ? ip.split(".").slice(0, 2).join(".") + ".x.x" : ip.split(":").slice(0, 3).join(":") + ":…");
+/**
+ * دخول من جهاز جديد: لا جلسة سابقة (حتى المنتهية) لهذا الحساب بنفس وصف الجهاز. أول جلسة للحساب لا تُعد جديدة.
+ * يُرسل بريد «تسجيل دخول جديد» دون انتظار ودون إفشال الدخول إن تعذّر الإرسال.
+ */
+async function alertNewDevice(u: { id: string; email: string | null; locale: string | null }, req: { headers: Record<string, unknown>; ip: string }, sid: string, deviceName?: string) {
+  if (!u.email) return;
+  const ua = String(req.headers["user-agent"] ?? "").slice(0, 500);
+  const S = schema.sessions;
+  const prior = await db.select({ id: S.id, ua: S.userAgent, dn: S.deviceName }).from(S).where(and(eq(S.userId, u.id), ne(S.id, sid))).limit(200);
+  if (!prior.length) return;
+  const label = deviceLabel(ua, deviceName);
+  if (prior.some((p) => deviceLabel(p.ua ?? undefined, p.dn) === label)) return;
+  sendMail(u.email, "new_login", { device: label, ip: maskIp(req.ip), time: mailTime() }, u.locale ?? "ar").catch(() => {});
+}
+
 const U = schema.users;
 const otpLimit = { config: { rateLimit: { max: 10, timeWindow: "15 minutes" } } };
 const REFRESH_GRACE_MS = 2 * 60_000;
@@ -157,6 +183,8 @@ export default async function authRoutes(app: FastifyInstance) {
     await consumeOtp(target, channel === "email" ? "verify_email" : "verify_phone", b.code);
     await db.update(U).set(channel === "email" ? { emailVerifiedAt: new Date() } : { phoneVerifiedAt: new Date() }).where(eq(U.id, u.id));
     if (channel === "phone" && u.phone) matchNewPhone(u.id, u.phone).catch(() => {});
+    // أول تأكيد للحساب: رسالة ترحيب (مرة واحدة؛ منع التكرار في المرسل يغطي إعادة الطلب)
+    if (channel === "email" && u.email && !u.emailVerifiedAt && !u.phoneVerifiedAt) await sendMail(u.email, "welcome", { name: u.displayName }, u.locale).catch(() => {});
     return { ok: true };
   });
   app.post("/auth/resend-verification", { preHandler: requireAuth, ...otpLimit }, async (req) => {
@@ -192,6 +220,7 @@ export default async function authRoutes(app: FastifyInstance) {
     if (u.totpEnabled) return { mfaRequired: true, mfaToken: await signPurpose(u.id, "mfa") };
     const tokens = await createSession(u.id, req, b.deviceName);
     await securityEvent(u.id, "login", req.ip, req.headers["user-agent"]);
+    void alertNewDevice(u, req, tokens.sessionId, b.deviceName).catch(() => {});
     return { user: publicSelf(u), ...tokens };
   });
 
@@ -216,6 +245,7 @@ export default async function authRoutes(app: FastifyInstance) {
     await attempt.succeeded();
     const tokens = await createSession(u.id, req, b.deviceName);
     await securityEvent(u.id, "login", req.ip, req.headers["user-agent"], { mfa: true });
+    void alertNewDevice(u, req, tokens.sessionId, b.deviceName).catch(() => {});
     return { user: publicSelf(u), ...tokens };
   });
 
@@ -252,12 +282,14 @@ export default async function authRoutes(app: FastifyInstance) {
           gender: b.gender ?? null, country: geo.country, countrySource: geo.source, signupCountry: geo.country,
         }).returning();
         await bootstrapUserRows(u.id);
+        sendMail(u.email!, "welcome", { name: u.displayName }, u.locale).catch(() => {});
       }
     }
     if (u.status === "banned" || u.status === "deleted") throw forbidden("account_" + u.status);
     if (u.totpEnabled) return { mfaRequired: true, mfaToken: await signPurpose(u.id, "mfa") };
     const tokens = await createSession(u.id, req, b.deviceName);
     await securityEvent(u.id, "login", req.ip, req.headers["user-agent"], { google: true });
+    void alertNewDevice(u, req, tokens.sessionId, b.deviceName).catch(() => {});
     return { user: publicSelf(u), ...tokens };
   });
 
@@ -339,7 +371,7 @@ export default async function authRoutes(app: FastifyInstance) {
     await db.update(U).set({ passwordHash: await hashPassword(b.newPassword), updatedAt: new Date(), ...proved }).where(eq(U.id, u.id));
     await db.update(schema.sessions).set({ revokedAt: new Date() }).where(and(eq(schema.sessions.userId, u.id), isNull(schema.sessions.revokedAt)));
     await securityEvent(u.id, "password_reset", req.ip, req.headers["user-agent"]);
-    if (u.email) sendMail(u.email, "security_alert", { event: "password reset" }, u.locale).catch(() => {});
+    if (u.email) sendMail(u.email, "password_changed", { time: mailTime() }, u.locale).catch(() => {});
     return { ok: true };
   });
   app.post("/auth/password/change", { preHandler: requireAuth, ...loginLimit }, async (req) => {
@@ -349,6 +381,7 @@ export default async function authRoutes(app: FastifyInstance) {
     await db.update(U).set({ passwordHash: await hashPassword(b.newPassword), updatedAt: new Date() }).where(eq(U.id, u.id));
     await db.update(schema.sessions).set({ revokedAt: new Date() }).where(and(eq(schema.sessions.userId, u.id), ne(schema.sessions.id, me(req).sid), isNull(schema.sessions.revokedAt)));
     await securityEvent(u.id, "password_changed", req.ip, req.headers["user-agent"]);
+    if (u.email) sendMail(u.email, "password_changed", { time: mailTime() }, u.locale).catch(() => {});
     return { ok: true };
   });
 
@@ -404,7 +437,7 @@ export default async function authRoutes(app: FastifyInstance) {
     } catch { throw conflict(b.email ? "email_taken" : "phone_taken"); }
     await securityEvent(me(req).id, b.email ? "email_changed" : "phone_changed", req.ip);
     if (b.phone) matchNewPhone(me(req).id, b.phone).catch(() => {});
-    if (old.email && b.email) sendMail(old.email, "security_alert", { event: "email changed" }, old.locale).catch(() => {});
+    if (old.email && b.email) sendMail(old.email, "email_changed", { email: maskEmail(b.email), time: mailTime() }, old.locale).catch(() => {});
     return { ok: true };
   });
 

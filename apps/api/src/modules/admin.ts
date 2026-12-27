@@ -11,6 +11,7 @@ import { adminAudit } from "../lib/audit.js";
 import { applyTx, coinsToDiamonds } from "../lib/wallet.js";
 import { config } from "../config.js";
 import { notify } from "../lib/notify.js";
+import { sendMail } from "../lib/mailer.js";
 import { getStripe } from "../lib/payments.js";
 import { invalidateModerationCache } from "../lib/moderation.js";
 import { AI_FEATURES, aiHealth, defaultProvider } from "../lib/ai.js";
@@ -107,6 +108,12 @@ export default async function adminRoutes(app: FastifyInstance) {
     await db.update(U).set(patch).where(eq(U.id, id));
     if (b.action !== "restore") await revokeSessions(id);
     await adminAudit(req, `user.${b.action}`, "user", id, { ...patch, reason: b.reason }, pick(before, ["status", "statusReason", "suspendedUntil"]));
+    // إبلاغ صاحب الحساب بالبريد (حالة الحساب رسالة إلزامية لا تُوقف من الإعدادات)
+    if (before.email) {
+      const until = "suspendedUntil" in patch && patch.suspendedUntil ? patch.suspendedUntil.toISOString().slice(0, 10) : b.action === "ban" ? "—" : "";
+      if (b.action === "restore" && before.status !== "active") sendMail(before.email, "reactivated", { name: before.displayName }, before.locale).catch(() => {});
+      else if (b.action !== "restore") sendMail(before.email, "suspended", { reason: b.reason, until }, before.locale).catch(() => {});
+    }
     return { ok: true };
   });
   app.post("/admin/users/:id/role", { preHandler: requirePermission("users.roles") }, async (req) => {

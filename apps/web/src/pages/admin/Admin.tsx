@@ -23,6 +23,7 @@ import { AccountState } from "../../components/Identity";
 
 // عقود المتجر (zod) تُحمَّل عند فتح القسم فقط
 const StoreAdmin = lazy(() => import("./StoreAdmin"));
+const EmailsAdmin = lazy(() => import("./EmailsAdmin"));
 
 const ROLES = ["super_admin", "admin", "moderator", "support", "finance_manager", "ads_manager", "verification_manager", "content_manager"];
 
@@ -53,6 +54,7 @@ const SECTIONS: Array<{ path: string; key: string; icon: string; perm: Perm }> =
   { path: "notifications", key: "notifs", icon: "bell", perm: "announcements.manage" },
   { path: "store", key: "store", icon: "store", perm: "store.view" },
   { path: "site", key: "site", icon: "globe", perm: "site.manage" },
+  { path: "emails", key: "emails", icon: "mail", perm: "site.manage" },
   { path: "audit", key: "audit", icon: "shield", perm: "audit.view" },
 ];
 
@@ -106,6 +108,7 @@ export default function Admin() {
           <Route path="call-log" element={guard("live.monitor", <CallLogAdmin />)} />
           <Route path="notifications" element={guard("announcements.manage", <NotificationsHealthAdmin />)} />
           <Route path="store" element={guard("store.view", <Suspense fallback={<Loading />}><StoreAdmin can={can} /></Suspense>)} />
+          <Route path="emails" element={guard("site.manage", <Suspense fallback={<Loading />}><EmailsAdmin /></Suspense>)} />
           <Route path="site" element={guard("site.manage", <SiteAdmin can={can} />)} />
           <Route path="audit" element={guard("audit.view", <Audit />)} />
           <Route path="*" element={<Navigate to="/admin" replace />} />

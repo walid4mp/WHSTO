@@ -55,7 +55,7 @@ export async function issueOtp(opts: { target: string; purpose: Purpose; userId?
   }).returning({ id: schema.otpCodes.id });
   try {
     if (channel === "sms") await sendSms(opts.target, code, opts.locale);
-    else await sendMail(opts.target, "otp", { code }, opts.locale);
+    else await sendMail(opts.target, opts.purpose === "verify_email" ? "verify_email" : opts.purpose === "reset_password" ? "password_reset" : "otp", { code }, opts.locale);
   } catch (e) {
     await q.delete(schema.otpCodes).where(eq(schema.otpCodes.id, row.id)).catch(() => {});
     if (e instanceof AppError) throw e;

@@ -22,7 +22,7 @@ describe("التسجيل مع مزوّد بريد حقيقي", () => {
     expect(await count(sql`SELECT count(*)::int AS n FROM otp_codes WHERE target = ${email}`)).toBe(0);
     const rec = (await db.execute(sql`SELECT status, error, subject FROM outbound_emails WHERE "to" = ${email}`)).rows as Array<{ status: string; error: string; subject: string }>;
     expect(rec[0].status).toBe("failed");
-    expect(rec[0].subject).toBe("otp"); // لا يُخزَّن الرمز
+    expect(rec[0].subject).toBe("verify_email"); // لا يُخزَّن الرمز: الموضوع يُستبدل باسم القالب
     expect(rec[0].error).not.toContain("xkeysib-test-key-000000"); // ولا المفتاح
 
     // نفس البيانات بعد عودة البريد: يُنشأ الحساب مرة واحدة دون «اسم المستخدم مستخدم»
@@ -34,6 +34,7 @@ describe("التسجيل مع مزوّد بريد حقيقي", () => {
     const payload = JSON.parse(sent);
     expect(payload.to).toEqual([{ email }]);
     expect(payload.htmlContent).toContain("dir=\"rtl\"");
+    expect(payload.sender).toEqual({ name: "WHSTO Security", email: "no-reply@whsto.com" });
     const code = payload.textContent.match(/\b(\d{6})\b/)[1];
     expect((await api("POST", "/auth/verify-contact", { token: ok.body.accessToken, body: { code } })).status).toBe(200);
   });

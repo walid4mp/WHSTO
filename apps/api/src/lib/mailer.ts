@@ -3,51 +3,8 @@ import { config, isProd } from "../config.js";
 import { db, schema } from "../db/index.js";
 import { AppError } from "./errors.js";
 
-type Locale = "ar" | "en" | "fr";
-type Rendered = { subject: string; text: string; html: string };
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-const page = (loc: Locale, body: string) =>
-  `<!doctype html><html lang="${loc}" dir="${loc === "ar" ? "rtl" : "ltr"}"><body style="margin:0;padding:24px;background:#f4f4f7;font-family:Arial,Helvetica,sans-serif;color:#111">` +
-  `<div style="max-width:480px;margin:0 auto;background:#fff;border-radius:12px;padding:28px">${body}` +
-  `<p style="margin-top:28px;color:#888;font-size:12px">WHSTO — Connect. Create. Belong.</p></div></body></html>`;
-const codeBox = (code: string) => `<p style="font-size:32px;letter-spacing:8px;font-weight:bold;text-align:center;margin:24px 0" dir="ltr">${esc(code)}</p>`;
-
-const templates: Record<string, Record<Locale, (d: Record<string, string>) => Rendered>> = {
-  otp: {
-    ar: (d) => ({ subject: `رمز التحقق من WHSTO: ${d.code}`, text: `رمز التحقق الخاص بك هو ${d.code}\nصالح لمدة 10 دقائق. إذا لم تطلب هذا الرمز فتجاهل الرسالة.\n\nWHSTO — Connect. Create. Belong.`,
-      html: page("ar", `<p>رمز التحقق الخاص بك:</p>${codeBox(d.code)}<p>صالح لمدة 10 دقائق. إذا لم تطلب هذا الرمز فتجاهل الرسالة.</p>`) }),
-    en: (d) => ({ subject: `Your WHSTO code: ${d.code}`, text: `Your verification code is ${d.code}\nIt expires in 10 minutes. If you didn't request it, ignore this email.\n\nWHSTO — Connect. Create. Belong.`,
-      html: page("en", `<p>Your verification code:</p>${codeBox(d.code)}<p>It expires in 10 minutes. If you didn't request it, ignore this email.</p>`) }),
-    fr: (d) => ({ subject: `Votre code WHSTO : ${d.code}`, text: `Votre code de vérification est ${d.code}\nIl expire dans 10 minutes. Si vous ne l'avez pas demandé, ignorez cet e-mail.\n\nWHSTO — Connect. Create. Belong.`,
-      html: page("fr", `<p>Votre code de vérification :</p>${codeBox(d.code)}<p>Il expire dans 10 minutes. Si vous ne l'avez pas demandé, ignorez cet e-mail.</p>`) }),
-  },
-  support_received: {
-    ar: (d) => ({ subject: `استلمنا طلبك #${d.ref}`, text: `مرحباً ${d.name}،\nاستلمنا طلب الدعم «${d.subject}» برقم ${d.ref}.${d.priority === "1" ? "\nأنت موثّق: طلبك في قائمة الأولوية وسنرد عليك عبر هذا البريد." : "\nسنرد عليك عبر هذا البريد."}`,
-      html: page("ar", `<p>مرحباً ${esc(d.name)}،</p><p>استلمنا طلب الدعم «<b>${esc(d.subject)}</b>» برقم <b dir="ltr">#${esc(d.ref)}</b>.</p><p>${d.priority === "1" ? "أنت موثّق: طلبك في قائمة الأولوية وسنرد عليك عبر هذا البريد." : "سنرد عليك عبر هذا البريد."}</p>`) }),
-    en: (d) => ({ subject: `We received your request #${d.ref}`, text: `Hi ${d.name},\nWe received your support request "${d.subject}" (#${d.ref}).${d.priority === "1" ? "\nYou're verified: your request is in the priority queue and we'll reply to this email." : "\nWe'll reply to this email."}`,
-      html: page("en", `<p>Hi ${esc(d.name)},</p><p>We received your support request "<b>${esc(d.subject)}</b>" (<b>#${esc(d.ref)}</b>).</p><p>${d.priority === "1" ? "You're verified: your request is in the priority queue and we'll reply to this email." : "We'll reply to this email."}</p>`) }),
-    fr: (d) => ({ subject: `Nous avons reçu votre demande #${d.ref}`, text: `Bonjour ${d.name},\nNous avons reçu votre demande « ${d.subject} » (#${d.ref}).${d.priority === "1" ? "\nVous êtes vérifié : votre demande est prioritaire et nous répondrons à cet e-mail." : "\nNous répondrons à cet e-mail."}`,
-      html: page("fr", `<p>Bonjour ${esc(d.name)},</p><p>Nous avons reçu votre demande « <b>${esc(d.subject)}</b> » (<b>#${esc(d.ref)}</b>).</p><p>${d.priority === "1" ? "Vous êtes vérifié : votre demande est prioritaire et nous répondrons à cet e-mail." : "Nous répondrons à cet e-mail."}</p>`) }),
-  },
-  support_reply: {
-    ar: (d) => ({ subject: `رد على طلبك #${d.ref}: ${d.subject}`, text: `${d.reply}\n\n— فريق دعم WHSTO`, html: page("ar", `<p style="white-space:pre-wrap">${esc(d.reply)}</p><p>— فريق دعم WHSTO</p>`) }),
-    en: (d) => ({ subject: `Reply to your request #${d.ref}: ${d.subject}`, text: `${d.reply}\n\n— WHSTO Support`, html: page("en", `<p style="white-space:pre-wrap">${esc(d.reply)}</p><p>— WHSTO Support</p>`) }),
-    fr: (d) => ({ subject: `Réponse à votre demande #${d.ref} : ${d.subject}`, text: `${d.reply}\n\n— Support WHSTO`, html: page("fr", `<p style="white-space:pre-wrap">${esc(d.reply)}</p><p>— Support WHSTO</p>`) }),
-  },
-  support_team: {
-    ar: (d) => ({ subject: `[أولوية] طلب دعم #${d.ref} من @${d.username}`, text: `من: @${d.username} (${d.type})\nالموضوع: ${d.subject}\n\n${d.body}\n\nالرد من لوحة الإدارة ← الدعم.`, html: page("ar", `<p>من: <b>@${esc(d.username)}</b> (${esc(d.type)})</p><p>الموضوع: <b>${esc(d.subject)}</b></p><p style="white-space:pre-wrap">${esc(d.body)}</p><p>الرد من لوحة الإدارة ← الدعم.</p>`) }),
-    en: (d) => ({ subject: `[Priority] Support #${d.ref} from @${d.username}`, text: `From: @${d.username} (${d.type})\nSubject: ${d.subject}\n\n${d.body}`, html: page("en", `<p>From: <b>@${esc(d.username)}</b> (${esc(d.type)})</p><p>Subject: <b>${esc(d.subject)}</b></p><p style="white-space:pre-wrap">${esc(d.body)}</p>`) }),
-    fr: (d) => ({ subject: `[Priorité] Support #${d.ref} de @${d.username}`, text: `De : @${d.username} (${d.type})\nObjet : ${d.subject}\n\n${d.body}`, html: page("fr", `<p>De : <b>@${esc(d.username)}</b> (${esc(d.type)})</p><p>Objet : <b>${esc(d.subject)}</b></p><p style="white-space:pre-wrap">${esc(d.body)}</p>`) }),
-  },
-  security_alert: {
-    ar: (d) => ({ subject: "تنبيه أمني من WHSTO", text: `تم رصد نشاط على حسابك: ${d.event}\nإذا لم تكن أنت، غيّر كلمة المرور فوراً.`,
-      html: page("ar", `<p>تم رصد نشاط على حسابك: <b>${esc(d.event)}</b></p><p>إذا لم تكن أنت، غيّر كلمة المرور فوراً.</p>`) }),
-    en: (d) => ({ subject: "WHSTO security alert", text: `Activity detected on your account: ${d.event}\nIf this wasn't you, change your password immediately.`,
-      html: page("en", `<p>Activity detected on your account: <b>${esc(d.event)}</b></p><p>If this wasn't you, change your password immediately.</p>`) }),
-    fr: (d) => ({ subject: "Alerte de sécurité WHSTO", text: `Activité détectée sur votre compte : ${d.event}\nSi ce n'était pas vous, changez votre mot de passe immédiatement.`,
-      html: page("fr", `<p>Activité détectée sur votre compte : <b>${esc(d.event)}</b></p><p>Si ce n'était pas vous, changez votre mot de passe immédiatement.</p>`) }),
-  },
-};
+import { CODE_TEMPLATES, EMAILS, emailSettings, fromHeader, renderEmail, type Rendered } from "./emails.js";
+import { and, eq, gt } from "drizzle-orm";
 
 /** "WHSTO <no-reply@whsto.com>" ← { name, email } */
 export function parseFrom(from: string): { name?: string; email: string } {
@@ -138,13 +95,13 @@ function smtpTransport(port: number): Transporter {
   return t;
 }
 
-async function deliver(r: MailRoute, to: string, m: Rendered) {
+async function deliver(r: MailRoute, to: string, m: Rendered, from: string) {
   if (r.kind === "smtp") {
-    await smtpTransport(r.port!).sendMail({ from: config.MAIL_FROM, to, subject: m.subject, text: m.text, html: m.html });
+    await smtpTransport(r.port!).sendMail({ from, to, subject: m.subject, text: m.text, html: m.html });
     return;
   }
   const key = (r.kind === "resend" ? config.RESEND_API_KEY : brevoApiKey()) ?? "";
-  const { url, init } = buildHttpMailRequest(r.kind, config.MAIL_FROM, to, m.subject, m.text, key, m.html);
+  const { url, init } = buildHttpMailRequest(r.kind, from, to, m.subject, m.text, key, m.html);
   const res = await fetch(url, { ...init, signal: AbortSignal.timeout(15_000) });
   if (!res.ok) {
     const body = (await res.text().catch(() => "")).slice(0, 200);
@@ -153,11 +110,11 @@ async function deliver(r: MailRoute, to: string, m: Rendered) {
 }
 
 /** آخر رسالة لكل عنوان — متاحة فقط في بيئة التطوير/الاختبار عبر مزوّد log */
-export const devOutbox = new Map<string, { subject: string; text: string }>();
+export const devOutbox = new Map<string, { subject: string; text: string; html?: string; from?: string; template?: string }>();
 
 async function record(to: string, template: string, subject: string, provider: string, status: string, error: string | null) {
-  // لا يُخزَّن رمز التحقق: موضوع رسالة الرمز يُستبدل بكلمة otp
-  await db.insert(schema.outboundEmails).values({ to, subject: template === "otp" ? "otp" : subject, template, provider: provider.slice(0, 24), status, error })
+  // لا يُخزَّن أي رمز: موضوع رسائل الرموز يُستبدل باسم القالب
+  await db.insert(schema.outboundEmails).values({ to, subject: CODE_TEMPLATES.has(template) ? template : subject.slice(0, 300), template, provider: provider.slice(0, 24), status, error })
     .catch((e) => console.error(`[mail] could not record delivery: ${(e as Error).message}`));
 }
 
@@ -165,12 +122,21 @@ async function record(to: string, template: string, subject: string, provider: s
  * يرسل رسالة عبر أول مسار ينجح. عند فشل كل المسارات يرمي AppError(503, "mail_delivery_failed")
  * فيحصل المستخدم على رسالة واضحة بدل خطأ داخلي، ولا تُسجَّل الرموز أو كلمات المرور أو المفاتيح.
  */
-export async function sendMail(to: string, template: keyof typeof templates, data: Record<string, string>, locale: string = "ar"): Promise<{ via: string }> {
-  const loc = (["ar", "en", "fr"].includes(locale) ? locale : "ar") as Locale;
-  const m = templates[template][loc](data);
+export async function sendMail(to: string, template: keyof typeof EMAILS, data: Record<string, string>, locale: string = "ar", opts: { force?: boolean } = {}): Promise<{ via: string }> {
+  const st = await emailSettings();
+  // الرسائل غير الأمنية يمكن إيقافها من لوحة الإدارة؛ رسائل الأمان وحالة الحساب لا تُوقف أبداً
+  if (!opts.force && !EMAILS[template].locked && st.disabled.includes(template)) return { via: "disabled" };
+  const m = renderEmail(template, locale, data, st.overrides);
+  const from = fromHeader(m.sender);
+  // منع التكرار: نفس الرسالة لنفس العنوان خلال دقيقتين لا تُرسل مرتين (الرموز لها حدودها الخاصة)
+  if (!opts.force && !CODE_TEMPLATES.has(template)) {
+    const E = schema.outboundEmails;
+    const [dup] = await db.select({ id: E.id }).from(E).where(and(eq(E.to, to), eq(E.template, template), eq(E.subject, m.subject.slice(0, 300)), gt(E.createdAt, new Date(Date.now() - 2 * 60_000)))).limit(1).catch(() => []);
+    if (dup) return { via: "duplicate" };
+  }
   if (config.MAIL_PROVIDER === "log") {
     if (isProd) throw new AppError(503, "mail_not_configured");
-    devOutbox.set(to.toLowerCase(), { subject: m.subject, text: m.text });
+    devOutbox.set(to.toLowerCase(), { subject: m.subject, text: m.text, html: m.html, from, template });
     if (config.NODE_ENV === "development") console.log(`[mail:log] → ${to} | ${template}`);
     await record(to, template, m.subject, "log", "logged", null);
     return { via: "log" };
@@ -180,7 +146,7 @@ export async function sendMail(to: string, template: keyof typeof templates, dat
   const errors: string[] = [];
   for (const r of routes) {
     try {
-      await deliver(r, to, m);
+      await deliver(r, to, m, from);
       down.delete(r.id);
       lastGood = r.id;
       await record(to, template, m.subject, r.id, "sent", errors.length ? errors.join(" | ") : null);

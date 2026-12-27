@@ -38,6 +38,8 @@ const schema = z.object({
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
   MAIL_FROM: z.string().default("WHSTO <no-reply@whsto.com>"),
+  // عنوان المرسل وحده (مثل security@whsto.com) بعد توثيقه لدى مزوّد البريد؛ الاسم يُختار حسب نوع الرسالة
+  MAIL_FROM_ADDRESS: z.string().email().optional(),
   // التخزين
   STORAGE_DIR: z.string().default("./storage"),
   // تخزين دائم متوافق مع S3 (Cloudflare R2 / AWS S3 / Backblaze B2 …). بدونه تبقى الملفات على القرص المحلي
