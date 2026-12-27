@@ -15,6 +15,7 @@ import connectRoutes from "./routes/connect.js";
 import { sweepPayments } from "./payments.js";
 import { config } from "../config.js";
 import reviewRoutes from "./routes/reviews.js";
+import couponRoutes from "./routes/coupons.js";
 import adminRoutes from "./routes/admin.js";
 
 /** WHSTO STORE داخل خادم WHSTO. يُحمَّل فقط مع STORE_ENABLED=true، ولا يُسجّل شيئاً إن لم تُطبَّق هجراته */
@@ -29,7 +30,7 @@ export async function storeModule(app: FastifyInstance) {
   if (bypass !== false) { app.log.error("store: disabled — database role bypasses row level security"); return; }
 
   onAccountDelete("store", checkStoreAccount);
-  for (const r of [publicRoutes, previewRoutes, shopperRoutes, merchantRoutes, catalogRoutes, orderRoutes, chatRoutes, connectRoutes, reviewRoutes, adminRoutes]) await app.register(r);
+  for (const r of [publicRoutes, previewRoutes, shopperRoutes, merchantRoutes, catalogRoutes, orderRoutes, chatRoutes, connectRoutes, reviewRoutes, couponRoutes, adminRoutes]) await app.register(r);
   if (config.NODE_ENV === "test") return;
   // دورة واحدة في كل خادم. تكرارها بين الخوادم آمن: كل تغيير تحت قفل الطلب
   let busy = false;

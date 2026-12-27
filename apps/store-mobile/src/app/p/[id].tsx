@@ -14,6 +14,7 @@ import { useAuth } from "../../lib/auth";
 import { useCart } from "../../lib/cart";
 import { WEB_URL } from "../../lib/config";
 import { useAction, useLoad } from "../../lib/hooks";
+import { useFavorites } from "../../lib/favorites";
 import { useT } from "../../lib/i18n";
 import { usePlace } from "../../lib/place";
 import { PAD, useC } from "../../lib/theme";
@@ -43,14 +44,14 @@ function Similar({ p }: { p: PublicProduct }) {
   return l.data?.length ? <Section title={t("product.similar")} onAll={() => router.push({ pathname: "/search", params: { cat: cat! } })}><ProductRail items={l.data} /></Section> : null;
 }
 function View_({ p, delivery, reload }: { p: PublicProduct; delivery: PublicRate[]; reload(): Promise<void> }) {
-  const { t, lang, rtl } = useT(), c = useC(), path = usePathname(), { me } = useAuth(), cart = useCart(), names = [...new Set(p.variants.flatMap((v) => Object.keys(v.options)))], first = p.variants.find((v) => v.inStock) ?? p.variants[0];
+  const { t, lang, rtl } = useT(), c = useC(), path = usePathname(), { me } = useAuth(), cart = useCart(), fav = useFavorites(), liked = fav.has(p.id), names = [...new Set(p.variants.flatMap((v) => Object.keys(v.options)))], first = p.variants.find((v) => v.inStock) ?? p.variants[0];
   const [sel, setSel] = useState<Record<string, string>>(first?.options ?? {}), [qty, setQty] = useState(1), [added, setAdded] = useState(false), v = names.length ? p.variants.find((x) => names.every((n) => x.options[n] === sel[n])) : first;
   // اختيار قيمة لا تتوافق مع البقية ينتقل إلى أقرب تركيبة موجودة
   const choose = (n: string, val: string) => { const next = { ...sel, [n]: val }; setAdded(false); setSel((p.variants.find((x) => names.every((m) => x.options[m] === next[m])) ?? p.variants.filter((x) => x.options[n] === val).sort((a, b) => Number(b.inStock) - Number(a.inStock))[0])?.options ?? next); };
   const add = useAction(async () => { setAdded(false); await cart.add(v!.id, qty); setAdded(true); setQty(1); }), buy = useAction(async () => { await cart.add(v!.id, qty); setQty(1); router.push({ pathname: "/checkout", params: { store: p.store.id } }); });
   const about = pick(p.description, lang), can = p.store.acceptsOrders && !!v?.inStock, off = offOf(v), title = pick(p.title, lang), side = (icon: "shop" | "chat", label: string, go: () => void) => <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={go} style={{ width: 46, minHeight: 48, alignItems: "center", justifyContent: "center" }}><Icon name={icon} size={21} /><Txt size={11} dim numberOfLines={1} style={{ lineHeight: 17 }}>{t(icon === "shop" ? "product.store" : "product.chat")}</Txt></Pressable>;
   const chat = () => router.push(me ? `/chats/${p.store.id}?product=${p.id}` : { pathname: "/login", params: { next: path } }), shop = () => router.push(`/s/${p.store.slug}`);
-  return <Screen page flush title="" of={{ reload }} right={<><IconBtn name="search" label={t("nav.search")} onPress={() => router.push({ pathname: "/search", params: { focus: "1" } })} /><IconBtn name="share" label={t("c.share")} onPress={() => void Share.share({ message: `${title}\n${WEB_URL}/p/${p.id}` }).catch(() => {})} /><IconBtn name="cart" badge={cart.count} label={t("cart.view")} onPress={() => router.navigate("/cart")} /></>}
+  return <Screen page flush title="" of={{ reload }} right={<><IconBtn name="search" label={t("nav.search")} onPress={() => router.push({ pathname: "/search", params: { focus: "1" } })} /><IconBtn name="heart" on={liked} label={t(liked ? "fav.remove" : "fav.add")} onPress={() => void fav.toggle(p.id)} /><IconBtn name="share" label={t("c.share")} onPress={() => void Share.share({ message: `${title}\n${WEB_URL}/p/${p.id}` }).catch(() => {})} /><IconBtn name="cart" badge={cart.count} label={t("cart.view")} onPress={() => router.navigate("/cart")} /></>}
     foot={<><ErrorNote error={add.error ?? buy.error} />{added && <Row style={{ justifyContent: "space-between" }}><Txt w={500} color={c.good} accessibilityLiveRegion="polite">{t("product.added")}</Txt><LinkTxt style={{ minHeight: 30 }} onPress={() => router.navigate("/cart")}>{t("cart.view")}</LinkTxt></Row>}<View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>{side("shop", t("product.visit"), shop)}{side("chat", t("product.ask"), chat)}<Btn title={t("product.add")} busy={add.busy} disabled={!can || buy.busy} onPress={() => void add.run()} style={{ flex: 1, paddingHorizontal: 6, borderColor: c.main }} color={c.main} /><Btn kind="main" title={t("product.buy")} busy={buy.busy} disabled={!can || add.busy} onPress={() => void buy.run()} style={{ flex: 1, paddingHorizontal: 6 }} /></View></>}>
     <Gallery p={p} />
     <View style={{ paddingHorizontal: PAD - 4, gap: 12, marginTop: -4 }}>

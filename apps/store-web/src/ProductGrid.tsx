@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { formatMoney, type PublicProduct } from "@whsto/store-api";
 import { cardOf, distanceText, kmBetween, pick, short } from "@whsto/store-shared";
 import { useCart } from "./lib/cart";
+import { Heart } from "./lib/favorites";
 import { useT } from "./lib/i18n";
 import { useAction } from "./lib/util";
 import { Score } from "./Reviews";
@@ -19,7 +20,7 @@ function Card({ p, showStore, from, small }: { p: PublicProduct; showStore?: boo
       {low && <span className={off ? "price off" : "price"}>{varies ? t("product.from", { price: formatMoney(low.price, lang) }) : formatMoney(low.price, lang)}{!!off && <s><span className="sr">{t("product.was")} </span>{formatMoney(low.compareAt!, lang)}</s>}</span>}
       {!small && (p.rating.count > 0 || p.sold > 0) && <span className="meta"><Score value={p.rating.average} />{p.sold > 0 && <span>{t("product.sold", { n: short(p.sold) })}</span>}</span>}
       {showStore && !small && <span className="by">{p.store.name}{from && p.store.location && <span>{distanceText(t, kmBetween(from, p.store.location))}</span>}</span>}
-    </Link>{quick && !small && <button className="quick" aria-label={t("product.quick", { name: title })} disabled={go.busy} aria-busy={go.busy} onClick={() => void go.run()}><Icon name="cart" /></button>}</li>;
+    </Link>{!small && <Heart id={p.id} />}{quick && !small && <button className="quick" aria-label={t("product.quick", { name: title })} disabled={go.busy} aria-busy={go.busy} onClick={() => void go.run()}><Icon name="cart" /></button>}</li>;
 }
 export const ProductGrid = ({ items, showStore, from }: { items: PublicProduct[]; showStore?: boolean; /** لعرض المسافة */ from?: Near }) => <ul className="grid">{items.map((p) => <Card key={p.id} {...{ p, showStore, from }} />)}</ul>;
 /** قسم بشريط أفقي من المنتجات */

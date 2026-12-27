@@ -5,6 +5,7 @@ import { can, endpoints as E, formatMoney, ORDER_STATUSES, type MerchantStore, t
 import { accentOf, isGone, pick } from "@whsto/store-shared";
 import { Gate, OrderRow, Unverified } from "../../../components/shop";
 import { SellerReviews } from "../../../components/reviews";
+import { Coupons, StoreLink } from "../../../components/coupons";
 import { ChatRow } from "../../../components/chat";
 import { StoreProfile } from "../../../components/profile";
 import { Appeal, Shipping } from "../../../components/sell";
@@ -22,16 +23,17 @@ function Inner() {
   const { storeId } = useLocalSearchParams<{ storeId: string }>(), { t } = useT(), l = useLoad(storeId, () => store.call(E.merchantStore, { params: { storeId } }), true), [n, setN] = useState(0);
   return <Screen title={l.data?.store.name ?? t("sell.title")} of={{ reload: async () => { await l.reload(); setN(n + 1); } }}>{isGone(l.error) ? <Empty text={t("err.store_not_found")} /> : <Load of={l}>{(d) => <Body s={d.store} set={(s) => l.set({ store: s })} tick={n} />}</Load>}</Screen>;
 }
-type Tab = "orders" | "chats" | "reviews" | "products" | "shipping" | "settings";
+type Tab = "orders" | "chats" | "reviews" | "products" | "shipping" | "coupons" | "settings";
 function Body({ s, set, tick }: { s: MerchantStore; set(s: MerchantStore): void; tick: number }) {
   const { t } = useT(), c = useC(), toast = useToast(), params = { storeId: s.id }, sees = can(s.role, "orders.read"), [tab, setTab] = useState<Tab>(sees ? "orders" : "products"), locked = s.moderation === "suspended" || s.status === "closed", edit = can(s.role, "store.update");
   const status = useAction(async (to: "active" | "paused") => { set((await store.call(E.setStoreStatus, { params, body: { status: to } })).store); toast(t(to === "active" ? "sell.published" : "sell.paused")); }), rates = useLoad(`r${s.id}${tick}${tab}`, () => store.call(E.shippingRates, { params }), true);
   return <><Row><Tag tone={s.status === "active" ? "good" : "plain"}>{t(`sell.status.${s.status}`)}</Tag>{s.status === "active" && s.moderation !== "suspended" && <LinkTxt onPress={() => router.push(`/s/${s.slug}`)}>{t("sell.view")}</LinkTxt>}</Row><Unverified />
     {s.moderation !== "ok" && <Note bad><Txt color={c.bad}>{t(`sell.${s.moderation}`, { reason: s.moderationReason ?? "" })}</Txt>{edit && <Appeal storeId={s.id} />}</Note>}
     {!locked && can(s.role, "store.publish") && (s.status === "active" ? <Btn title={t("sell.pause")} busy={status.busy} onPress={() => void status.run("paused")} /> : <Btn kind="main" title={t("sell.publish")} busy={status.busy} onPress={() => void status.run("active")} />)}<ErrorNote error={status.error} />
+    {!locked && <StoreLink s={s} live={s.status === "active"} />}
     {s.status === "active" && !locked && edit && tab !== "shipping" && rates.data && !rates.data.items.some((r) => r.active) && <Note><Txt>{t("ship.none_yet")}</Txt><LinkTxt onPress={() => setTab("shipping")}>{t("ship.add")}</LinkTxt></Note>}
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole="tablist" style={{ borderBottomWidth: 1, borderColor: c.line, flexGrow: 0 }} contentContainerStyle={{ flexGrow: 1 }}>{([...(sees ? ["orders", "chats"] : []), "products", "reviews", "shipping", ...(edit ? ["settings"] : [])] as Tab[]).map((k) => <Pressable key={k} accessibilityRole="tab" accessibilityState={{ selected: tab === k }} onPress={() => setTab(k)} style={{ flexGrow: 1, paddingHorizontal: 12, minHeight: 46, alignItems: "center", justifyContent: "center", borderBottomWidth: 3, borderColor: tab === k ? accentOf(s) : "transparent" }}><Txt w={tab === k ? 700 : 400} dim={tab !== k}>{t(`sell.tab.${k}`)}</Txt></Pressable>)}</ScrollView>
-    {tab === "orders" ? <Orders key={tick} s={s} /> : tab === "chats" ? <Chats key={tick} s={s} /> : tab === "reviews" ? <SellerReviews key={tick} storeId={s.id} write={can(s.role, "orders.write")} /> : tab === "settings" ? <StoreProfile s={s} set={set} locked={locked} /> : tab === "products" ? <Products key={tick} s={s} locked={locked} /> : <Shipping s={s} write={!locked && edit} of={rates} />}
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole="tablist" style={{ borderBottomWidth: 1, borderColor: c.line, flexGrow: 0 }} contentContainerStyle={{ flexGrow: 1 }}>{([...(sees ? ["orders", "chats"] : []), "products", "reviews", "shipping", ...(sees ? ["coupons"] : []), ...(edit ? ["settings"] : [])] as Tab[]).map((k) => <Pressable key={k} accessibilityRole="tab" accessibilityState={{ selected: tab === k }} onPress={() => setTab(k)} style={{ flexGrow: 1, paddingHorizontal: 12, minHeight: 46, alignItems: "center", justifyContent: "center", borderBottomWidth: 3, borderColor: tab === k ? accentOf(s) : "transparent" }}><Txt w={tab === k ? 700 : 400} dim={tab !== k}>{t(`sell.tab.${k}`)}</Txt></Pressable>)}</ScrollView>
+    {tab === "orders" ? <Orders key={tick} s={s} /> : tab === "chats" ? <Chats key={tick} s={s} /> : tab === "reviews" ? <SellerReviews key={tick} storeId={s.id} write={can(s.role, "orders.write")} /> : tab === "coupons" ? <Coupons key={tick} s={s} write={!locked && edit} /> : tab === "settings" ? <StoreProfile s={s} set={set} locked={locked} /> : tab === "products" ? <Products key={tick} s={s} locked={locked} /> : <Shipping s={s} write={!locked && edit} of={rates} />}
     {edit && <View><Txt size={14} dim>{t("sell.on_web")}</Txt><LinkTxt onPress={() => void Linking.openURL(`${WEB_URL}/sell/${s.id}/settings`)}>{t("sell.open_web")}</LinkTxt></View>}</>;
 }
 function Chats({ s }: { s: MerchantStore }) {

@@ -3,6 +3,9 @@ import { describe, expect, it } from "vitest";
 import type { MerchantProduct } from "@whsto/store-api";
 import { accentOf, ACCENTS, blankDraft, blankVariant, changed, contrast, fromProduct, inkOn, join, kmBetween, phoneOf, pick, rough, slugify, STRINGS, toInput, translate } from "@whsto/store-shared";
 import { deliveryPlaces, distanceKm, findWilayas, toggleCommune, toggleWilaya, wilayaOf, wilayaState, zoneNames } from "@whsto/store-shared/place";
+import { discountOf } from "@whsto/store-api";
+import { COUPON, couponInput } from "@whsto/store-shared";
+import { qrPath } from "@whsto/store-shared/qr";
 import { safeNext } from "../src/lib/auth";
 
 describe("النصوص", () => {
@@ -66,4 +69,16 @@ describe("الأماكن", () => {
   it("المسافة كما على الخادم، والمرسل إليه تقريبي", () => { const a = { lat: 36.7538, lng: 3.0588 }, b = { lat: 35.6971, lng: -0.6308 }; expect(kmBetween(a, b)).toBe(distanceKm(a, b)); expect(rough({ lat: 36.72065, lng: 3.18537 })).toEqual({ lat: 36.72, lng: 3.19 }); });
   it("ضم ناتج join إلى غيره لا يعزله مرتين", () => { const place = join(["باب الزوار", "الجزائر"], "ar"); expect(join([place, null], "ar")).toBe(place); expect(join([place, "قرب المحطة"], "ar")).toBe(`${place}، \u2068قرب المحطة\u2069`); });
   it("أماكن التوصيل", () => { const r = (zones: number[], kind: "home" | "pickup" = "home", countries = ["DZ"]) => ({ id: "", name: "", kind, countries, zones, price: { amount: 0, currency: "DZD" }, freeOver: null, minDays: null, maxDays: null }), t = (k: string) => k; expect(deliveryPlaces([r([9]), r([], "pickup")], "fr", t).names).toEqual(["Blida"]); expect(deliveryPlaces([r([9]), r([])], "fr", t).all).toBe(true); });
+});
+describe("القسائم ورمز QR", () => {
+  it("ما يكتبه البائع يصير قسيمة، والخطأ له رمز", () => {
+    const f = { ...COUPON, code: "Ramadan-20", value: "٢٠" };
+    expect(couponInput({ ...f, min: "1500", max: "50", days: "7" }, "DZD", 0)).toEqual({ code: "RAMADAN20", percent: 20, amount: null, min: 150000, maxUses: 50, endsAt: "1970-01-08T00:00:00.000Z" });
+    expect(couponInput({ ...f, kind: "amount", value: "300" }, "DZD")).toMatchObject({ percent: null, amount: 30000, min: 0, maxUses: null, endsAt: null });
+    const code = (x: object) => { try { couponInput({ ...f, ...x }, "DZD"); return null; } catch (e) { return e; } };
+    expect([code({ code: "عرض" }), code({ code: "A" }), code({ value: "0" }), code({ value: "91" }), code({ value: "2.5" }), code({ value: "" }), code({ kind: "amount", value: "0" }), code({ max: "0" }), code({ min: "x" })])
+      .toEqual(["coupon_format", "coupon_format", "coupon_value", "coupon_value", "coupon_value", "coupon_value", "coupon_value", "coupon_uses", "price_invalid"]);
+    expect(discountOf({ code: "A", percent: 20, amount: null, min: { amount: 0, currency: "DZD" } }, 129900, "DZD")).toBe(25900);
+  });
+  it("الرمز مربع بهامش", () => { const q = qrPath("https://store.whsto.com/s/abc"); expect(q.size).toBeGreaterThan(28); expect(q.d.startsWith("M4 4h1v1h-1z")).toBe(true); });
 });

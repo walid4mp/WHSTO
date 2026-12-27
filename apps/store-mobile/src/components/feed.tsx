@@ -7,16 +7,17 @@ import { BROWSE, cardOf, categoryIcon, distanceText, filterCount, join, kmBetwee
 import { store } from "../lib/api";
 import { useCart } from "../lib/cart";
 import { useAction, type usePages } from "../lib/hooks";
+import { useFavorites } from "../lib/favorites";
 import { useT } from "../lib/i18n";
 import { usePlace } from "../lib/place";
 import { PAD, useC } from "../lib/theme";
 import { PlaceSheet } from "./places";
-import { Btn, Check, Chip, Corner, ErrorNote, Field, Icon, Load, More, Row, Score, Sheet, Txt, useToast } from "./ui";
+import { Btn, Check, Chip, Corner, ErrorNote, Field, HEART, Icon, Load, More, Row, Score, Sheet, Txt, useToast } from "./ui";
 
 type Near = { lat: number; lng: number } | null;
 /** بطاقة منتج: صورة كبيرة، ثم السعر أوضح ما فيها. لا تعرض رقماً أو خصماً غير حقيقي */
 export function ProductCard({ p, showStore, from, width }: { p: PublicProduct; showStore?: boolean; from?: Near; /** بطاقة في شريط أفقي */ width?: number }) {
-  const { t, lang } = useT(), c = useC(), toast = useToast(), { add } = useCart(), { low, varies, off, stock, quick } = cardOf(p), title = pick(p.title, lang), small = !!width;
+  const { t, lang } = useT(), c = useC(), toast = useToast(), { add } = useCart(), { low, varies, off, stock, quick } = cardOf(p), title = pick(p.title, lang), small = !!width, fav = useFavorites(), liked = fav.has(p.id);
   const go = useAction(async () => { try { await add(quick!.id, 1); toast(t("product.added")); } catch { router.push(`/p/${p.id}`); } });
   return <View style={{ width, flex: width ? undefined : 1, backgroundColor: c.card, borderRadius: 12, overflow: "hidden" }}><Pressable accessibilityRole="link" accessibilityLabel={join([title, low && formatMoney(low.price, lang)], lang)} onPress={() => router.push(`/p/${p.id}`)} style={({ pressed }) => ({ flex: 1, opacity: pressed ? 0.85 : 1 })}>
       <View style={{ width: "100%", aspectRatio: 1, backgroundColor: c.street, alignItems: "center", justifyContent: "center" }}>{p.images[0] ? <Image source={p.images[0].url} contentFit="cover" transition={120} recyclingKey={p.id} style={{ width: "100%", height: "100%" }} /> : <Icon name="image" size={34} color={c.dim} />}
@@ -27,6 +28,7 @@ export function ProductCard({ p, showStore, from, width }: { p: PublicProduct; s
         {!!off && <Txt size={13} dim numberOfLines={1} style={{ textDecorationLine: "line-through", lineHeight: 19 }}>{formatMoney(low!.compareAt!, lang)}</Txt>}
         {!small && (p.rating.count > 0 || p.sold > 0) && <Row style={{ gap: 8 }}><Score value={p.rating.average} />{p.sold > 0 && <Txt size={13} dim>{t("product.sold", { n: short(p.sold) })}</Txt>}</Row>}
         {showStore && !small && <Txt size={13} dim numberOfLines={1} style={{ paddingEnd: quick ? 40 : 0 }}>{join([p.store.name, from && p.store.location && distanceText(t, kmBetween(from, p.store.location))], lang)}</Txt>}</View></Pressable>
+    {!small && <View pointerEvents="box-none" style={{ position: "absolute", top: 0, left: 0, right: 0, flexDirection: "row", justifyContent: "flex-end", padding: 6 }}><Pressable accessibilityRole="button" accessibilityLabel={t(liked ? "fav.remove" : "fav.add")} accessibilityState={{ selected: liked }} hitSlop={6} onPress={() => void fav.toggle(p.id)} style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: liked ? "#ffffff" : "#1b103399", alignItems: "center", justifyContent: "center" }}><Icon name="heart" size={18} color={liked ? HEART : "#ffffff"} fill={liked ? HEART : undefined} /></Pressable></View>}
     {quick && !small && <Corner at="end" style={{ padding: 8 }}><Pressable accessibilityRole="button" accessibilityLabel={t("product.quick", { name: title })} disabled={go.busy} onPress={() => void go.run()} hitSlop={6} style={({ pressed }) => ({ width: 36, height: 36, borderRadius: 18, backgroundColor: pressed ? c.main : c.soft, alignItems: "center", justifyContent: "center" })}>{go.busy ? <ActivityIndicator size="small" color={c.main} /> : <Icon name="cart" size={19} color={c.main} />}</Pressable></Corner>}</View>;
 }
 /** شريط أفقي */

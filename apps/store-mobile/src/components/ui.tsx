@@ -10,17 +10,18 @@ import type { Loaded } from "../lib/hooks";
 import { FONT, NIGHT, PAD, useC } from "../lib/theme";
 
 const PATHS = {
-  search: "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Zm4.8-1.7L20 20", bell: "M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15L6 16Zm4 4.5h4", user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7.5 8a7.5 7.5 0 0 1 15 0",
+  heart: "M12 20s-7.500-4.600-7.500-10.200A4.300 4.300 0 0 1 12 7a4.300 4.300 0 0 1 7.500 2.800C19.500 15.400 12 20 12 20Z", copy: "M9 9h11v11H9zM15 9V4H4v11h5", tag: "M4 4h8l8 8-8 8-8-8zM8 8h.01", qr: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 14h2M20 18v2h-2M14 20h.01", search: "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Zm4.8-1.7L20 20", bell: "M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15L6 16Zm4 4.5h4", user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7.5 8a7.5 7.5 0 0 1 15 0",
   cart: "M3 4h2.5l2.3 11h10L20.5 7.5H6.3M9 19.5h.01M17 19.5h.01", box: "M4 8l8-4 8 4v8l-8 4-8-4V8Zm0 0 8 4 8-4M12 12v8",
   shop: "M4 9.5 5.5 4h13L20 9.5M4 9.5a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0 2.7 2.7 0 0 0 5.3 0M5.5 12.5V20h13v-7.5M10 20v-4.5h4V20", street: "M3 11 12 4l9 7M6 9.5V20h12V9.5M10 20v-5h4v5",
   pin: "M12 21s7-6.2 7-11.5a7 7 0 1 0-14 0C5 14.8 12 21 12 21Zm0-9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5", target: "M12 18a6 6 0 1 0 0-12 6 6 0 0 0 0 12ZM12 2.5v3.5M12 18v3.5M2.5 12H6M18 12h3.5", chat: "M4 5h16v11.5H10.5L6 20.5v-4H4z", share: "M12 15V3.5M8 7l4-3.5L16 7M5 12v8.5h14V12", image: "M4 5h16v14H4zM4 16l5-5 4 4 2.5-2.5L20 17M15.5 9.5h.01",
   x: "m6 6 12 12M18 6 6 18", plus: "M12 5v14M5 12h14", minus: "M5 12h14", back: "M15 5l-7 7 7 7", down: "M6 9.5l6 6 6-6", next: "M9 5l7 7-7 7", grid: "M4 4h6.500v6.500H4zM13.500 4H20v6.500h-6.500zM4 13.500h6.500V20H4zM13.500 13.500H20V20h-6.500z", filter: "M4 7h10M18 7h2M4 17h2M10 17h10M16 9.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5ZM8 19.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5",
   truck: "M3 6h11v10H3zM14 9.500h4l3 3.500v3h-7zM7 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM17 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4", cash: "M3 6.500h18v11H3zM12 14.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5M6 12h.01M18 12h.01", globe: "M12 20.500a8.500 8.500 0 1 0 0-17 8.500 8.500 0 0 0 0 17ZM3.500 12h17M12 3.500c5 5 5 12 0 17-5-5-5-12 0-17", clock: "M12 20.500a8.500 8.500 0 1 0 0-17 8.500 8.500 0 0 0 0 17ZM12 7.500V12l3 2", trash: "M5 7h14M9.500 7V4.500h5V7M7 7l1 13h8l1-13", star: "M12 3.500l2.600 5.400 5.900.8-4.300 4.100 1.050 5.900L12 16.900l-5.250 2.800 1.050-5.900L3.500 9.700l5.900-.8L12 3.500Z", check: "M5 12.5l4.5 4.5L19 7.5",
 } as const;
+export const HEART = "#d6204a";
 export type IconName = keyof typeof PATHS;
-export function Icon({ name, size = 22, color, flip, path }: { name?: IconName; size?: number; color?: string; flip?: boolean; /** رسم من خارج القائمة، كأيقونة تصنيف */ path?: string }) {
+export function Icon({ name, size = 22, color, flip, path, fill }: { fill?: string; name?: IconName; size?: number; color?: string; flip?: boolean; /** رسم من خارج القائمة، كأيقونة تصنيف */ path?: string }) {
   const c = useC();
-  return <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color ?? c.ink} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" style={flip ? { transform: [{ scaleX: -1 }] } : undefined}><Path d={path ?? PATHS[name!]} /></Svg>;
+  return <Svg width={size} height={size} viewBox="0 0 24 24" fill={fill ?? "none"} stroke={color ?? c.ink} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" style={flip ? { transform: [{ scaleX: -1 }] } : undefined}><Path d={path ?? PATHS[name!]} /></Svg>;
 }
 
 type TxtProps = TextProps & { size?: number; w?: 400 | 500 | 700; dim?: boolean; color?: string; center?: boolean };
@@ -42,9 +43,9 @@ export function Btn({ title, onPress, kind = "plain", busy, disabled, icon, styl
   return <Pressable accessibilityRole="button" accessibilityState={{ disabled: !!off, busy: !!busy }} disabled={off} onPress={onPress} style={({ pressed }) => [{ minHeight: 48, borderRadius: 8, borderWidth: 1.5, borderColor: kind === "main" ? c.main : c.line, backgroundColor: kind === "main" ? c.main : pressed ? c.soft : "transparent", paddingHorizontal: 18, flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center", opacity: off ? 0.5 : pressed ? 0.85 : 1 }, style]}>
     {busy ? <ActivityIndicator color={fg} /> : icon && <Icon name={icon} size={20} color={fg} />}<Txt w={500} color={fg} center>{title}</Txt></Pressable>;
 }
-export function IconBtn({ name, label, onPress, badge, flip, color }: { color?: string; name: IconName; label: string; onPress(): void; badge?: number; flip?: boolean }) {
+export function IconBtn({ name, label, onPress, badge, flip, color, on }: { /** قلب مملوء */ on?: boolean; color?: string; name: IconName; label: string; onPress(): void; badge?: number; flip?: boolean }) {
   const c = useC();
-  return <Pressable accessibilityRole="button" accessibilityLabel={badge ? `${label} (${badge})` : label} onPress={onPress} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}><Icon name={name} flip={flip} color={color} />
+  return <Pressable accessibilityRole="button" accessibilityLabel={badge ? `${label} (${badge})` : label} onPress={onPress} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}><Icon name={name} flip={flip} color={on ? HEART : color} fill={on ? HEART : undefined} />
     {!!badge && <View style={{ position: "absolute", top: 3, end: 1, minWidth: 18, height: 18, borderRadius: 9, backgroundColor: c.gold, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 }}><Text style={{ fontFamily: FONT[700], fontSize: 11, lineHeight: 16, color: "#1b1033" }}>{badge > 99 ? "99+" : badge}</Text></View>}</Pressable>;
 }
 

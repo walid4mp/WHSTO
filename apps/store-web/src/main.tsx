@@ -9,8 +9,9 @@ import "./styles.css";
 import App from "./App";
 import { AuthProvider } from "./lib/auth";
 import { CartProvider } from "./lib/cart";
+import { FavoritesProvider } from "./lib/favorites";
 import { PlaceProvider } from "./lib/place";
 import { I18nProvider } from "./lib/i18n";
 import { ToastProvider } from "./ui";
 
-createRoot(document.getElementById("root")!).render(<StrictMode><BrowserRouter><I18nProvider><AuthProvider><PlaceProvider><ToastProvider><CartProvider><App /></CartProvider></ToastProvider></PlaceProvider></AuthProvider></I18nProvider></BrowserRouter></StrictMode>);
+createRoot(document.getElementById("root")!).render(<StrictMode><BrowserRouter><I18nProvider><AuthProvider><PlaceProvider><ToastProvider><CartProvider><FavoritesProvider><App /></FavoritesProvider></CartProvider></ToastProvider></PlaceProvider></AuthProvider></I18nProvider></BrowserRouter></StrictMode>);

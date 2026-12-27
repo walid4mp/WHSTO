@@ -8,7 +8,7 @@ import { activeRates, before, beyond, getSettings, imageUrl, matches, meters, pa
 import * as T from "../schema.js";
 
 const P = T.products, S = T.stores;
-const storeCols = { id: S.id, slug: S.slug, name: S.name, currency: S.currency, commune: S.commune, lat: S.lat, lng: S.lng, pinned: S.pinned, placeNote: S.placeNote, ratingSum: S.ratingSum, ratingCount: S.ratingCount, theme: S.theme };
+export const storeCols = { id: S.id, slug: S.slug, name: S.name, currency: S.currency, commune: S.commune, lat: S.lat, lng: S.lng, pinned: S.pinned, placeNote: S.placeNote, ratingSum: S.ratingSum, ratingCount: S.ratingCount, theme: S.theme };
 /** سياسات القاعدة تخفي غير المنشور أصلاً؛ الشروط هنا مكررة عمداً كطبقة ثانية */
 const live = and(eq(P.status, "active"), eq(P.moderation, "ok"), eq(S.status, "active"));
 const listed = and(eq(S.status, "active"), eq(S.moderation, "ok"), eq(S.marketplaceVisible, true), eq(S.marketplaceStatus, "approved"));

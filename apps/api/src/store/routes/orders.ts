@@ -1,12 +1,13 @@
 import { createHash, randomInt } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { and, asc, count, desc, eq, gt, inArray, isNotNull, sql } from "drizzle-orm";
-import { can, customerCanCancel, endpoints as E, MAX_CART_LINES, MAX_QTY, moneyStep, nextSteps, ratesFor, type Cart, type RateKind } from "@whsto/store-api";
+import { can, customerCanCancel, discountOf, endpoints as E, MAX_CART_LINES, MAX_QTY, moneyStep, nextSteps, ratesFor, type Cart, type RateKind } from "@whsto/store-api";
 import { schema, type Tx } from "../../db/index.js";
 import { badRequest, conflict, forbidden, notFound } from "../../lib/errors.js";
 import { asGuest, asPlatform, enterStore, leaveStore, log, notifyStoreUser, withGuest, withPublic, withStore, withUser, type Scope, type StoreScope } from "../context.js";
 import { assertClean, assertCountry, before, cleanZones, destination, imageUrl, matches, normalize, paged, pgCode, placeNames, publicRate, route } from "../lib.js";
 import { addressOf, fullOrder, lockOrder, money, move, notifyTeam, orderHeads, ownedBy, shopperOrder, type Buyer, type OrderRow } from "../orders.js";
+import { couponTerms, takeCoupon } from "../coupons.js";
 import { closePayment, onlineFor } from "../payments.js";
 import * as T from "../schema.js";
 import { customer } from "./shopper.js";
@@ -52,7 +53,7 @@ const storeView = (c: NonNullable<Awaited<ReturnType<typeof cartStore>>>, to: Re
   };
 };
 
-type Pick = { storeId: string; rateId: string; total: number; note?: string; payment: "cod" | "online" };
+type Pick = { storeId: string; rateId: string; total: number; note?: string; coupon?: string; payment: "cod" | "online" };
 /** ينشئ طلباً لكل متجر داخل معاملة واحدة: إما كلها أو لا شيء */
 async function placeOrders(s: Scope, who: Buyer, checkoutId: string, address: T.OrderAddress, picks: Pick[], from: (storeId: string) => string | GuestLine[]) {
   const { tx } = s, to = destination(address.country, address.commune), out: Array<{ id: string; number: string; storeName: string }> = [];
@@ -60,13 +61,15 @@ async function placeOrders(s: Scope, who: Buyer, checkoutId: string, address: T.
     const c = await cartStore(tx, from(x.storeId), x.storeId, true), changed = () => conflict("cart_changed", undefined, { storeId: x.storeId });
     const rate = c && ratesFor(c.rates, to).find((r) => r.id === x.rateId);
     if (!c || !rate || c.lines.some((l) => l.state !== "ok")) throw changed();
-    const shipping = ratePrice(rate, c.subtotal), total = c.subtotal + shipping;
+    const shipping = ratePrice(rate, c.subtotal), coupon = x.coupon ? await takeCoupon(tx, x.storeId, x.coupon, who, address.phone) : null, discount = coupon ? discountOf(couponTerms(coupon, c.store.currency), c.subtotal, c.store.currency) : 0;
+    if (coupon && !discount) throw conflict("coupon_min", undefined, { storeId: x.storeId });
+    const total = c.subtotal - discount + shipping;
     if (total !== x.total) throw changed(); // تغيّر سعر: يراه الزبون ويؤكد من جديد
     const online = x.payment === "online";
     if (online && (total < 100 || total % 100 || who.userId === null || !await onlineFor(tx, c.store, who.userId))) throw conflict("online_payment_off", undefined, { storeId: x.storeId });
     const number = newNumber();
     const [o] = await tx.insert(O).values({
-      number, checkoutId, userId: who.userId, guestKey: who.userId === null ? who.guest : null, storeId: x.storeId, storeName: c.store.name, currency: c.store.currency, subtotalMinor: c.subtotal, shippingMinor: shipping, totalMinor: total,
+      number, checkoutId, userId: who.userId, guestKey: who.userId === null ? who.guest : null, storeId: x.storeId, storeName: c.store.name, currency: c.store.currency, subtotalMinor: c.subtotal, shippingMinor: shipping, totalMinor: total, discountMinor: discount, couponId: coupon?.id ?? null, couponCode: coupon?.code ?? null,
       shipping: { name: rate.name, kind: rate.kind, minDays: rate.minDays, maxDays: rate.maxDays }, address, note: x.note || null, paymentMethod: x.payment, searchText: normalize([number, address.recipient, address.phone, address.city, address.region ?? ""].join(" ")),
     }).returning({ id: O.id });
     await tx.insert(L).values(c.lines.map((l, position) => ({

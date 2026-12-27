@@ -6,12 +6,13 @@ import { BrowseBar } from "../Browse";
 import { store } from "../lib/api";
 import { useT } from "../lib/i18n";
 import { useDz, usePlace } from "../lib/place";
-import { countryName, useAction, useLoad, usePages } from "../lib/util";
+import { countryName, useLoad, usePages } from "../lib/util";
 import { ProductGrid } from "../ProductGrid";
 import { Reviews, Score } from "../Reviews";
 import { Report } from "../Report";
 import { frontStyle } from "../Shopfront";
-import { Icon, Load, More, useTitle, useToast } from "../ui";
+import { useShare } from "../share";
+import { Icon, Load, More, useTitle } from "../ui";
 
 export default function StorePage() {
   const slug = useParams().slug!, nav = useNavigate(), { t } = useT(), [q, setQ] = useState(""), [typed, setTyped] = useState(""), [b, setB] = useState(BROWSE);
@@ -47,19 +48,15 @@ function Where({ s, short }: { s: PublicStore; short?: boolean }) {
   return <p>{name}{place && l && <> <span className="away">{t("store.away", { d: distanceText(t, kmBetween(place, l)) })}</span></>}{!short && l?.note && <><br />{l.note}</>}</p>;
 }
 function Profile({ s, products, delivery }: { s: PublicStore; products: number; delivery: PublicRate[] }) {
-  const { t, lang } = useT(), dz = useDz(), toast = useToast(), about = pick(s.description, lang, s.defaultLocale), l = s.location;
-  const share = useAction(async () => {
-    const url = `${location.origin}/s/${s.slug}`;
-    if (navigator.share) { await navigator.share({ title: s.name, url }).catch((e) => { if (e?.name !== "AbortError") throw e; }); return; }
-    await navigator.clipboard.writeText(url); toast(t("store.copied"));
-  });
+  const { t, lang } = useT(), dz = useDz(), about = pick(s.description, lang, s.defaultLocale), l = s.location;
+  const share = useShare();
   const to = dz?.deliveryPlaces(delivery, lang, t), abroad = [...new Set(delivery.flatMap((r) => r.countries))].filter((c) => c !== "DZ").map((c) => countryName(c, lang));
   const names = to ? [...to.names.slice(0, 6), to.names.length > 6 && t("store.more_places", { n: to.names.length - 6 }), ...abroad.slice(0, 4)] : [];
   return <section className="profile" aria-label={t("store.about")}>
     <div className="bio">{about && <p className="about">{about}</p>}
       <div className="acts"><Link className="btn main" to={`/chats/${s.id}`}><Icon name="chat" />{t("store.message")}</Link>
         {l?.exact && <a className="btn" href={mapLink(l)} target="_blank" rel="noopener noreferrer"><Icon name="pin" />{t("store.directions")}</a>}
-        <button className="btn" onClick={() => void share.run()}><Icon name="share" />{t("store.share")}</button></div></div>
+        <button className="btn" onClick={() => void share(s.name, `/s/${s.slug}`)}><Icon name="share" />{t("store.share")}</button></div></div>
     <dl>{s.rating.count > 0 && <div><dt>{t("sell.tab.reviews")}</dt><dd><Score value={s.rating.average} count={s.rating.count} /></dd></div>}<div><dt>{t("store.count")}</dt><dd>{new Intl.NumberFormat(lang === "ar" ? "ar-DZ" : lang).format(products)}</dd></div>
       <div><dt>{t("store.since")}</dt><dd>{new Intl.DateTimeFormat(lang === "ar" ? "ar-DZ" : lang, { month: "long", year: "numeric" }).format(new Date(s.createdAt))}</dd></div>
       {l && <div><dt>{t("store.where")}</dt><dd><Where s={s} /></dd></div>}

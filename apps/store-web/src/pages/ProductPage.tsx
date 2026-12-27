@@ -4,6 +4,7 @@ import { endpoints as E, formatMoney, ratesFor, StoreApiError, type PublicProduc
 import { days, join, offOf, pick, placeLabel, short } from "@whsto/store-shared";
 import { store } from "../lib/api";
 import { useCart } from "../lib/cart";
+import { Heart } from "../lib/favorites";
 import { useT } from "../lib/i18n";
 import { usePlace } from "../lib/place";
 import { useAction, useLoad } from "../lib/util";
@@ -13,6 +14,7 @@ import { Qty } from "../Qty";
 import { Reviews, Score } from "../Reviews";
 import { Report } from "../Report";
 import { frontStyle } from "../Shopfront";
+import { useShare } from "../share";
 import { ErrorNote, Icon, Load, useTitle } from "../ui";
 
 export default function ProductPage() {
@@ -37,7 +39,7 @@ function View({ p, delivery }: { p: PublicProduct; delivery: PublicRate[] }) {
   const v = names.length ? p.variants.find((x) => names.every((n) => x.options[n] === sel[n])) : first;
   // اختيار قيمة لا تتوافق مع البقية ينتقل إلى أقرب تركيبة موجودة بدل طريق مسدود
   const choose = (n: string, val: string) => { const next = { ...sel, [n]: val }; setSel((p.variants.find((x) => names.every((m) => x.options[m] === next[m])) ?? p.variants.filter((x) => x.options[n] === val).sort((a, b) => Number(b.inStock) - Number(a.inStock))[0])?.options ?? next); };
-  const nav = useNavigate(), cart = useCart(), [qty, setQty] = useState(1), [added, setAdded] = useState(false), off = offOf(v), can = p.store.acceptsOrders && !!v?.inStock;
+  const share = useShare(), nav = useNavigate(), cart = useCart(), [qty, setQty] = useState(1), [added, setAdded] = useState(false), off = offOf(v), can = p.store.acceptsOrders && !!v?.inStock;
   const add = useAction(async () => { setAdded(false); await cart.add(v!.id, qty); setAdded(true); setQty(1); });
   const buy = useAction(async () => { await cart.add(v!.id, qty); nav(`/checkout?store=${p.store.id}`); });
   const about = pick(p.description, lang), accent = frontStyle({ slug: p.store.slug, theme: { template: "classic", accent: p.store.accent ?? undefined } });
@@ -45,7 +47,7 @@ function View({ p, delivery }: { p: PublicProduct; delivery: PublicRate[] }) {
     <div className="gallery"><div className="big">{p.images[img] && <img className="glow" src={p.images[img].url} alt="" />}{p.images[img] ? <img src={p.images[img].url} alt={pick(p.title, lang)} /> : <span>{t("product.no_image")}</span>}{p.images.length > 1 && <small aria-hidden="true">{t("product.n_of", { a: img + 1, b: p.images.length })}</small>}</div>
       {p.images.length > 1 && <ul>{p.images.map((x, i) => <li key={x.mediaId}><button aria-label={t("product.image", { n: i + 1 })} aria-pressed={i === img} onClick={() => setImg(i)}><img src={x.url} alt="" /></button></li>)}</ul>}</div>
     <div className="buy">
-      <div aria-live="polite">{v ? <p className={off ? "price off" : "price"}>{formatMoney(v.price, lang)}{v.compareAt && <s><span className="sr">{t("product.was")} </span>{formatMoney(v.compareAt, lang)}</s>}{!!off && <em>{t("product.off", { n: off })}</em>}</p> : <p className="out">{t("product.no_combo")}</p>}</div>
+      <div className="top-acts"><Heart id={p.id} className="round" /><button className="round" aria-label={t("c.share")} title={t("c.share")} onClick={() => void share(pick(p.title, lang), `/p/${p.id}`)}><Icon name="share" /></button></div><div aria-live="polite">{v ? <p className={off ? "price off" : "price"}>{formatMoney(v.price, lang)}{v.compareAt && <s><span className="sr">{t("product.was")} </span>{formatMoney(v.compareAt, lang)}</s>}{!!off && <em>{t("product.off", { n: off })}</em>}</p> : <p className="out">{t("product.no_combo")}</p>}</div>
       <h1>{pick(p.title, lang)}</h1>
       <p className="meta"><Score value={p.rating.average} count={p.rating.count} />{p.sold > 0 && <span>{t("product.sold", { n: short(p.sold) })}</span>}{v && <span className={v.inStock ? "yes" : "out"}>{t(v.inStock ? "product.in_stock" : "product.out")}</span>}</p>
       {names.map((n) => <fieldset key={n} className="opts"><legend>{n}</legend>{[...new Set(p.variants.map((x) => x.options[n]).filter(Boolean))].map((val) => <label key={val}><input type="radio" name={n} checked={sel[n] === val} onChange={() => { setAdded(false); choose(n, val); }} /><span>{val}</span></label>)}</fieldset>)}
