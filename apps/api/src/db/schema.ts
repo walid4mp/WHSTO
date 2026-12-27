@@ -126,6 +126,8 @@ export const users = pgTable("users", {
   /** الدولة الأساسية (ISO-3166 alpha-2) تُحدد عند التسجيل ولا تتغير إلا بموافقة الإدارة */
   country: varchar("country", { length: 2 }),
   countrySource: varchar("country_source", { length: 12 }), // ip|device|locale|admin
+  // بلد/منطقة إنشاء الحساب كما سُجّل عند التسجيل (رمز بلد فقط، بلا GPS ولا عنوان)؛ ثابت لا يتغير (قاعدة بيانات تمنع تعديله)
+  signupCountry: varchar("signup_country", { length: 2 }),
   /** صورة WHSTO الافتراضية المخصصة للحساب (يُعاد إليها عند حذف الصورة الشخصية) */
   avatarAssetId: uuid("avatar_asset_id"),
   createdAt: createdAt(),
@@ -144,6 +146,10 @@ export const users = pgTable("users", {
 export const userSettings = pgTable("user_settings", {
   userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
   showOnline: boolean("show_online").notNull().default(true),
+  // إخفاء بلد إنشاء الحساب عن الجميع (صفحة «حول الحساب» وغيرها)
+  hideSignupCountry: boolean("hide_signup_country").notNull().default(false),
+  // سجل زوار الملف الشخصي: عند الإيقاف لا تظهر زياراتي لغيري ولا أرى زواري
+  profileVisits: boolean("profile_visits").notNull().default(true),
   showLastSeen: boolean("show_last_seen").notNull().default(true),
   readReceipts: boolean("read_receipts").notNull().default(true),
   messagesFrom: varchar("messages_from", { length: 16 }).notNull().default("everyone"), // everyone|following|friends|none
@@ -284,7 +290,11 @@ export const profileViewLog = pgTable("profile_view_log", {
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   viewerId: uuid("viewer_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   day: date("day").notNull(),
-}, (t) => [primaryKey({ columns: [t.userId, t.viewerId, t.day] })]);
+  // آخر وقت زيارة في ذلك اليوم (تكرار الزيارة في اليوم نفسه يحدّث الوقت ولا يُحتسب مرة أخرى)
+  seenAt: timestamp("seen_at", { withTimezone: true }).notNull().defaultNow(),
+  // الزائر أوقف سجل الزيارات وقت الزيارة: تُحتسب المشاهدة دون كشف هويته
+  hidden: boolean("hidden").notNull().default(false),
+}, (t) => [primaryKey({ columns: [t.userId, t.viewerId, t.day] }), index("profile_view_recent_idx").on(t.userId, t.seenAt)]);
 
 // ───────────────────────── Social graph ─────────────────────────
 export const follows = pgTable("follows", {

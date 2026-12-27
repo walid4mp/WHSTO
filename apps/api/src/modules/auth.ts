@@ -126,7 +126,7 @@ export default async function authRoutes(app: FastifyInstance) {
           email: b.email ?? null, phone: b.phone ?? null, passwordHash, username: b.username,
           displayName: b.displayName, birthDate: b.birthDate, locale: b.locale,
           adminRole: superadmin ? "super_admin" : null,
-          gender: b.gender ?? null, country: geo.country, countrySource: geo.source,
+          gender: b.gender ?? null, country: geo.country, countrySource: geo.source, signupCountry: geo.country,
           avatarUrl: av?.url ?? null, avatarAssetId: av?.id ?? null,
         }).returning();
         await bootstrapUserRows(u.id, tx);
@@ -249,7 +249,7 @@ export default async function authRoutes(app: FastifyInstance) {
         [u] = await db.insert(U).values({
           email: payload.email, googleSub: payload.sub, username, displayName: (payload.name ?? username).slice(0, 64),
           avatarUrl: payload.picture ?? av?.url ?? null, avatarAssetId: av?.id ?? null, emailVerifiedAt: new Date(), birthDate: b.birthDate, locale: b.locale,
-          gender: b.gender ?? null, country: geo.country, countrySource: geo.source,
+          gender: b.gender ?? null, country: geo.country, countrySource: geo.source, signupCountry: geo.country,
         }).returning();
         await bootstrapUserRows(u.id);
       }

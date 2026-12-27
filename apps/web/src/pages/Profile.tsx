@@ -10,6 +10,7 @@ import { txt, typeOf, useVerificationTypes } from "../lib/verification";
 import Feed from "../components/Feed";
 import { ActionSheet, Avatar, ErrorState, Field, Loading, Modal, Tabs, Verified, useAsync, useToast } from "../components/ui";
 import { useTabRefresh } from "../lib/tabRefresh";
+import { AboutAccount, ProfileVisitors } from "../components/AboutAccount";
 import { Icon } from "../components/Icon";
 import { HighlightsRow } from "../components/stories/Highlights";
 import { checkFile, uploadReady } from "../lib/uploads";
@@ -118,6 +119,9 @@ export default function Profile() {
   const [edit, setEdit] = useState(false);
   const [tab, setTab] = useState<Tab>("all");
   const [reporting, setReporting] = useState(false);
+  const [moreMenu, setMoreMenu] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
+  const [visitorsOpen, setVisitorsOpen] = useState(false);
   const [gifting, setGifting] = useState(false);
   const [vInfo, setVInfo] = useState(false);
   useVerificationTypes();
@@ -137,6 +141,7 @@ export default function Profile() {
           <div className="row between" style={{ alignItems: "flex-end" }}>
             <span className="appear-zoom" data-testid="profile-avatar-frame" data-frame={frame ? vt!.key : undefined} style={{ border: `4px solid ${frame ? vt!.color : "var(--surface)"}`, borderRadius: "50%", ...(frame ? { boxShadow: `0 0 0 3px var(--surface), 0 0 18px ${vt!.color}66` } : {}), ...stagger(1) }}>{p.avatarAnimUrl ? <AnimatedAvatar anim={p.avatarAnimUrl} still={p.avatarUrl} name={p.displayName} size={96} /> : <Avatar src={p.avatarUrl} name={p.displayName} size={96} online={!!p.online} userId={p.id} />}</span>
             <div className="row wrap">
+              <button className="btn btn-ghost" onClick={() => setMoreMenu(true)} aria-label={t("about.more")} title={t("about.more")} aria-haspopup="menu" data-testid="profile-more"><Icon name="more" size={18} /></button>
               {p.isSelf ? (<>
                 <button className="btn btn-ghost" onClick={() => setEdit(true)}>{t("profile.editProfile")}</button>
                 <Link to="/saved" className="btn btn-ghost"><Icon name="bookmark" size={18} />{t("profile.saved")}</Link>
@@ -163,7 +168,7 @@ export default function Profile() {
             <span><b>{fmtNum(p.postCount, locale)}</b> <span className="muted small">{t("profile.posts")}</span></span>
             <span><b>{fmtNum(p.followerCount, locale)}</b> <span className="muted small">{t("profile.followers")}</span></span>
             <span><b>{fmtNum(p.followingCount, locale)}</b> <span className="muted small">{t("profile.following")}</span></span>
-            {typeof p.profileViews === "number" && <span data-testid="profile-views"><b>{fmtNum(p.profileViews, locale)}</b> <span className="muted small">{t("profile.views")}</span></span>}
+            {typeof p.profileViews === "number" && <span data-testid="profile-views" {...(p.isSelf ? { role: "button", tabIndex: 0, style: { cursor: "pointer" }, onClick: () => setVisitorsOpen(true), onKeyDown: (e: React.KeyboardEvent) => { if (e.key === "Enter") setVisitorsOpen(true); } } : {})}><b>{fmtNum(p.profileViews, locale)}</b> <span className="muted small">{t("profile.views")}</span></span>}
           </div>
           {!p.isSelf && user && <div className="row" style={{ marginTop: 12 }}>
             <button className="btn btn-sm" onClick={() => { if (p.blockedByYou || window.confirm(`${t("common.block")} @${p.username}\n\n${t("postMenu.blockConfirm")}`)) act(() => api(`/users/${p.id}/block`, { method: p.blockedByYou ? "DELETE" : "POST" })); }}>{p.blockedByYou ? t("common.unblock") : t("common.block")}</button>
@@ -183,6 +188,10 @@ export default function Profile() {
       {edit && <EditProfile p={p} onClose={() => setEdit(false)} onSaved={s.reload} />}
       {reporting && <ActionSheet title={t("report.title")} onClose={() => setReporting(false)}
         actions={USER_REPORT_REASONS.map((r) => ({ label: t(`report.reasons.${r}`), onSelect: () => { void api("/reports", { body: { targetType: "user", targetId: p.id, reason: r } }).then(() => toast(t("report.sent")), (e) => toast(errorText(e, t))); } }))} />}
+      {moreMenu && <ActionSheet title={`@${p.username}`} onClose={() => setMoreMenu(false)}
+        actions={[{ label: t("about.title"), onSelect: () => setAboutOpen(true) }, ...(p.isSelf ? [{ label: t("about.visitors"), onSelect: () => setVisitorsOpen(true) }] : [])]} />}
+      {aboutOpen && <AboutAccount username={p.username} onClose={() => setAboutOpen(false)} />}
+      {visitorsOpen && <ProfileVisitors onClose={() => setVisitorsOpen(false)} />}
       {gifting && <GiftPicker receiverId={p.id} receiverName={p.displayName} onClose={() => setGifting(false)} />}
     </main>
   );

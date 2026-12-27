@@ -42,4 +42,5 @@ export const NOTIF_PREFS: Array<{ category: string; label: string }> = [
   { category: "likes", label: "like" }, { category: "comments", label: "comment" }, { category: "followers", label: "follow" },
   { category: "messages", label: "message" }, { category: "mentions", label: "mention" }, { category: "gifts", label: "gift" },
   { category: "live", label: "live" }, { category: "friends", label: "friend_request" }, { category: "games", label: "games" },
+  { category: "visits", label: "profile_visit" },
 ];

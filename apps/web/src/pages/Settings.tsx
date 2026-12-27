@@ -18,7 +18,7 @@ import { Icon } from "../components/Icon";
 import { UsernameCard } from "../components/UsernameCard";
 import { ChatLockSettings } from "../components/chat/Collab";
 
-type S = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; feedScope: FeedScope; suggestNotifications: boolean; ringtone: Ringtone; messageTone: MessageTone; vibrate: boolean; showTyping?: boolean; presenceStatus?: "auto" | "busy" | "dnd" | "calls"; presenceText?: string | null; presenceUntil?: string | null; defaultDisappearingSeconds?: number | null };
+type S = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; feedScope: FeedScope; suggestNotifications: boolean; ringtone: Ringtone; messageTone: MessageTone; vibrate: boolean; showTyping?: boolean; presenceStatus?: "auto" | "busy" | "dnd" | "calls"; presenceText?: string | null; presenceUntil?: string | null; defaultDisappearingSeconds?: number | null; profileVisits?: boolean; hideSignupCountry?: boolean };
 
 /** حالتي: تلقائي/مشغول/عدم الإزعاج مع نص ومدة اختياريين */
 function StatusCard({ v, onSaved }: { v: S; onSaved: (x: Partial<S>) => void }) {
@@ -261,6 +261,8 @@ function Prefs({ section }: { section: "privacy" | "notifications" }) {
       <Toggle label={t("settings.showOnline")} checked={v.showOnline} onChange={(x) => save({ showOnline: x })} />
       <Toggle label={t("settings.showLastSeen")} checked={v.showLastSeen} onChange={(x) => save({ showLastSeen: x })} />
       <Toggle label={t("settings.readReceipts")} checked={v.readReceipts} onChange={(x) => save({ readReceipts: x })} />
+      <Toggle label={t("about.settingVisits")} hint={t("about.settingVisitsHint")} checked={v.profileVisits !== false} onChange={(x) => save({ profileVisits: x })} />
+      <Toggle label={t("about.settingHideCountry")} hint={t("about.settingHideCountryHint")} checked={!!v.hideSignupCountry} onChange={(x) => save({ hideSignupCountry: x })} />
       <Toggle label={t("tools.showTyping")} hint={t("tools.showTypingHint")} checked={v.showTyping !== false} onChange={(x) => save({ showTyping: x })} />
       <Toggle label={t("settings.personalization")} checked={v.personalization} onChange={(x) => save({ personalization: x })} hint={t("settings.personalizationHint")} />
       <Toggle label={t("settings.adPersonalization")} checked={v.adPersonalization} onChange={(x) => save({ adPersonalization: x })} />

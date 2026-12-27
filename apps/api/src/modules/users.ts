@@ -88,6 +88,27 @@ function publicSettings(s: typeof schema.userSettings.$inferSelect | undefined) 
   return { ...rest, chatLockEnabled: !!chatLockHash };
 }
 
+/**
+ * تسجيل زيارة ملف شخصي: سطر واحد لكل زائر في اليوم (التكرار يحدّث وقت آخر زيارة فقط).
+ * يعيد true إن كانت أول زيارة اليوم (فتُحتسب مشاهدة ويُرسل إشعار إن سمح الطرفان).
+ */
+async function recordVisit(ownerId: string, viewerId: string) {
+  const S = schema.userSettings;
+  const sets = await db.select({ uid: S.userId, on: S.profileVisits }).from(S).where(inArray(S.userId, [ownerId, viewerId]));
+  const on = (id: string) => sets.find((x) => x.uid === id)?.on ?? true;
+  const viewerOn = on(viewerId);
+  const day = new Date().toISOString().slice(0, 10);
+  const r = await db.execute(sql`
+    INSERT INTO profile_view_log (user_id, viewer_id, day, seen_at, hidden) VALUES (${ownerId}, ${viewerId}, ${day}, now(), ${!viewerOn})
+    ON CONFLICT (user_id, viewer_id, day) DO UPDATE SET seen_at = now(), hidden = EXCLUDED.hidden
+    RETURNING (xmax = 0) AS inserted`);
+  const inserted = !!(r.rows[0] as { inserted?: boolean } | undefined)?.inserted;
+  if (!inserted) return false;
+  await db.update(U).set({ profileViews: sql`${U.profileViews} + 1` }).where(eq(U.id, ownerId));
+  if (viewerOn && on(ownerId)) void notify({ userId: ownerId, type: "profile_visit", actorId: viewerId, entityType: "user", entityId: viewerId }).catch(() => {});
+  return true;
+}
+
 export default async function userRoutes(app: FastifyInstance) {
   app.get("/users/:username", { preHandler: optionalAuth }, async (req) => {
     const { username } = parse(z.object({ username: z.string().min(1).max(40) }), req.params);
@@ -98,11 +119,54 @@ export default async function userRoutes(app: FastifyInstance) {
       if (!b) throw notFound("user_not_found");
     }
     // مشاهدات الملف الشخصي: زائر واحد يُحسب مرة في اليوم، ولا تُحسب زيارة صاحب الحساب
-    if (req.user && req.user.id !== u.id) {
-      const ins = await db.insert(schema.profileViewLog).values({ userId: u.id, viewerId: req.user.id, day: new Date().toISOString().slice(0, 10) }).onConflictDoNothing().returning();
-      if (ins.length) { await db.update(U).set({ profileViews: sql`${U.profileViews} + 1` }).where(eq(U.id, u.id)); u.profileViews += 1; }
-    }
+    if (req.user && req.user.id !== u.id && (await recordVisit(u.id, req.user.id))) u.profileViews += 1;
     return { profile: await profileView(u, req.user?.id ?? null) };
+  });
+
+  /* ───────── حول الحساب: تاريخ الإنشاء (ثابت ودائم الظهور) وبلد الإنشاء (ثابت، ويمكن لصاحبه إخفاؤه) ───────── */
+  app.get("/users/:username/about", { preHandler: optionalAuth }, async (req) => {
+    const { username } = parse(z.object({ username: z.string().min(1).max(40) }), req.params);
+    const u = /^[0-9a-f-]{36}$/.test(username) ? await getUserBy(eq(U.id, username)) : await getUserBy(sql`lower(${U.username}) = lower(${username})`);
+    if (!u || u.status === "banned" || u.status === "deleted") throw notFound("user_not_found");
+    if (req.user && req.user.id !== u.id && (await isBlockedEither(req.user.id, u.id))) throw notFound("user_not_found");
+    const own = req.user?.id === u.id;
+    const [s] = await db.select({ hide: schema.userSettings.hideSignupCountry }).from(schema.userSettings).where(eq(schema.userSettings.userId, u.id));
+    const hidden = !!s?.hide;
+    return {
+      about: {
+        username: u.username, displayName: u.displayName, avatarUrl: u.avatarUrl, verifiedType: u.verifiedType,
+        createdAt: u.createdAt,
+        // المخفي لا يُرسل أصلاً لغير صاحبه (لا يكفي إخفاؤه في الواجهة)
+        signupCountry: own || !hidden ? u.signupCountry : null,
+        countryHidden: hidden,
+        own,
+      },
+    };
+  });
+
+  /* ───────── زوار ملفي الشخصي (آخر 30 يوماً) ───────── */
+  app.get("/me/profile-visitors", { preHandler: requireAuth }, async (req) => {
+    const uid = me(req).id;
+    const q = parse(z.object({ limit: z.coerce.number().int().min(1).max(50).default(30), before: z.string().datetime().optional() }), req.query);
+    const [s] = await db.select({ on: schema.userSettings.profileVisits }).from(schema.userSettings).where(eq(schema.userSettings.userId, uid));
+    const enabled = s?.on ?? true;
+    const [{ total }] = (await db.execute(sql`SELECT count(*)::int AS total FROM profile_view_log WHERE user_id = ${uid} AND day >= current_date - 30`)).rows as Array<{ total: number }>;
+    if (!enabled) return { enabled, total, items: [], nextBefore: null };
+    // آخر زيارة لكل زائر، بلا المحظورين في أي اتجاه وبلا من أوقف سجل زياراته
+    const rows = (await db.execute(sql`
+      SELECT DISTINCT ON (v.viewer_id) v.viewer_id AS "id", v.seen_at AS "seenAt",
+        u.username, u.display_name AS "displayName", u.avatar_url AS "avatarUrl", u.verified_type AS "verifiedType", u.is_vip AS "isVip", u.level
+      FROM profile_view_log v JOIN users u ON u.id = v.viewer_id
+      LEFT JOIN user_settings vs ON vs.user_id = v.viewer_id
+      WHERE v.user_id = ${uid} AND v.hidden = false AND coalesce(vs.profile_visits, true) AND u.status = 'active'
+        AND v.seen_at > now() - interval '30 days'
+        AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = ${uid} AND b.blocked_id = v.viewer_id) OR (b.blocker_id = v.viewer_id AND b.blocked_id = ${uid}))
+      ORDER BY v.viewer_id, v.seen_at DESC`)).rows as Array<{ id: string; seenAt: string | Date }>;
+    const sorted = rows.map((r) => ({ ...r, seenAt: new Date(r.seenAt).toISOString() }))
+      .filter((r) => !q.before || r.seenAt < q.before)
+      .sort((a, b) => (a.seenAt < b.seenAt ? 1 : -1));
+    const items = sorted.slice(0, q.limit);
+    return { enabled, total, items, nextBefore: sorted.length > q.limit ? items[items.length - 1].seenAt : null };
   });
 
   /* ───────── الزينة المتحركة (بصلاحية من الإدارة فقط) ───────── */
@@ -219,6 +283,7 @@ export default async function userRoutes(app: FastifyInstance) {
   app.patch("/me/settings", { preHandler: requireAuth }, async (req) => {
     const b = parse(z.object({
       showOnline: z.boolean(), showLastSeen: z.boolean(), readReceipts: z.boolean(),
+      hideSignupCountry: z.boolean(), profileVisits: z.boolean(),
       messagesFrom: z.enum(["everyone", "following", "friends", "none"]), personalization: z.boolean(),
       sensitiveContentFilter: z.boolean(), shareFriendActivity: z.boolean(), adPersonalization: z.boolean(),
       notificationPrefs: z.record(z.string(), z.boolean()), interests: z.array(z.string().max(32)).max(30),

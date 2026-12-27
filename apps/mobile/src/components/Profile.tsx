@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Share, View, useWindowDimensions } from "react-native";
+import { Pressable, Share, View, useWindowDimensions } from "react-native";
 import Animated, { Extrapolation, interpolate, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
@@ -10,6 +10,7 @@ import { useI18n } from "../lib/i18n";
 import { errorText } from "../lib/errors";
 import { useAsync } from "../lib/useAsync";
 import { useTabRefresh } from "../lib/tabRefresh";
+import { AboutSheet, VisitorsSheet } from "./AboutAccount";
 import { confirmAction } from "../lib/confirm";
 import { WEB_URL } from "../lib/config";
 import { fmtDate, fmtNum } from "@whsto/i18n";
@@ -45,6 +46,7 @@ export function ProfileView({ username, header, tabRoute }: { username: string; 
   const cell = (Math.min(width, 640) - 4) / 3;
   const [tab, setTab] = useState<Tab>("all");
   const [menu, setMenu] = useState<null | "main" | "report">(null);
+  const [sheet, setSheet] = useState<null | "about" | "visitors">(null);
   const s = useAsync(() => api<{ profile: P }>(`/users/${username}`), [username]);
   const p = s.data?.profile;
   // منشورات التبويب بصفحات متتالية؛ المثبّتة (حتى 3) تأتي مع الصفحة الأولى من «الكل» وتُعرض أولاً
@@ -94,6 +96,8 @@ export function ProfileView({ username, header, tabRoute }: { username: string; 
   if (s.error || !p) return <ErrorState error={s.error} onRetry={s.reload} />;
   const self = p.isSelf || p.id === user?.id;
   const menuActions: SheetAction[] = [
+    { label: t("about.title"), icon: "info", onPress: () => setTimeout(() => setSheet("about"), 0) },
+    ...(self ? [{ label: t("about.visitors"), icon: "eye", onPress: () => setTimeout(() => setSheet("visitors"), 0) }] : []),
     ...(self ? [{ label: t("profile.saved"), icon: "bookmark", onPress: () => router.push("/saved") }, { label: t("stories.archive"), icon: "clock", onPress: () => router.push("/stories/archive") }] : []),
     { label: t("profile.share"), icon: "share", onPress: share },
     ...(!self ? [
@@ -148,7 +152,7 @@ export function ProfileView({ username, header, tabRoute }: { username: string; 
           <Stat n={p.followerCount} label={t("profile.followers")} />
           <View style={{ width: 1, alignSelf: "stretch", backgroundColor: C.border }} />
           <Stat n={p.followingCount} label={t("profile.following")} />
-          {typeof p.profileViews === "number" && <><View style={{ width: 1, alignSelf: "stretch", backgroundColor: C.border }} /><View testID="profile-views" style={{ flex: 1 }}><Stat n={p.profileViews} label={t("profile.views")} /></View></>}
+          {typeof p.profileViews === "number" && <><View style={{ width: 1, alignSelf: "stretch", backgroundColor: C.border }} /><Pressable testID="profile-views" style={{ flex: 1 }} disabled={!self} onPress={() => setSheet("visitors")} accessibilityRole={self ? "button" : undefined}><Stat n={p.profileViews} label={t("profile.views")} /></Pressable></>}
         </Row>
         </Appear>
         {self ? (
@@ -191,6 +195,8 @@ export function ProfileView({ username, header, tabRoute }: { username: string; 
       )}
       {giftOpen && <GiftPicker receiverId={p.id} receiverName={p.displayName} onClose={() => setGiftOpen(false)} />}
       <ActionSheet visible={menu === "main"} onClose={() => setMenu(null)} title={t("profile.options")} actions={menuActions} />
+      {sheet === "about" && <AboutSheet username={p.username} onClose={() => setSheet(null)} />}
+      {sheet === "visitors" && <VisitorsSheet onClose={() => setSheet(null)} />}
       <ActionSheet visible={menu === "report"} onClose={() => setMenu(null)} title={t("report.title")} actions={REPORT_REASONS.map((r) => ({ label: t(`report.reasons.${r}`), onPress: () => act(() => api("/reports", { body: { targetType: "user", targetId: p.id, reason: r } }), t("report.sent")) }))} />
     </View>
   );

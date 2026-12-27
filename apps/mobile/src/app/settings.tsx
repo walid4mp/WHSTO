@@ -22,7 +22,7 @@ import { ChatLockSettings } from "../components/chat/Collab";
 import { ContactsSyncSection, CountryCard, FeedScopeSection, GenderCard, type FeedScope } from "../components/Identity";
 import { MESSAGE_TONES, RINGTONES, playSound, setTonePrefs, type MessageTone, type Ringtone } from "../lib/tones";
 
-type Settings = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; ringtone?: Ringtone; messageTone?: MessageTone; vibrate?: boolean; feedScope?: FeedScope; suggestNotifications?: boolean; showTyping?: boolean; presenceStatus?: "auto" | "busy" | "dnd" | "calls"; presenceText?: string | null; presenceUntil?: string | null; defaultDisappearingSeconds?: number | null };
+type Settings = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; ringtone?: Ringtone; messageTone?: MessageTone; vibrate?: boolean; feedScope?: FeedScope; suggestNotifications?: boolean; showTyping?: boolean; presenceStatus?: "auto" | "busy" | "dnd" | "calls"; presenceText?: string | null; presenceUntil?: string | null; defaultDisappearingSeconds?: number | null; profileVisits?: boolean; hideSignupCountry?: boolean };
 type Sess = { id: string; deviceName: string | null; userAgent: string | null; lastUsedAt: string; current: boolean };
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -191,6 +191,8 @@ export default function SettingsScreen() {
             <Toggle label={t("settings.showOnline")} value={v.showOnline} onChange={(x) => save({ showOnline: x })} />
             <Toggle label={t("settings.showLastSeen")} value={v.showLastSeen} onChange={(x) => save({ showLastSeen: x })} />
             <Toggle label={t("settings.readReceipts")} value={v.readReceipts} onChange={(x) => save({ readReceipts: x })} />
+            <Toggle label={t("about.settingVisits")} hint={t("about.settingVisitsHint")} value={v.profileVisits !== false} onChange={(x) => save({ profileVisits: x })} />
+            <Toggle label={t("about.settingHideCountry")} hint={t("about.settingHideCountryHint")} value={!!v.hideSignupCountry} onChange={(x) => save({ hideSignupCountry: x })} />
             <Toggle label={t("tools.showTyping")} hint={t("tools.showTypingHint")} value={v.showTyping !== false} onChange={(x) => save({ showTyping: x })} />
             <Toggle label={t("settings.personalization")} hint={t("settings.personalizationHint")} value={v.personalization} onChange={(x) => save({ personalization: x })} />
             <Toggle label={t("settings.adPersonalization")} value={v.adPersonalization} onChange={(x) => save({ adPersonalization: x })} />
