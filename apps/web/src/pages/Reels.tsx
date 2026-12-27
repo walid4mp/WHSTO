@@ -12,6 +12,8 @@ import GiftPicker from "../components/Gifts";
 import { RichText, type Post } from "../components/Post";
 import { usePostMenu } from "../components/PostMenu";
 import { Avatar, Empty, ErrorState, Modal, Spinner, Verified, useToast } from "../components/ui";
+import { useTabRefresh } from "../lib/tabRefresh";
+import { pauseAllMedia } from "../lib/playback";
 import { Burst } from "../components/motion";
 import { Icon } from "../components/Icon";
 import { ReelStage } from "../components/reels/ReelStage";
@@ -43,7 +45,7 @@ function ReelVideo({ m, playing, muted, active, onSoundBlocked }: { m: Media; pl
   const retry = () => { const el = v.current; if (!el) return; setStatus("loading"); el.load(); if (playing) el.play().catch(() => {}); };
   return (
     <>
-      <video ref={v} className={videoClass(m)} src={m.urls.mp4 ?? m.urls.video} poster={m.urls.poster} loop playsInline preload="auto" muted={muted}
+      <video ref={v} data-media="" className={videoClass(m)} src={m.urls.mp4 ?? m.urls.video} poster={m.urls.poster} loop playsInline preload="auto" muted={muted}
         onLoadedData={() => setStatus("ready")} onPlaying={() => setStatus("ready")} onWaiting={() => setStatus("waiting")} onError={() => setStatus("error")}
         onTimeUpdate={(e) => { if (active) { const el = e.currentTarget; setProgress(el.duration ? Math.min(1, el.currentTime / el.duration) : 0); } }} />
       {active && (status === "loading" || status === "waiting") && <div className="reel-center" aria-hidden="true"><Spinner /></div>}
@@ -276,6 +278,13 @@ export default function Reels() {
     } catch (e) { setError(e); setState("error"); }
   }, [start]);
   useEffect(() => { void load(0); }, [load]);
+  // ضغطتان على زر الريلز: إيقاف المقطع الحالي وصوته، ثم العودة إلى البداية بمقاطع جديدة
+  const [refreshing, setRefreshing] = useState(false);
+  useTabRefresh("/reels", async () => {
+    if (refreshing || state === "loading") return;
+    setRefreshing(true); pauseAllMedia();
+    try { scroller.current?.scrollTo({ top: 0 }); setActive(0); await load(0); } finally { setRefreshing(false); }
+  });
   // تعثّر التحميل بسبب الشبكة؟ يُعاد تلقائياً حين يعود الاتصال (من حيث توقف)
   const stalled = state === "error" && isTransientError(error);
   const hasItems = items.length > 0;
@@ -326,6 +335,7 @@ export default function Reels() {
 
   return (
     <main className="reels-page">
+      {refreshing && <div className="tab-refreshing tab-refreshing-float" role="status" data-testid="tab-refreshing"><Spinner /></div>}
       <div className="reels-bar">
         <h1 className="h3">{t("nav.reels")}</h1>
         <span className="reels-keys faint xs" aria-hidden="true">{t("reels.keys")}</span>

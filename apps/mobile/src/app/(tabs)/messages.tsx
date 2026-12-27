@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FlatList, Pressable, RefreshControl, TextInput, View } from "react-native";
 import { router } from "expo-router";
 import { api } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import { getSocket } from "../../lib/realtime";
 import { useAsync } from "../../lib/useAsync";
+import { useTabRefresh } from "../../lib/tabRefresh";
 import { timeAgo } from "@whsto/i18n";
 import { ActionSheet, Avatar, Button, Chip, Empty, ErrorState, Header, IconButton, ListSkeleton, Row, Screen, Tabs, Txt, useToast, type SheetAction } from "../../components/ui";
 import { Icon } from "../../components/Icon";
@@ -22,6 +23,8 @@ export default function Messages() {
   const [q, setQ] = useState("");
   const [menuFor, setMenuFor] = useState<Conv | null>(null);
   const list = useAsync(() => api<{ items: Conv[] }>("/conversations", { query: { filter } }), [filter]);
+  const listRef = useRef<FlatList<Conv>>(null);
+  useTabRefresh("messages", async () => { if (list.loading) return; listRef.current?.scrollToOffset({ offset: 0, animated: true }); await list.reload(); });
   useEffect(() => {
     const s = getSocket();
     const h = () => list.reload();
@@ -59,6 +62,7 @@ export default function Messages() {
       </Row>
       {list.loading && !list.data ? <ListSkeleton avatar={52} /> : list.error && !list.data ? <ErrorState error={list.error} onRetry={list.reload} /> : (
         <FlatList
+          ref={listRef}
           data={items}
           keyExtractor={(c) => c.id}
           contentContainerStyle={{ flexGrow: 1 }}

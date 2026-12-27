@@ -45,7 +45,7 @@ export default function Home() {
           <IconButton name="wallet" filled label={t("nav.wallet")} onPress={() => router.push("/wallet")} />
         </Row>
       </Row>
-      <Feed key={tab} path={`/feed/${tab}`} header={header} emptyTitle={tab === "following" ? t("feed.emptyFollowing") : t("feed.emptyDiscover")} />
+      <Feed key={tab} tab="index" path={`/feed/${tab}`} header={header} emptyTitle={tab === "following" ? t("feed.emptyFollowing") : t("feed.emptyDiscover")} />
       <TrialPrompt />
     </Screen>
   );

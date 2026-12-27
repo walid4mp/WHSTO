@@ -48,7 +48,7 @@ export function ReelStage({ src, poster, edit, musicUrl, playing, muted, hideLay
   return (
     <div className="story-canvas reel-canvas" data-testid="reel-stage">
       <div className="reel-video-box" style={{ aspectRatio: String(ar), width: ar >= 9 / 16 ? "100%" : undefined, height: ar < 9 / 16 ? "100%" : undefined, filter: filter || undefined }} data-testid="reel-video-box">
-        {src && <video ref={v} className="reel-video" src={src} poster={poster ?? undefined} playsInline preload="auto" muted={muted} loop={s1 === null && !s0}
+        {src && <video ref={v} data-media="" className="reel-video" src={src} poster={poster ?? undefined} playsInline preload="auto" muted={muted} loop={s1 === null && !s0}
           onLoadedMetadata={(ev) => { ev.currentTarget.playbackRate = speed; if (s0) ev.currentTarget.currentTime = s0; }}
           onTimeUpdate={(ev) => {
             const el = ev.currentTarget;

@@ -194,7 +194,7 @@ export function SecureViewer({ data, onClose }: { data: Opened; onClose: () => v
       </div>
       <div className={`sv-body ${hidden ? "sv-hidden" : ""}`} onDragStart={(e) => e.preventDefault()}>
         {c.media?.kind === "image" && src && <img src={src} alt="" draggable={false} />}
-        {c.media?.kind === "video" && src && <video src={src} autoPlay playsInline controls controlsList="nodownload noplaybackrate noremoteplayback" disablePictureInPicture onEnded={onClose} />}
+        {c.media?.kind === "video" && src && <video data-media="" src={src} autoPlay playsInline controls controlsList="nodownload noplaybackrate noremoteplayback" disablePictureInPicture onEnded={onClose} />}
         {c.media?.kind === "audio" && src && <OncePlayer src={src} durationMs={c.meta.durationMs ?? c.media.durationMs ?? 0} onEnded={onClose} />}
         {c.media && !["image", "video", "audio"].includes(c.media.kind) && <p className="muted">{t("smart.noDownload")}</p>}
         {c.body && <p className="sv-text" dir="auto">{c.body}</p>}

@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useI18n } from "../../lib/i18n";
 import { api } from "../../lib/api";
 import { getSocket } from "../../lib/realtime";
+import { tabPressed } from "../../lib/tabRefresh";
 import { Icon } from "../../components/Icon";
 import { Appear, Pop } from "../../components/motion";
 import { View } from "react-native";
@@ -43,7 +44,7 @@ export default function TabsLayout() {
     </LinearGradient>
   );
   return (
-    <Tabs screenListeners={({ route }) => ({ focus: () => setActiveTab(route.name) })} screenOptions={{
+    <Tabs screenListeners={({ route }) => ({ focus: () => setActiveTab(route.name), tabPress: () => { tabPressed(route.name); } })} screenOptions={{
       headerShown: false,
       tabBarActiveTintColor: C.violet,
       tabBarInactiveTintColor: C.muted,

@@ -291,6 +291,7 @@ const ar = {
     content_policy_violation: "المحتوى يخالف إرشادات المجتمع", wallet_frozen: "المحفظة مجمّدة", ai_not_configured: "المساعد الذكي غير مفعّل على الخادم", ai_daily_limit_reached: "وصلت إلى حدك اليومي",
     rtc_not_configured: "المكالمات والبث تتطلب تهيئة خادم LiveKit", payments_not_configured: "مزود الدفع غير مهيأ على الخادم بعد", slug_taken: "هذا المعرّف مستخدم", already_subscribed: "أنت مشترك بالفعل", email_not_verified: "أكّد بريدك أولاً",
   },
+  video: { failed: "تعذّر تشغيل الفيديو", play: "تشغيل الفيديو" },
   upload: { uploadingFiles: "جارٍ رفع الملفات…", preparing: "جارٍ التحضير…", uploading: "جارٍ الرفع {p}%", processing: "جارٍ التجهيز…", ready: "جاهز ✓", failed: "فشل الرفع", retry: "إعادة المحاولة", retryAll: "أعد محاولة الملفات الفاشلة", cancel: "إلغاء الرفع", image: "صورة", video: "فيديو", waitUploads: "انتظر حتى يكتمل رفع الملفات وتجهيزها.", someFailed: "لم يكتمل رفع بعض الملفات. أعد المحاولة أو احذفها قبل النشر.", published: "تم النشر", camera: "الكاميرا", gallery: "المعرض", cameraDenied: "اسمح بالوصول إلى الكاميرا من إعدادات الهاتف.", videoHint: "فيديو حتى 3 دقائق", storyVideoHint: "فيديو حتى 60 ثانية" },
   gr: {
     rooms: "الغرف", myRooms: "غرفي", publicRooms: "غرف عامة", createRoom: "إنشاء غرفة", joinByCode: "الانضمام برمز", code: "رمز الغرفة",

@@ -12,11 +12,13 @@ import { errorText } from "../../lib/errors";
 import { Button, Field, IconButton, Notice, Row, Screen, SwitchRow, Tabs, Txt, useToast, Header } from "../../components/ui";
 import { C, R, S } from "../../lib/theme";
 import { Icon } from "../../components/Icon";
+import { useHoldPlayback } from "../../lib/playback";
 
 type Kind = "post" | "reel" | "poll";
 const VIS = ["public", "followers", "friends", "private"] as const;
 
 export default function Create() {
+  useHoldPlayback("camera");
   const { t, rtl } = useI18n();
   const toast = useToast();
   const [kind, setKind] = useState<Kind>("post");

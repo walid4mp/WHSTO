@@ -13,6 +13,7 @@ import { uuid } from "../../lib/uuid";
 import { C, R, S } from "../../lib/theme";
 import { Button, IconButton, Row, Sheet, Txt, useToast } from "../ui";
 import { Icon } from "../Icon";
+import { registerPlayer } from "../../lib/playback";
 
 /** خيارات الرسالة التالية (مطابقة للموقع): الحماية والحذف التلقائي */
 export type MsgOpts = { viewLimit: number | null; viewSeconds: number; expireAfterOpenSec: number | null; ttlSec: number | null };
@@ -217,6 +218,7 @@ export function SecureViewer({ data, onClose }: { data: Opened; onClose: () => v
 
 function OnceVideo({ src, onEnd }: { src: string; onEnd: () => void }) {
   const player = useVideoPlayer(src, (p) => { p.loop = false; p.play(); });
+  useEffect(() => registerPlayer(player), [player]);
   useEffect(() => { const s = player.addListener("playToEnd", onEnd); return () => s.remove(); }, [player, onEnd]);
   return <VideoView player={player} style={{ width: "100%", height: "100%" }} contentFit="contain" nativeControls={false} allowsPictureInPicture={false} />;
 }

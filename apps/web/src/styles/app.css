@@ -1128,3 +1128,11 @@ ul.plain { list-style: none; margin: 0; padding: 0; } ul.plain > li { padding: 1
 
 /* باقات التوثيق */
 .plan-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 12px; }
+/* فيديو المنشور: غطاء الخطأ وزر إعادة المحاولة */
+.feed-video { position: relative; }
+.feed-video video { display: block; width: 100%; }
+.feed-video-error { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: rgba(0,0,0,.72); color: #fff; text-align: center; padding: 12px; }
+/* مؤشر التحديث بالضغط مرتين على زر القسم */
+.tab-refreshing { display: flex; justify-content: center; padding: 10px 0; }
+.tab-refreshing-float { position: absolute; top: 64px; inset-inline: 0; z-index: 6; pointer-events: none; }
+.tab-refreshing-float > * { background: rgba(0,0,0,.55); border-radius: 999px; padding: 6px; }

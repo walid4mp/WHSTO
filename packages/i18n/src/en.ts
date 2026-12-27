@@ -291,6 +291,7 @@ const en: Dict = {
     content_policy_violation: "This content violates the community guidelines", wallet_frozen: "Wallet is frozen", ai_not_configured: "The AI assistant isn't enabled on the server", ai_daily_limit_reached: "You've reached your daily limit",
     rtc_not_configured: "Calls and live require a configured LiveKit server", payments_not_configured: "The payment provider isn't configured on the server yet", slug_taken: "That handle is taken", already_subscribed: "You're already subscribed", email_not_verified: "Verify your email first",
   },
+  video: { failed: "Couldn't play this video", play: "Play video" },
   upload: { uploadingFiles: "Uploading files…", preparing: "Preparing…", uploading: "Uploading {p}%", processing: "Processing…", ready: "Ready ✓", failed: "Upload failed", retry: "Retry", retryAll: "Retry failed files", cancel: "Cancel upload", image: "Image", video: "Video", waitUploads: "Wait until your files finish uploading and processing.", someFailed: "Some files didn't finish uploading. Retry or remove them before posting.", published: "Posted", camera: "Camera", gallery: "Gallery", cameraDenied: "Allow camera access in your phone settings.", videoHint: "Video up to 3 minutes", storyVideoHint: "Video up to 60 seconds" },
   gr: {
     rooms: "Rooms", myRooms: "My rooms", publicRooms: "Public rooms", createRoom: "Create room", joinByCode: "Join with a code", code: "Room code",

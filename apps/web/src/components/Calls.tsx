@@ -1,4 +1,5 @@
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { setHeld } from "../lib/playback";
 import { api, ApiError } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { errorText } from "../lib/errors";
@@ -44,6 +45,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const toast = useToast();
   const [ringing, setRinging] = useState<Ringing | null>(null);
   const [active, setActive] = useState<Active | null>(null);
+  useEffect(() => { setHeld("call", !!ringing || !!active); }, [ringing, active]);
   const [parties, setParties] = useState<Party[]>([]);
   const [status, setStatus] = useState("ringing");
   const [expanded, setExpanded] = useState(false);

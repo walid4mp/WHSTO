@@ -1,5 +1,7 @@
 import { Suspense, useEffect, useState } from "react";
-import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { installPlayback, pauseAllMedia } from "../lib/playback";
+import { tabPressed } from "../lib/tabRefresh";
 import { useI18n, LOCALES, type Locale } from "../lib/i18n";
 import { useAuth } from "../lib/auth";
 import { api } from "../lib/api";
@@ -29,6 +31,10 @@ export default function Layout() {
   const { t } = useI18n();
   const { user, logout } = useAuth();
   const nav = useNavigate();
+  // الانتقال إلى صفحة أخرى يوقف كل الفيديوهات والأصوات (لا تشغيل في الخلفية)
+  const { pathname } = useLocation();
+  useEffect(() => { installPlayback(); }, []);
+  useEffect(() => () => pauseAllMedia(), [pathname]);
   const [unread, setUnread] = useState({ notif: 0, msg: 0 });
 
   useEffect(() => {
@@ -69,13 +75,13 @@ export default function Layout() {
         <Brand />
         <nav style={{ display: "grid", gap: 2, overflowY: "auto" }}>
           {links.map(([to, icon, label, count]) => (
-            <NavLink key={to} to={to} className={({ isActive }) => `navlink ${isActive ? "active" : ""}`} onClick={() => to === "/notifications" && setUnread((u) => ({ ...u, notif: 0 }))}>
+            <NavLink key={to} to={to} className={({ isActive }) => `navlink ${isActive ? "active" : ""}`} onClick={() => { tabPressed(to); if (to === "/notifications") setUnread((u) => ({ ...u, notif: 0 })); }}>
               <Icon name={icon} /> <span>{label}</span>{count ? <span className="count">{count > 99 ? "99+" : count}</span> : null}
             </NavLink>
           ))}
         </nav>
         <div style={{ marginTop: "auto", display: "grid", gap: 8 }}>
-          {user && <Link to={`/u/${user.username}`} className="navlink"><Avatar src={user.avatarUrl} name={user.displayName} size={28} /><span className="ellipsis">{user.displayName}</span></Link>}
+          {user && <Link to={`/u/${user.username}`} className="navlink" onClick={() => tabPressed("/me")}><Avatar src={user.avatarUrl} name={user.displayName} size={28} /><span className="ellipsis">{user.displayName}</span></Link>}
           <div className="row between"><LangSelect /><button className="icon-btn" onClick={doLogout} aria-label={t("nav.logout")} title={t("nav.logout")}><Icon name="logout" /></button></div>
         </div>
       </aside>
@@ -89,7 +95,7 @@ export default function Layout() {
         <TrialPrompt />
         <nav className="bottomnav" aria-label="mobile">
           {[["/home", "home", t("nav.home")], ["/explore", "search", t("nav.explore")], ["/reels", "reels", t("nav.reels")], ["/messages", "chat", t("nav.messages")]].map(([to, icon, label]) => (
-            <NavLink key={icon} to={to} className={({ isActive }) => (isActive ? "active" : "")} aria-label={label} data-testid={`bottomnav-${icon}`} onClick={() => setMore(false)}>
+            <NavLink key={icon} to={to} className={({ isActive }) => (isActive ? "active" : "")} aria-label={label} data-testid={`bottomnav-${icon}`} onClick={() => { setMore(false); tabPressed(to); }}>
               <Icon name={icon} />{icon === "chat" && unread.msg > 0 && <span className="dot" style={{ position: "absolute", top: 8, marginInlineStart: 18 }} />}<span className="bn-label">{label}</span>
             </NavLink>
           ))}

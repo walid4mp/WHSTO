@@ -11,6 +11,7 @@ import { Icon } from "../Icon";
 import type { Sticker } from "../stories/model";
 import { ReelLayers } from "./ReelLayers";
 import { FILTER_CSS, aspectRatio, hasTiming, type ReelEdit } from "./model";
+import { registerPlayer } from "../../lib/playback";
 
 /** المتصفح يمنع التشغيل بصوت قبل أول تفاعل للمستخدم مع الصفحة: نبدأ مكتومين على الويب حتى يتفاعل (الهاتف غير معني) */
 export const webLocked = () => Platform.OS === "web" && typeof navigator !== "undefined" && !(navigator as { userActivation?: { hasBeenActive: boolean } }).userActivation?.hasBeenActive;
@@ -39,6 +40,7 @@ export function ReelStage({ src, poster, edit, musicUrl: musicUrl0, playing, mut
   const s0 = e.trimStart ?? 0, s1 = e.trimEnd ?? null, speed = e.speed ?? 1;
   const timed = hasTiming(edit);
   const player = useVideoPlayer(src, (p) => setProps(p, { loop: s1 === null && !s0, muted, timeUpdateEventInterval: timed || onTime ? 0.1 : 0.25 }));
+  useEffect(() => registerPlayer(player), [player]);
   const st = useEvent(player, "statusChange", { status: player.status });
   const status = st?.status ?? player.status;
   const [now, setNow] = useState(0);

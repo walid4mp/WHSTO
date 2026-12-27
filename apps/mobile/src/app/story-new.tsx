@@ -19,6 +19,7 @@ import { Draggable, StickerForm } from "../components/stories/EditorParts";
 import { Slider } from "../components/stories/Slider";
 import { PeoplePicker, PrivacyFields, type Privacy } from "../components/stories/Privacy";
 import { BACKGROUNDS, COLORS, EMOJIS, LIMITS, RATIO, STICKER_SPOTS, VB_H, VB_W, clamp, parseBackground, type Overlay, type Sticker, type StoryData, type Stroke } from "../components/stories/model";
+import { useHoldPlayback } from "../lib/playback";
 
 type Tool = null | "text" | "emoji" | "draw" | "music" | "stickers" | "video";
 type Up = { state: "uploading" | "processing" | "ready" | "error"; p: number; media?: MediaRef; error?: unknown };
@@ -29,6 +30,7 @@ type Music = { uri: string; name: string; title: string; start: number; volume: 
  * قص الفيديو والتحكم بالصوت، ثم المدة والجمهور والخصوصية ومعاينة كاملة قبل النشر. الملف يُرفع فور اختياره.
  */
 export default function NewStory() {
+  useHoldPlayback("camera");
   const { t, rtl } = useI18n();
   const toast = useToast();
   const ins = useSafeAreaInsets();

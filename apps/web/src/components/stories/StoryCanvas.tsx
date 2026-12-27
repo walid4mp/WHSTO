@@ -110,6 +110,7 @@ export const StoryCanvas = forwardRef<CanvasHandle, Props>(function StoryCanvas(
     <div className={`story-canvas ${className ?? ""}`} style={{ ...style, background: frameBg, backgroundImage: s.type === "text" && bgIsGradient ? s.background! : undefined }} data-story-id={s.id}>
       {s.type === "video" && s.media ? (
         <video
+          data-media=""
           ref={video} key={s.media.id} className="story-media" src={mediaSrc(s.media) ?? undefined} playsInline preload="auto" poster={mediaThumb(s.media) ?? undefined}
           onLoadedMetadata={(e) => { if (start) e.currentTarget.currentTime = start; setLoaded(true); onReady?.(); }}
           onTimeUpdate={(e) => {

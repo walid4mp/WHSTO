@@ -9,6 +9,7 @@ import { fmtDate, fmtNum } from "../lib/format";
 import { txt, typeOf, useVerificationTypes } from "../lib/verification";
 import Feed from "../components/Feed";
 import { ActionSheet, Avatar, ErrorState, Field, Loading, Modal, Tabs, Verified, useAsync, useToast } from "../components/ui";
+import { useTabRefresh } from "../lib/tabRefresh";
 import { Icon } from "../components/Icon";
 import { HighlightsRow } from "../components/stories/Highlights";
 import { checkFile, uploadReady } from "../lib/uploads";
@@ -111,6 +112,9 @@ export default function Profile() {
   const toast = useToast();
   const nav = useNavigate();
   const s = useAsync(() => api<{ profile: P }>(`/users/${username}`), [username]);
+  // ضغطتان على «حسابي»: العودة إلى الأعلى وتحديث البيانات والإحصائيات (والمنشورات عبر الخلاصة)
+  const own = !!user && user.username === username;
+  useTabRefresh(own ? "/me" : null, () => { window.scrollTo({ top: 0 }); if (!s.loading) s.reload(); });
   const [edit, setEdit] = useState(false);
   const [tab, setTab] = useState<Tab>("all");
   const [reporting, setReporting] = useState(false);
@@ -172,7 +176,7 @@ export default function Profile() {
         {p.canSeeContent ? (<>
           {/* التبويبات من الخادم نفسه (/users/:id/posts?type=)، والمثبّتة تأتي مع الصفحة الأولى من «الكل» وتُعرض أولاً */}
           <Tabs value={tab} onChange={setTab} items={[["all", t("profile.tabAll")], ["media", t("profile.tabMedia")], ["reel", t("profile.tabReels")], ["reposts", t("profile.tabReposts")], ["text", t("profile.tabText")]]} />
-          <Feed key={tab} path={`/users/${p.id}/posts`} query={{ type: tab }} showPinned={tab === "all"} grid={tab === "media" || tab === "reel"}
+          <Feed key={tab} tab={own ? "/me" : undefined} path={`/users/${p.id}/posts`} query={{ type: tab }} showPinned={tab === "all"} grid={tab === "media" || tab === "reel"}
             emptyIcon={tab === "reposts" ? "repost" : tab === "reel" ? "reels" : tab === "media" ? "image" : "inbox"} emptyTitle={t("profile.noPosts")} />
         </>) : <AccountState state="private" compact />}
       </div>

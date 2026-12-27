@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Share, View, useWindowDimensions } from "react-native";
 import Animated, { Extrapolation, interpolate, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import { Image } from "expo-image";
@@ -9,6 +9,7 @@ import { useAuth } from "../lib/auth";
 import { useI18n } from "../lib/i18n";
 import { errorText } from "../lib/errors";
 import { useAsync } from "../lib/useAsync";
+import { useTabRefresh } from "../lib/tabRefresh";
 import { confirmAction } from "../lib/confirm";
 import { WEB_URL } from "../lib/config";
 import { fmtDate, fmtNum } from "@whsto/i18n";
@@ -36,7 +37,7 @@ function Stat({ n, label }: { n: number; label: string }) {
 }
 
 /** ملف شخصي: غلاف + صورة متداخلة + إحصاءات + تبويبات من /users/:id/posts?type= */
-export function ProfileView({ username, header }: { username: string; header?: ReactNode }) {
+export function ProfileView({ username, header, tabRoute }: { username: string; header?: ReactNode; tabRoute?: string }) {
   const { t, rtl, locale } = useI18n();
   const { user } = useAuth();
   const toast = useToast();
@@ -48,15 +49,23 @@ export function ProfileView({ username, header }: { username: string; header?: R
   const p = s.data?.profile;
   // منشورات التبويب بصفحات متتالية؛ المثبّتة (حتى 3) تأتي مع الصفحة الأولى من «الكل» وتُعرض أولاً
   const [posts, setPosts] = useState<{ items: Post[]; pinned: Post[]; cursor: string | null; state: "loading" | "ready" | "error" | "more"; error?: unknown }>({ items: [], pinned: [], cursor: null, state: "loading" });
-  const loadPosts = useCallback(async (cursor: string | null) => {
+  const loadPosts = useCallback(async (cursor: string | null, soft = false) => {
     if (!p?.id || !p.canSeeContent) { setPosts({ items: [], pinned: [], cursor: null, state: "ready" }); return; }
-    setPosts((x) => ({ ...x, state: cursor ? "more" : "loading", ...(cursor ? {} : { items: [], pinned: [] }) }));
+    if (!soft) setPosts((x) => ({ ...x, state: cursor ? "more" : "loading", ...(cursor ? {} : { items: [], pinned: [] }) }));
     try {
       const r = await api<{ items: Post[]; nextCursor: string | null; pinned?: Post[] }>(`/users/${p.id}/posts`, { query: { type: tab, cursor: cursor ?? undefined } });
       setPosts((x) => ({ items: cursor ? [...x.items, ...r.items.filter((i) => !x.items.some((y) => y.id === i.id))] : r.items, pinned: cursor ? x.pinned : r.pinned ?? [], cursor: r.nextCursor, state: "ready" }));
     } catch (e) { setPosts((x) => ({ ...x, state: "error", error: e })); }
   }, [p?.id, p?.canSeeContent, tab]);
   useEffect(() => { void loadPosts(null); }, [loadPosts]);
+  // ضغطتان على زر «حسابي»: العودة إلى الأعلى وتحديث البيانات والإحصائيات والمنشورات دون تفريغ الشاشة
+  const listRef = useRef<{ scrollToOffset: (o: { offset: number; animated: boolean }) => void } | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshAll = async () => {
+    setRefreshing(true);
+    try { await Promise.all([s.reload(), loadPosts(null, true)]); } finally { setRefreshing(false); }
+  };
+  useTabRefresh(tabRoute, async () => { if (refreshing) return; listRef.current?.scrollToOffset({ offset: 0, animated: true }); await refreshAll(); });
   const removeItem = (id: string) => setPosts((x) => ({ ...x, items: x.items.filter((i) => i.id !== id) }));
   const [busy, setBusy] = useState(false);
   const [vInfo, setVInfo] = useState(false);
@@ -202,8 +211,9 @@ export function ProfileView({ username, header }: { username: string; header?: R
       ListHeaderComponent={head}
       columnWrapperStyle={{ gap: 2 }}
       contentContainerStyle={{ gap: 2, flexGrow: 1, paddingBottom: S(2) }}
-      onRefresh={() => { s.reload(); void loadPosts(null); }}
-      refreshing={false}
+      ref={listRef as never}
+      onRefresh={() => { void refreshAll(); }}
+      refreshing={refreshing}
       onEndReachedThreshold={0.5}
       onEndReached={() => { if (posts.cursor && posts.state === "ready") void loadPosts(posts.cursor); }}
       ListFooterComponent={posts.state === "more" ? <View style={{ height: 64 }}><Loading label=" " /></View> : undefined}

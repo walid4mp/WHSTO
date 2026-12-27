@@ -25,6 +25,8 @@ import { C, FONT, R, S } from "../../lib/theme";
 import { ReelStage, webLocked } from "../../components/reels/ReelStage";
 import { useReelStickers } from "../../components/reels/Interactive";
 import type { ReelEdit } from "../../components/reels/model";
+import { pauseAllVideos, registerPlayer } from "../../lib/playback";
+import { useTabRefresh } from "../../lib/tabRefresh";
 
 type Media = { id: string; kind: string; status: string; urls: Record<string, string>; durationMs?: number | null };
 const WHITE = "#FFFFFF";
@@ -46,6 +48,7 @@ function ReelVideo({ m, playing, muted, active }: { m: Media; playing: boolean; 
   const { t } = useI18n();
   const src = abs(m.urls.mp4 ?? m.urls.video) ?? null;
   const player = useVideoPlayer(src, (p) => { p.loop = true; p.muted = muted || webLocked(); p.timeUpdateEventInterval = 0.25; });
+  useEffect(() => registerPlayer(player), [player]);
   const st = useEvent(player, "statusChange", { status: player.status });
   useEffect(() => { if (playing) player.play(); else player.pause(); }, [playing, player]);
   useEffect(() => { setMuted(player, muted || webLocked()); }, [muted, player]);
@@ -293,6 +296,14 @@ export default function Reels() {
     } catch (e) { setError(e); setState("error"); }
   }, [start]);
   useEffect(() => { setActive(0); load(0); }, [load]);
+  // ضغطتان على زر الريلز: إيقاف المقطع الحالي وصوته، ثم العودة إلى البداية بمقاطع جديدة
+  const listRef = useRef<FlatList<Post>>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  useTabRefresh("reels", async () => {
+    if (refreshing || state === "loading") return;
+    setRefreshing(true); pauseAllVideos();
+    try { listRef.current?.scrollToOffset({ offset: 0, animated: false }); setActive(0); await load(0); } finally { setRefreshing(false); }
+  });
   // تعثّر التحميل بسبب الشبكة؟ يُعاد تلقائياً حين يعود الاتصال (من حيث توقف)
   const stalled = state === "error" && isTransientError(error);
   const hasItems = items.length > 0;
@@ -316,7 +327,9 @@ export default function Reels() {
   if (!items.length) return <Screen><Empty icon="reels" title={t("feed.emptyDiscover")} /></Screen>;
   return (
     <View style={{ flex: 1, backgroundColor: "#000", direction: rtl ? "rtl" : "ltr" }} onLayout={(e) => setH(e.nativeEvent.layout.height)}>
+      {refreshing && <View pointerEvents="none" style={{ position: "absolute", top: ins.top + 56, alignSelf: "center", zIndex: 5, backgroundColor: "rgba(0,0,0,.55)", borderRadius: 20, padding: 8 }} testID="reels-refreshing"><ActivityIndicator color="#fff" /></View>}
       <FlatList
+        ref={listRef}
         data={items}
         keyExtractor={(p) => p.id}
         pagingEnabled

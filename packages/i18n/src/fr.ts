@@ -291,6 +291,7 @@ const fr: Dict = {
     content_policy_violation: "Ce contenu enfreint les règles de la communauté", wallet_frozen: "Portefeuille gelé", ai_not_configured: "L'assistant IA n'est pas activé sur le serveur", ai_daily_limit_reached: "Limite quotidienne atteinte",
     rtc_not_configured: "Les appels et le live nécessitent un serveur LiveKit configuré", payments_not_configured: "Le prestataire de paiement n'est pas configuré", slug_taken: "Cet identifiant est pris", already_subscribed: "Vous êtes déjà abonné", email_not_verified: "Vérifiez d'abord votre e-mail",
   },
+  video: { failed: "Impossible de lire cette vidéo", play: "Lire la vidéo" },
   upload: { uploadingFiles: "Envoi des fichiers…", preparing: "Préparation…", uploading: "Envoi {p} %", processing: "Traitement…", ready: "Prêt ✓", failed: "Échec de l'envoi", retry: "Réessayer", retryAll: "Réessayer les fichiers en échec", cancel: "Annuler l'envoi", image: "Image", video: "Vidéo", waitUploads: "Attendez la fin de l'envoi et du traitement de vos fichiers.", someFailed: "Certains fichiers n'ont pas été envoyés. Réessayez ou retirez-les avant de publier.", published: "Publié", camera: "Appareil photo", gallery: "Galerie", cameraDenied: "Autorisez l'accès à l'appareil photo dans les réglages du téléphone.", videoHint: "Vidéo jusqu'à 3 minutes", storyVideoHint: "Vidéo jusqu'à 60 secondes" },
   gr: {
     rooms: "Salons", myRooms: "Mes salons", publicRooms: "Salons publics", createRoom: "Créer un salon", joinByCode: "Rejoindre avec un code", code: "Code du salon",

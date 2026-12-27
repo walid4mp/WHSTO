@@ -14,6 +14,7 @@ import { loadTonePrefs, playCallTone, playMessageTone, startRingback, startRingt
 import { C, FONT, S, glow } from "../lib/theme";
 import { Avatar, Txt, useToast } from "./ui";
 import { Icon } from "./Icon";
+import { useHoldPlayback } from "../lib/playback";
 
 export type CallCard = { id: string; username: string; displayName: string; avatarUrl: string | null; verifiedType?: string | null };
 export type CallParty = CallCard & { state: string; screenSharing: boolean; joinedAt: string | null };
@@ -102,6 +103,7 @@ export function CallProvider({ enabled, children }: { enabled: boolean; children
   const ins = useSafeAreaInsets();
   const [ringing, setRinging] = useState<Ringing | null>(null);
   const [active, setActive] = useState<Active | null>(null);
+  useHoldPlayback("call", !!ringing || !!active);
   const [call, setCall] = useState<CallInfo | null>(null);
   const [parties, setParties] = useState<CallParty[]>([]);
   const [speaker, setSpeakerState] = useState(false);

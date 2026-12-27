@@ -9,6 +9,7 @@ import Svg, { Path } from "react-native-svg";
 import { C, FONT } from "../../lib/theme";
 import { Icon } from "../Icon";
 import { RATIO, VB_H, VB_W, WHSTO_STICKERS, audioSrc, linkHost, mediaSrc, parseBackground, strokePath, type MediaLite, type Overlay, type Sticker, type StoryData } from "./model";
+import { registerPlayer } from "../../lib/playback";
 
 /** خطوط النص (نفس الأسماء في الموقع) */
 export function fontStyle(o: Overlay, fs: number): TextStyle {
@@ -97,6 +98,7 @@ function StoryVideo({ media, playing, muted, volume, start, end, loopTrim, onPro
 }) {
   const src = mediaSrc(media) ?? null;
   const player = useVideoPlayer(src, (p) => setProps(p, { loop: false, timeUpdateEventInterval: 0.1 }));
+  useEffect(() => registerPlayer(player), [player]);
   const cb = useRef({ onProgress, onEnd, onReady, start, end, loopTrim, playing });
   useEffect(() => { cb.current = { onProgress, onEnd, onReady, start, end, loopTrim, playing }; });
   const ended = useRef(false);

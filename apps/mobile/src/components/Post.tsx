@@ -15,6 +15,7 @@ import { Avatar, Button, Chip, Row, Sheet, SwitchRow, Txt, Verified, useToast } 
 import { Icon } from "./Icon";
 import { Appear, Burst, DoubleTapLike, Pop, Pressy } from "./motion";
 import { haptic } from "../lib/motion";
+import { registerPlayer, useFeedPlay, usePlaybackHeld, usePostSlot, useVideoMuted } from "../lib/playback";
 import { hasSavableMedia, isPureRepost, usePostMenu } from "./PostMenu";
 
 export type Post = Record<string, any>;
@@ -34,10 +35,61 @@ export function RichText({ text, style, linkColor = C.blue }: { text: string; st
   );
 }
 
+/** مشغّل مقطع واحد مسجَّل لدى مدير التشغيل: يتوقف تلقائياً حين يبدأ غيره، ويعرض خطأ مع إعادة محاولة */
+function PlayerVideo({ src, height, play, loop, contentFit, controls, feed }: { src: string | null; height: number; play: boolean; loop: boolean; contentFit: "contain" | "cover"; controls: boolean; feed: boolean }) {
+  const { t } = useI18n();
+  const [muted, setMuted] = useVideoMuted();
+  const held = usePlaybackHeld();
+  const [failed, setFailed] = useState(false);
+  const player = useVideoPlayer(src, (p) => { p.loop = loop; p.muted = feed ? muted : false; });
+  useEffect(() => registerPlayer(player), [player]);
+  useEffect(() => {
+    const sub = player.addListener("statusChange", ({ status }) => setFailed(status === "error"));
+    return () => sub.remove();
+  }, [player]);
+  useEffect(() => { if (feed) player.muted = muted; }, [feed, muted, player]);
+  useEffect(() => { if (play && !held && !failed) player.play(); else player.pause(); }, [play, held, failed, player]);
+  // إيقاف كامل للصوت عند إزالة المشغّل (مغادرة الشاشة أو تمرير المقطع خارجها)
+  useEffect(() => () => { try { player.pause(); } catch { /* محرَّر */ } }, [player]);
+  const retry = () => { setFailed(false); try { player.replace(src); if (play) player.play(); } catch { setFailed(true); } };
+  return (
+    <View style={{ width: "100%", height, backgroundColor: "#000" }}>
+      <VideoView player={player} style={StyleSheet.absoluteFill} contentFit={contentFit} nativeControls={controls && !failed} />
+      {feed && !failed && (
+        <Pressable onPress={() => setMuted(!muted)} accessibilityRole="button" accessibilityLabel={muted ? t("reels.unmute") : t("reels.mute")} hitSlop={8} testID="video-mute"
+          style={{ position: "absolute", bottom: 10, end: 10, width: 34, height: 34, borderRadius: 17, backgroundColor: "rgba(0,0,0,.55)", alignItems: "center", justifyContent: "center" }}>
+          <Icon name={muted ? "volume-off" : "volume"} size={17} color="#fff" />
+        </Pressable>
+      )}
+      {failed && (
+        <View style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center", gap: S(1), backgroundColor: "rgba(0,0,0,.7)" }]} testID="video-error">
+          <Icon name="alert" size={26} color="#fff" />
+          <Txt style={{ color: "#fff" }}>{t("video.failed")}</Txt>
+          <Button small kind="secondary" title={t("common.retry")} onPress={retry} testID="video-retry" />
+        </View>
+      )}
+    </View>
+  );
+}
+
+/**
+ * مقطع فيديو. داخل الخلاصة: مشغّل واحد فقط للمقطع النشط (يحدده التمرير)، والبقية صورة غلاف
+ * بزر تشغيل — فلا تتراكم مشغّلات في الذاكرة. خارجها (صفحة المنشور، المحادثة): مشغّل بعناصر تحكم.
+ */
 export function VideoBlock({ m, height, autoPlay = false, loop = false, contentFit = "contain" }: { m: MediaItem; height: number; autoPlay?: boolean; loop?: boolean; contentFit?: "contain" | "cover" }) {
-  const player = useVideoPlayer(abs(m.urls.mp4 ?? m.urls.video) ?? null, (p) => { p.loop = loop; if (autoPlay) p.play(); });
-  useEffect(() => { if (autoPlay) player.play(); else player.pause(); }, [autoPlay, player]);
-  return <VideoView player={player} style={{ width: "100%", height, backgroundColor: "#000" }} contentFit={contentFit} nativeControls={!autoPlay} />;
+  const { t } = useI18n();
+  const feed = useFeedPlay(), slot = usePostSlot();
+  const src = abs(m.urls.mp4 ?? m.urls.video) ?? null;
+  if (!feed || !slot) return <PlayerVideo src={src} height={height} play={autoPlay} loop={loop} contentFit={contentFit} controls={!autoPlay} feed={false} />;
+  const key = `${slot}:${m.id}`;
+  if (feed.active === key) return <PlayerVideo src={src} height={height} play loop contentFit={contentFit} controls={false} feed />;
+  const poster = abs(m.urls.poster);
+  return (
+    <Pressable onPress={() => feed.setActive(key)} accessibilityRole="button" accessibilityLabel={t("video.play")} style={{ width: "100%", height, backgroundColor: "#000", alignItems: "center", justifyContent: "center" }} testID="video-poster">
+      {!!poster && <Image source={{ uri: poster }} style={StyleSheet.absoluteFill} contentFit={contentFit} />}
+      <View style={{ width: 54, height: 54, borderRadius: 27, backgroundColor: "rgba(0,0,0,.55)", alignItems: "center", justifyContent: "center" }}><Icon name="play" size={24} color="#fff" fill /></View>
+    </Pressable>
+  );
 }
 
 /** وسيط واحد بأبعاد محددة: صورة (مع إعجاب بالنقرتين) أو مقطع بعناصر تحكم */

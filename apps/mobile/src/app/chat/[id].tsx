@@ -211,6 +211,10 @@ function SystemNote({ m, members }: { m: Msg; members: Member[] }) {
   return <View style={{ alignSelf: "center", backgroundColor: "rgba(0,0,0,0.35)", borderRadius: R.pill, paddingHorizontal: S(1.5), paddingVertical: 4 }}><Txt variant="faint" style={{ color: "#ddd" }}>{txt}</Txt></View>;
 }
 
+/** نص الرسالة غير المرسل لكل محادثة: يبقى عند الخروج من المحادثة أو تحديث قائمة الرسائل (طوال جلسة التطبيق) */
+const unsent = new Map<string, string>();
+const keepUnsent = (id: string | undefined, v: string) => { if (!id) return; if (v.trim()) unsent.set(id, v); else unsent.delete(id); };
+
 export default function Chat() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { t, rtl } = useI18n();
@@ -233,9 +237,9 @@ export default function Chat() {
   const [err, setErr] = useState<unknown>(null);
   // حقل الكتابة غير متحكَّم فيه: لوحة المفاتيح العربية (والتصحيح التلقائي) تحتفظ بالنص أثناء التركيب
   // ولا يُعاد ضبطه مع كل حرف؛ النص في مرجع، والحالة لما تحتاجه الواجهة فقط
-  const textRef = useRef("");
-  const [hasText, setHasText] = useState(false);
-  const [seed, setSeed] = useState({ key: 0, value: "" });
+  const textRef = useRef(unsent.get(id ?? "") ?? "");
+  const [hasText, setHasText] = useState(() => !!textRef.current.trim());
+  const [seed, setSeed] = useState(() => ({ key: 0, value: textRef.current }));
   const [dir, setDir] = useState<"rtl" | "ltr">(rtl ? "rtl" : "ltr");
   const [delivAt, setDelivAt] = useState<Record<string, string | null>>({});
   const [presence, setPresence] = useState<Record<string, { online: boolean | null; lastSeenAt: string | null }>>({});
@@ -300,7 +304,7 @@ export default function Chat() {
     setSeed((x) => ({ key: x.key + 1, value: v }));
     if (focus) setTimeout(() => input.current?.focus(), 60);
   }, [rtl]);
-  const clearComposer = () => { textRef.current = ""; setHasText(false); input.current?.clear(); };
+  const clearComposer = () => { textRef.current = ""; keepUnsent(id, ""); setHasText(false); input.current?.clear(); };
   const stopTyping = useCallback(() => {
     if (typingStop.current) { clearTimeout(typingStop.current); typingStop.current = null; }
     if (lastTyping.current) { lastTyping.current = 0; getSocket()?.emit("typing", { conversationId: id, typing: false }); }
@@ -504,7 +508,7 @@ export default function Chat() {
   };
   const cancelUpload = () => { uplCtl.current?.abort(); setUpl(null); };
   const onType = (v: string) => {
-    textRef.current = v;
+    textRef.current = v; keepUnsent(id, v);
     // المؤشر في نهاية النص بعد الكتابة؛ يحدّثه onSelectionChange إن نقله المستخدم
     selRef.current = { start: v.length, end: v.length };
     const has = !!v.trim();

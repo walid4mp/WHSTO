@@ -2,9 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, isTransientError, onReconnected } from "../lib/api";
 import { useI18n } from "../lib/i18n";
-import { PostCard, type Post } from "./Post";
+import { FeedAutoplayCtx, PostCard, type Post } from "./Post";
 import { isPureRepost } from "./PostMenu";
 import { Empty, ErrorState, Loading, Spinner } from "./ui";
+import { useTabRefresh } from "../lib/tabRefresh";
+import { isReduced } from "../lib/motion";
 import { Icon } from "./Icon";
 import { stagger } from "./motion";
 
@@ -34,6 +36,8 @@ export function GridCell({ post, index, pinned, onMenu }: { post: Post; index?: 
 }
 
 type FeedProps = {
+  /** مفتاح القسم في شريط التنقل: الضغط مرتين عليه يعيد الخلاصة إلى الأعلى ويجلب الجديد */
+  tab?: string;
   path: string; query?: Record<string, string>; emptyTitle: string; emptySub?: string; emptyIcon?: string; prepend?: Post[];
   /** شارة «مثبّت» والمنشورات المثبتة (يرسلها الخادم مع الصفحة الأولى من «الكل» في الملف الشخصي) */
   showPinned?: boolean;
@@ -42,13 +46,13 @@ type FeedProps = {
 };
 
 /** قائمة منشورات مع ترقيم بالمؤشر وتحميل تلقائي عند التمرير وحالات التحميل/الفراغ/الخطأ */
-export default function Feed({ path, query, emptyTitle, emptySub, emptyIcon = "inbox", prepend, showPinned, grid }: FeedProps) {
+export default function Feed({ path, query, emptyTitle, emptySub, emptyIcon = "inbox", prepend, showPinned, grid, tab }: FeedProps) {
   const { t } = useI18n();
   const [items, setItems] = useState<Post[]>([]);
   const [pinned, setPinned] = useState<Post[]>([]);
   // الخلاصات الزمنية تُرجع nextCursor، والمرتّبة (الاستكشاف و Reels) تُرجع nextPage
   const [cursor, setCursor] = useState<{ cursor?: string; page?: number } | null>(null);
-  const [state, setState] = useState<"loading" | "ready" | "error" | "more">("loading");
+  const [state, setState] = useState<"loading" | "ready" | "error" | "more" | "refresh">("loading");
   const [error, setError] = useState<unknown>(null);
   // بداية آخر دفعة محمّلة: عناصرها تظهر بتتابع يبدأ من 0 (العناصر الأقدم ظهرت من قبل)
   const [batchStart, setBatchStart] = useState(0);
@@ -56,8 +60,8 @@ export default function Feed({ path, query, emptyTitle, emptySub, emptyIcon = "i
   useEffect(() => { count.current = items.length; }, [items]);
   const sentinel = useRef<HTMLDivElement>(null);
   const key = path + JSON.stringify(query ?? {});
-  const load = useCallback(async (c: { cursor?: string; page?: number } | null) => {
-    setState(c ? "more" : "loading");
+  const load = useCallback(async (c: { cursor?: string; page?: number } | null, mode: "loading" | "refresh" = "loading") => {
+    setState(c ? "more" : mode);
     try {
       const r = await api<{ items: Post[]; nextCursor?: string | null; nextPage?: number | null; pinned?: Post[] }>(path, { query: { ...query, cursor: c?.cursor, page: c?.page } });
       setBatchStart(c ? count.current : 0);
@@ -67,6 +71,12 @@ export default function Feed({ path, query, emptyTitle, emptySub, emptyIcon = "i
     } catch (e) { setError(e); setState("error"); }
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setItems([]); setPinned([]); load(null); }, [load]);
+  // ضغطتان على زر القسم: العودة إلى الأعلى وجلب الجديد دون تفريغ ما يُعرض (ولا طلب ثانٍ أثناء الأول)
+  useTabRefresh(tab, async () => {
+    if (state === "loading" || state === "refresh") return;
+    window.scrollTo({ top: 0, behavior: isReduced() ? "auto" : "smooth" });
+    await load(null, "refresh");
+  });
   // تعثّرت الخلاصة بسبب الشبكة؟ تُعاد تلقائياً حين يعود الاتصال (من حيث توقفت)
   const stalled = state === "error" && isTransientError(error);
   const hasItems = items.length > 0;
@@ -93,9 +103,10 @@ export default function Feed({ path, query, emptyTitle, emptySub, emptyIcon = "i
   if (!all.length) return <Empty icon={emptyIcon} title={emptyTitle} sub={emptySub} />;
   return (
     <div>
+      {state === "refresh" && <div className="tab-refreshing" role="status" aria-label={t("common.loading")} data-testid="tab-refreshing"><Spinner /></div>}
       {grid
         ? <div className="post-grid">{all.map((p, i) => <GridCell key={p.id} post={p} index={Math.max(0, i - pre.length - batchStart)} pinned={pinnedIds.has(p.id)} />)}</div>
-        : all.map((p, i) => <PostCard key={p.id} post={p} compact showPinned={showPinned} appear={Math.max(0, i - pre.length - batchStart)} onRemoved={remove} onAuthorHidden={hideAuthor} />)}
+        : all.map((p, i) => <FeedAutoplayCtx.Provider key={p.id} value><PostCard post={p} compact showPinned={showPinned} appear={Math.max(0, i - pre.length - batchStart)} onRemoved={remove} onAuthorHidden={hideAuthor} /></FeedAutoplayCtx.Provider>)}
       <div ref={sentinel} style={{ height: 1 }} />
       {state === "more" && <div className="state"><Spinner /></div>}
       {state === "error" && <ErrorState error={error} onRetry={() => load(cursor)} />}

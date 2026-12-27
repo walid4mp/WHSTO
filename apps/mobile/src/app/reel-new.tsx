@@ -21,6 +21,7 @@ import { COLORS, EMOJIS, LIMITS, STICKER_SPOTS, VB_H, VB_W, WHSTO_STICKERS, clam
 import { MentionComposer, type ComposerHandle } from "../components/comments/MentionComposer";
 import { ReelStage } from "../components/reels/ReelStage";
 import { ASPECTS, EFFECTS, FILTERS, FILTER_SWATCH, SPEEDS, outDuration, type Aspect, type Effect, type Filter, type ReelEdit, type ReelMusic } from "../components/reels/model";
+import { useHoldPlayback } from "../lib/playback";
 
 type Tool = null | "text" | "emoji" | "draw" | "stickers" | "music" | "edit" | "filters" | "cover";
 type Track = { id: string; title: string; artist: string | null; durationMs: number; url: string | null; licenseNote?: string | null };
@@ -50,6 +51,7 @@ function Pill({ label, on, onPress, testID, color }: { label: string; on?: boole
  * اختيار الغلاف (يستخرجه الخادم)، المسودات، وإعدادات النشر. ما يُعرض هنا هو نفسه ما يراه المشاهدون (ReelStage).
  */
 export default function NewReel() {
+  useHoldPlayback("camera");
   const { t, rtl } = useI18n();
   const toast = useToast();
   const ins = useSafeAreaInsets();

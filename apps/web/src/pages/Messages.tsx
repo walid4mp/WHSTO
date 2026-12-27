@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useI18n } from "../lib/i18n";
 import { useAuth } from "../lib/auth";
@@ -8,6 +8,7 @@ import { errorText } from "../lib/errors";
 import { timeAgo } from "../lib/format";
 import { getSocket } from "../lib/realtime";
 import { Avatar, Empty, ErrorState, Loading, Modal, Tabs, UserLine, Verified, useAsync, useToast } from "../components/ui";
+import { useTabRefresh } from "../lib/tabRefresh";
 import { Icon } from "../components/Icon";
 import { useCalls } from "../components/Calls";
 import { stagger, useFx, type GiftEvent } from "../components/motion";
@@ -154,7 +155,12 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
   const [cursor, setCursor] = useState<string | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "error" | "locked">("loading");
   const [err, setErr] = useState<unknown>(null);
-  const [text, setText] = useState("");
+  // نص الرسالة غير المرسل يُحفظ لكل محادثة في الجلسة: يبقى بعد تحديث القائمة أو الخروج والعودة
+  const [text, setTextRaw] = useState(() => { try { return sessionStorage.getItem(`whsto.unsent.${id}`) ?? ""; } catch { return ""; } });
+  const setText = useCallback((v: string) => {
+    setTextRaw(v);
+    try { if (v.trim()) sessionStorage.setItem(`whsto.unsent.${id}`, v); else sessionStorage.removeItem(`whsto.unsent.${id}`); } catch { /* تخزين الجلسة غير متاح */ }
+  }, [id]);
   const [notesOpen, setNotesOpen] = useState(false);
   const [draftSt, setDraftSt] = useState<DraftStatus | null>(null);
   const [draftOpen, setDraftOpen] = useState<any>(null);
@@ -499,7 +505,7 @@ function Thread({ id, onRead }: { id: string; onRead: () => void }) {
               {m.replyTo && <button type="button" className="reply-quote xs" onClick={() => jump(m.replyTo.id)}>{m.replyTo.body ?? t(m.replyTo.protected ? "messages.preview.ephemeral" : `messages.preview.${m.replyTo.kind}`)}</button>}
               {m.deleted ? <i className="muted">{t("messages.deleted")}</i> : m.kind === "location" ? <LocationBubble m={m as any} now={now} mine={!!m.mine} /> : m.kind === "poll" ? <PollBubble m={m as any} mine={!!m.mine} now={now} names={(uid) => uid === user?.id ? t("loc.you") : (c?.members.find((u: { id: string }) => u.id === uid)?.displayName ?? "")} onPoll={(p) => setMsgs((x) => x.map((y) => (y.id === m.id ? { ...y, poll: p } : y)))} /> : m.ephemeral ? <EphemeralBubble m={m as any} onOpened={(r) => setMsgs((x) => x.map((y) => (y.id === m.id && y.ephemeral ? { ...y, expiresAt: r.expiresAt, ephemeral: { ...y.ephemeral, myOpens: r.opens, remaining: r.remaining } } : y)))} /> : <>
                 {m.media?.kind === "image" && <img src={m.media.urls.md ?? m.media.urls.lg} alt="" style={{ borderRadius: 12, maxHeight: 320, maxWidth: "100%" }} />}
-                {m.media?.kind === "video" && <video src={m.media.urls.mp4} controls style={{ borderRadius: 12, maxHeight: 320, maxWidth: "100%" }} />}
+                {m.media?.kind === "video" && <video data-media="" src={m.media.urls.mp4} controls style={{ borderRadius: 12, maxHeight: 320, maxWidth: "100%" }} />}
                 {m.media?.kind === "audio" && (m.meta?.voice
                   ? <VoicePlayer id={m.id} src={m.media.urls.audio ?? (Object.values(m.media.urls)[0] as string)} waveform={m.meta.waveform} durationMs={m.meta.durationMs ?? m.media.durationMs} />
                   : <audio src={m.media.urls.audio ?? (Object.values(m.media.urls)[0] as string)} controls />)}
@@ -625,6 +631,8 @@ export default function Messages() {
   const [newChat, setNewChat] = useState(false);
   const [menuFor, setMenuFor] = useState<Conv | null>(null);
   const list = useAsync(() => api<{ items: Conv[] }>("/conversations", { query: { filter } }), [filter]);
+  // ضغطتان على زر الرسائل: تحديث القائمة وعدد غير المقروء فقط؛ المحادثة المفتوحة ونصها غير المرسل لا يُمسّان
+  useTabRefresh("/messages", () => { if (!list.loading) list.reload(); });
   useEffect(() => {
     const s = getSocket();
     const h = () => list.reload();

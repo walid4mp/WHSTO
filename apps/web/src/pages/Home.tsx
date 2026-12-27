@@ -15,7 +15,7 @@ export default function Home() {
       <Stories />
       <Composer onPosted={(p) => setMine((m) => [p, ...m])} />
       <Tabs value={tab} onChange={setTab} items={[["discover", t("feed.forYou")], ["following", t("feed.following")], ["trending", t("feed.trending")]]} />
-      <Feed path={`/feed/${tab}`} prepend={tab === "trending" ? [] : mine} emptyTitle={tab === "following" ? t("feed.emptyFollowing") : t("feed.emptyDiscover")} />
+      <Feed tab="/home" path={`/feed/${tab}`} prepend={tab === "trending" ? [] : mine} emptyTitle={tab === "following" ? t("feed.emptyFollowing") : t("feed.emptyDiscover")} />
     </main>
   );
 }

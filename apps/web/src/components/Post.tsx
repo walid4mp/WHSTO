@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { FeedVideo } from "./FeedVideo";
 import { PostLinkButton } from "./PostLink";
 import { Link, useNavigate } from "react-router-dom";
 import { useI18n } from "../lib/i18n";
@@ -51,8 +52,9 @@ function BodyText({ text, full }: { text: string; full?: boolean }) {
 
 function MediaTile({ m, gallery }: { m: MediaItem; gallery?: boolean }) {
   const { t } = useI18n();
+  const autoPlay = useContext(FeedAutoplayCtx);
   if (m.status !== "ready") return <div className="state small">{t("feed.processing")}</div>;
-  if (m.kind === "video") return <video src={m.urls.mp4 ?? m.urls.video} poster={m.urls.poster} controls playsInline preload="metadata" />;
+  if (m.kind === "video") return <FeedVideo src={m.urls.mp4 ?? m.urls.video} poster={m.urls.poster} autoPlay={autoPlay} />;
   const src = m.urls.md ?? m.urls.lg ?? (Object.values(m.urls)[0] as string);
   return <img src={src} srcSet={m.urls.lg ? `${m.urls.md} 720w, ${m.urls.lg} 1440w` : undefined} sizes="(max-width: 640px) 100vw, 640px" alt={m.alt ?? ""} loading="lazy" width={m.width ?? undefined} height={m.height ?? undefined} draggable={false} style={gallery ? { height: "100%" } : undefined} />;
 }
@@ -295,3 +297,6 @@ export function PostCard(props: CardProps) {
   if (isPureRepost(props.post)) return <RepostCard {...props} />;
   return <PostBody {...props} />;
 }
+
+/** داخل الخلاصة فقط: تشغيل تلقائي بحسب الظهور */
+export const FeedAutoplayCtx = createContext(false);
