@@ -11,6 +11,7 @@ import { confirmAction } from "../lib/confirm";
 import { C, F, FONT, R, S } from "../lib/theme";
 import { Button, Card, Chip, Empty, ErrorState, Field, Gradient, Header, IconButton, Loading, Notice, Row, Screen, Sheet, Tabs, Txt, useToast } from "../components/ui";
 import { Icon } from "../components/Icon";
+import { useComposerInset } from "../lib/keyboard";
 
 type Msg = { role: "user" | "assistant"; content: string };
 type Conv = { id: string; title: string; updatedAt: string };
@@ -60,6 +61,7 @@ function Chat() {
     try { const r = await api<{ conversation: { id: string; messages: Msg[] } }>(`/ai/conversations/${id}`); setCid(id); setMsgs(r.conversation.messages); } catch (x) { toast(errorText(x, t)); }
   };
   const fresh = () => { setCid(null); setMsgs([]); setErr(null); };
+  const bottomInset = useComposerInset();
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       <Row style={{ paddingHorizontal: S(2), justifyContent: "space-between" }}>
@@ -72,7 +74,7 @@ function Chat() {
         {busy && <Bubble m={{ role: "assistant", content: "…" }} />}
       </ScrollView>
       {err && <View style={{ paddingHorizontal: S(2), paddingBottom: S(1) }}><Notice text={err} /></View>}
-      <Row style={{ paddingHorizontal: S(2), paddingBottom: S(1.5), alignItems: "flex-end" }}>
+      <Row style={{ paddingHorizontal: S(2), paddingBottom: S(1.5) + bottomInset, alignItems: "flex-end" }}>
         <View style={{ flex: 1 }}>
           <TextInput value={text} onChangeText={setText} placeholder={t("ai.placeholder")} placeholderTextColor={C.faint} multiline maxLength={8000} accessibilityLabel={t("ai.placeholder")}
             style={{ minHeight: 48, maxHeight: 140, borderRadius: R.lg, borderWidth: 1, borderColor: C.border, backgroundColor: C.surface, color: C.text, fontFamily: FONT.regular, fontSize: F.md, paddingHorizontal: S(1.5), paddingVertical: 12, textAlignVertical: "top" }} />
@@ -140,9 +142,10 @@ function Studio() {
     } catch (x) { setErr(errorText(x, t)); } finally { setBusy(false); }
   };
   const copy = async () => { if (out === null) return; await Clipboard.setStringAsync(out); toast(t("common.copied")); };
+  const bottomInset = useComposerInset();
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: S(2), paddingTop: 0, gap: S(1.5) }}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: S(2), paddingTop: 0, paddingBottom: S(2) + bottomInset, gap: S(1.5) }}>
         <Row gap={1} style={{ flexWrap: "wrap" }}>{TOOLS.map((k) => <Chip key={k} label={t(`ai.${k}`)} active={tool === k} onPress={() => pick(k)} />)}</Row>
         <Field label={t("ai.input")} value={input} onChangeText={setInput} multiline maxLength={5000} />
         {OPTIONS[tool] && <Row gap={1} style={{ flexWrap: "wrap" }}>{OPTIONS[tool].map((o) => <Chip key={o} label={t(`ai.opts.${o}`)} active={opt === o} onPress={() => setOpt(o)} />)}</Row>}

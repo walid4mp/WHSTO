@@ -16,6 +16,7 @@ import { MentionText, type Mention } from "../../components/comments/MentionText
 import { MentionComposer, type ComposerHandle } from "../../components/comments/MentionComposer";
 import { Icon } from "../../components/Icon";
 import { C, FONT, R, S } from "../../lib/theme";
+import { useComposerInset } from "../../lib/keyboard";
 
 type Author = { id: string; username: string; displayName: string; avatarUrl: string | null };
 type Cm = { id: string; parentId: string | null; body: string; createdAt: string; editedAt?: string | null; likeCount: number; replyCount?: number; liked: boolean; myReaction?: string | null; reactions?: { type: string; count: number }[]; mentions?: Mention[]; pinned?: boolean; author: Author };
@@ -30,6 +31,7 @@ const REACTIONS: Record<string, string> = { like: "👍", love: "❤️", haha: 
  * - تفاعلات بالرموز، إشارات @ مع اقتراحات، تعديل وحذف وإبلاغ ونسخ
  */
 export default function PostPage() {
+  const bottomInset = useComposerInset();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { t, locale, rtl } = useI18n();
   const { user } = useAuth();
@@ -260,13 +262,13 @@ export default function PostPage() {
             <IconButton name="x" size={16} label={t("common.cancel")} onPress={() => { if (editing) composer.current?.clear(); setEditing(null); setReplyTo(null); }} />
           </Row>
         )}
-        {(canComment || editing) && <Row style={{ padding: S(1), borderTopWidth: 1, borderTopColor: C.border, backgroundColor: C.bgElevated }}>
+        {(canComment || editing) ? <Row style={{ padding: S(1), paddingBottom: S(1) + bottomInset, borderTopWidth: 1, borderTopColor: C.border, backgroundColor: C.bgElevated }}>
           <MentionComposer ref={composer} testID="comment-input" onChange={(v) => setHasText(!!v.trim())} placeholder={t("feed.writeComment")} maxLength={2000} accessibilityLabel={t("feed.writeComment")} />
           {giftTo && !editing && <IconButton testID="comment-gift" name="gift" label={t("gifts.send")} color={C.gold} onPress={() => setGifting(true)} />}
           {editing
             ? <Button small title={t("common.save")} loading={sending} disabled={!hasText || sending} onPress={send} />
             : <IconButton testID="comment-send" name="send" label={t("common.send")} color={hasText && !sending ? C.violet : C.faint} onPress={send} disabled={!hasText || sending} />}
-        </Row>}
+        </Row> : <View style={{ height: bottomInset }} />}
       </KeyboardAvoidingView>
       {gifting && giftTo && <GiftPicker receiverId={giftTo.id} receiverName={giftTo.displayName} postId={id} onClose={() => setGifting(false)} />}
       <ActionSheet visible={menu?.mode === "main"} onClose={() => setMenu(null)} title={t("feed.commentOptions")} actions={menu ? actionsFor(menu.c) : []} />

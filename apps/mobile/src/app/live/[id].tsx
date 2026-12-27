@@ -22,6 +22,7 @@ import { GiftPicker, giftIcon } from "../../components/Gifts";
 import { RoundBtn } from "../../components/Calls";
 import type { LiveComment, LiveHost, LivePinned, LiveT, LiveViewer } from "../../components/live";
 import { typeOf, useVerificationTypes } from "../../lib/verification";
+import { useComposerInset } from "../../lib/keyboard";
 
 type Rtc = { url: string; token: string };
 type Loc = { ar: string; en: string; fr: string };
@@ -47,6 +48,7 @@ export default function LiveScreen() {
   const toast = useToast();
   const fx = useFx();
   const ins = useSafeAreaInsets();
+  const bottomInset = useComposerInset();
   const { height } = useWindowDimensions();
   const s = useAsync(() => api<{ live: LiveT }>(`/live/${id}`), [id]);
   const live = s.data?.live;
@@ -312,7 +314,7 @@ export default function LiveScreen() {
         </View>
       ) : (
         <KeyboardAvoidingView behavior="padding" style={{ position: "absolute", bottom: 0, start: 0, end: 0 }}>
-          <Gradient colors={["transparent", "rgba(0,0,0,0.72)"]} horizontal={false} style={{ paddingHorizontal: S(1.5), paddingTop: S(3), paddingBottom: ins.bottom + S(1.5), gap: S(1) }}>
+          <Gradient colors={["transparent", "rgba(0,0,0,0.72)"]} horizontal={false} style={{ paddingHorizontal: S(1.5), paddingTop: S(3), paddingBottom: bottomInset + S(1.5), gap: S(1) }}>
             {giftFeed.map((g) => (
               <View key={g.id} style={{ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(245,184,61,0.85)", borderRadius: R.pill, paddingHorizontal: S(1), paddingVertical: 3 }}>
                 <Image source={{ uri: giftIcon(g.icon) }} style={{ width: 22, height: 22 }} contentFit="contain" />

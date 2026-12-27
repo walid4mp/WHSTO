@@ -16,6 +16,7 @@ import { RichText } from "../../../components/Post";
 import { RoundBtn } from "../../../components/Calls";
 import { Avatar, Button, Empty, ErrorState, Header, IconButton, Loading, Notice, Row, Screen, Txt, useToast } from "../../../components/ui";
 import { Icon } from "../../../components/Icon";
+import { useComposerInset } from "../../../lib/keyboard";
 
 /** قناة مجتمع (نفس /c/:id/:channelId في الويب): محادثة نصية لحظية، أو قناة صوت/فيديو/منصة عبر LiveKit */
 export default function ChannelScreen() {
@@ -67,6 +68,7 @@ function ChannelChat({ channel }: { channel: Channel }) {
     try { const r = await api<{ message: ChannelMsg }>(`/channels/${channel.id}/messages`, { body: { body: b } }); if (r.message) setItems((x) => (x.some((y) => y.id === r.message.id) ? x : [r.message, ...x])); }
     catch (x) { toast(errorText(x, t)); setBody(b); } finally { setSending(false); }
   };
+  const bottomInset = useComposerInset();
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       {!!channel.topic && <Row gap={0.75} style={{ paddingHorizontal: S(2), paddingBottom: S(1) }}><Icon name={channelIcon(channel.type)} size={14} color={C.faint} /><Txt variant="faint" numberOfLines={2} style={{ flex: 1 }}>{channel.topic}</Txt></Row>}
@@ -85,7 +87,7 @@ function ChannelChat({ channel }: { channel: Channel }) {
             </Row>
           )} />
       )}
-      <Row style={{ paddingHorizontal: S(2), paddingVertical: S(1), borderTopWidth: 1, borderTopColor: C.border, alignItems: "flex-end" }}>
+      <Row style={{ paddingHorizontal: S(2), paddingTop: S(1), paddingBottom: S(1) + bottomInset, borderTopWidth: 1, borderTopColor: C.border, alignItems: "flex-end" }}>
         <TextInput value={body} onChangeText={setBody} placeholder={`#${channel.name}`} placeholderTextColor={C.faint} multiline maxLength={4000} accessibilityLabel={channel.name}
           style={{ flex: 1, minWidth: 0, minHeight: 46, maxHeight: 120, borderRadius: R.lg, borderWidth: 1, borderColor: C.border, backgroundColor: C.surface, color: C.text, fontFamily: FONT.regular, fontSize: F.md, paddingHorizontal: S(1.5), paddingVertical: 11, textAlignVertical: "top" }} />
         <IconButton name="send" label={t("common.send")} onPress={send} disabled={!body.trim() || sending} filled />

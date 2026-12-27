@@ -42,6 +42,7 @@ import { giftAsset } from "../../lib/svga";
 import { Sheet } from "../../components/ui";
 import { viewerStore } from "../../components/stories/viewerStore";
 import type { StoryAuthor, StoryData } from "../../components/stories/model";
+import { useComposerInset } from "../../lib/keyboard";
 
 type Msg = { id: string; clientId?: string | null; pending?: boolean; failed?: string | null; profile?: { id: string; username?: string; displayName?: string; avatarUrl?: string | null; verifiedType?: string | null; unavailable?: boolean } | null; conversationId: string; kind?: string; post?: SharedPost | null; story?: SharedStory | null; body: string | null; createdAt: string; editedAt?: string | null; deleted?: boolean; mine?: boolean; media?: { kind: string; urls: Record<string, string>; durationMs?: number | null } | null; sticker?: { url: string } | null; replyTo?: { id?: string; body: string | null; kind?: string } | null; meta?: Record<string, any> | null; reactions?: { userId: string; type: string }[]; pinned?: boolean; forwarded?: boolean; sender?: { id: string; displayName: string; avatarUrl?: string | null }; ephemeral?: Eph; expiresAt?: string | null; location?: Loc | null; poll?: Poll | null; threadRootId?: string | null; thread?: ThreadInfo | null; bookmarked?: boolean };
 
@@ -217,6 +218,7 @@ const keepUnsent = (id: string | undefined, v: string) => { if (!id) return; if 
 
 export default function Chat() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const bottomInset = useComposerInset();
   const { t, rtl } = useI18n();
   const { user } = useAuth();
   const toast = useToast();
@@ -783,7 +785,7 @@ export default function Chat() {
         )}
         {!editing && <OptsChip o={opts} onEdit={() => setOptsOpen(true)} onClear={() => setOpts(NO_OPTS)} />}
         {selected ? (
-          <Row testID="select-bar" style={{ padding: S(1), gap: S(0.5), borderTopWidth: 1, borderTopColor: C.border, backgroundColor: C.surface }}>
+          <Row testID="select-bar" style={{ padding: S(1), paddingBottom: S(1) + bottomInset, gap: S(0.5), borderTopWidth: 1, borderTopColor: C.border, backgroundColor: C.surface }}>
             <IconButton testID="sel-cancel" name="x" label={t("cmp.cancelSelect")} onPress={() => setSelected(null)} />
             <Txt testID="sel-count" variant="bold" style={{ flex: 1 }}>{t("cmp.selected", { n: selected.length })}</Txt>
             <IconButton testID="sel-copy" name="copy" label={t("chat.copy")} disabled={!selMsgs.some((m) => m.body)} onPress={copySelected} />
@@ -791,7 +793,7 @@ export default function Chat() {
             <IconButton testID="sel-delete" name="trash" color={C.danger} label={t("chat.deleteMe")} disabled={!selected.length} onPress={() => void deleteSelected()} />
           </Row>
         ) : (
-        <Row style={{ paddingHorizontal: S(1), paddingVertical: S(0.75), gap: S(0.75), borderTopWidth: 1, borderTopColor: C.border, backgroundColor: C.surface, alignItems: "flex-end" }}>
+        <Row testID="composer-bar" style={{ paddingHorizontal: S(1), paddingTop: S(0.75), paddingBottom: S(0.75) + bottomInset, gap: S(0.75), borderTopWidth: 1, borderTopColor: C.border, backgroundColor: C.surface, alignItems: "flex-end" }}>
           {!recording && <>
             {!editing && (
               <Pressable testID="attach-btn" onPress={() => setAttachOpen(true)} disabled={busy} accessibilityRole="button" accessibilityLabel={t("cmp.attach")} hitSlop={4}
@@ -818,6 +820,7 @@ export default function Chat() {
         </Row>
         )}
         </>}
+        {state === "locked" && <View style={{ height: bottomInset }} />}
       </KeyboardAvoidingView>
       {notesOpen && <NotesSheet conversationId={id} onClose={() => setNotesOpen(false)} />}
       {draftOpen && <DraftSheet conversationId={id} initial={draftOpen} members={(c?.members ?? []) as Member[]} me={user?.id} onClose={() => setDraftOpen(null)}

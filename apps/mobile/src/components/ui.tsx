@@ -14,6 +14,7 @@ import { BADGE_GLYPHS, SEAL_PATH, txt, typeOf, useVerificationTypes } from "../l
 import { router } from "expo-router";
 import { useAvatarStatus, type AvatarStatus as AvatarStatusT } from "../lib/avatarStatus";
 import { useMotion } from "../lib/motion";
+import { useComposerInset } from "../lib/keyboard";
 
 /* ───────────── النصوص ───────────── */
 type TxtVariant = "body" | "muted" | "faint" | "title" | "h1" | "h2" | "small" | "bold" | "label";
@@ -413,6 +414,7 @@ export function ActionSheet({ visible, onClose, title, actions }: { visible: boo
 
 /* ───────────── لوحة سفلية عامة (نماذج قصيرة واختيارات) ───────────── */
 export function Sheet({ onClose, title, children, scroll = true }: { onClose: () => void; title?: string; children: ReactNode; scroll?: boolean }) {
+  const bottomInset = useComposerInset();
   const ins = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const { t, rtl } = useI18n();
@@ -421,7 +423,7 @@ export function Sheet({ onClose, title, children, scroll = true }: { onClose: ()
     <Modal visible transparent animationType={reduced ? "fade" : "slide"} onRequestClose={onClose} statusBarTranslucent>
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <Pressable style={{ flex: 1, backgroundColor: C.overlay }} onPress={onClose} accessibilityLabel={t("common.close")} />
-        <View style={{ direction: rtl ? "rtl" : "ltr", maxHeight: height * 0.88, backgroundColor: C.surface, borderTopLeftRadius: R.xl, borderTopRightRadius: R.xl, paddingTop: S(1), paddingBottom: ins.bottom + S(2), borderWidth: 1, borderColor: C.border }}>
+        <View style={{ direction: rtl ? "rtl" : "ltr", maxHeight: height * 0.88, backgroundColor: C.surface, borderTopLeftRadius: R.xl, borderTopRightRadius: R.xl, paddingTop: S(1), paddingBottom: bottomInset + S(2), borderWidth: 1, borderColor: C.border }}>
           <View style={{ alignSelf: "center", width: 40, height: 4, borderRadius: 2, backgroundColor: C.surface3, marginBottom: S(0.5) }} />
           <Row style={{ paddingHorizontal: S(2), paddingBottom: S(1) }}>
             <View style={{ flex: 1 }}>{title ? <Txt variant="title" numberOfLines={1} accessibilityRole="header">{title}</Txt> : null}</View>

@@ -24,6 +24,7 @@ import { StaticSticker, StoryCanvas, centeredBox } from "./StoryCanvas";
 import { StorySettingsSheet } from "./Privacy";
 import { AddToHighlight } from "./Highlights";
 import { RATIO, REACTIONS, isExpired, mediaSrc, type Sticker, type StoryAuthor, type StoryGroup } from "./model";
+import { useComposerInset } from "../../lib/keyboard";
 
 const HOLD_MS = 220;
 type Panel = null | "insights" | "settings" | "options" | "highlight" | "share" | "gift" | "report" | { question: number };
@@ -40,6 +41,7 @@ export function StoryViewer({ groups: initial, start, startStory, onClose, onCha
   const { reduced } = useMotion();
   const toast = useToast();
   const ins = useSafeAreaInsets();
+  const bottomInset = useComposerInset();
   const win = useWindowDimensions();
   const [groups, setGroups] = useState(initial);
   const [gi, setGi] = useState(start);
@@ -270,7 +272,7 @@ export function StoryViewer({ groups: initial, start, startStory, onClose, onCha
 
       {/* الأسفل: لصاحب القصة الإحصاءات والأبرز، وللمشاهد التفاعل والرد والهدية والمشاركة */}
       <KeyboardAvoidingView pointerEvents="box-none" behavior="padding" style={{ position: "absolute", bottom: 0, start: 0, end: 0, opacity: hold ? 0 : 1 }}>
-        <LinearGradient colors={["transparent", "rgba(0,0,0,0.7)"]} style={{ paddingHorizontal: S(1.5), paddingTop: S(3), paddingBottom: ins.bottom + S(1.5), gap: S(1) }}>
+        <LinearGradient colors={["transparent", "rgba(0,0,0,0.7)"]} style={{ paddingHorizontal: S(1.5), paddingTop: S(3), paddingBottom: bottomInset + S(1.5), gap: S(1) }}>
           {own ? (
             <Row style={{ justifyContent: "center" }} gap={1}>
               <Pressable onPress={() => setPanel("insights")} accessibilityRole="button" testID="story-insights" style={[glass, { flexDirection: "row", gap: 6, paddingHorizontal: S(2), height: 40 }]}>
