@@ -17,7 +17,9 @@ import { Icon } from "./Icon";
 import { useHoldPlayback } from "../lib/playback";
 
 export type CallCard = { id: string; username: string; displayName: string; avatarUrl: string | null; verifiedType?: string | null };
-export type CallParty = CallCard & { state: string; screenSharing: boolean; joinedAt: string | null };
+export type CallParty = CallCard & { state: string; screenSharing: boolean; joinedAt: string | null; ringingAt?: string | null };
+/** تأكيد للخادم أن الدعوة وصلت إلى هذا الجهاز وأنه يرن الآن (فيرى المتصل «يرن الآن…») */
+const ackRinging = (callId: string) => { void api(`/calls/${callId}/ringing`, { body: {} }).catch(() => {}); };
 export type CallMedia = "voice" | "video";
 export type CallInfo = { id: string; conversationId: string; initiatorId: string; media: CallMedia; status: string; startedAt: string | null; endedAt: string | null; createdAt: string };
 type Ringing = { callId: string; media: CallMedia; caller: CallCard; group?: boolean };
@@ -140,6 +142,7 @@ export function CallProvider({ enabled, children }: { enabled: boolean; children
       const r = await api<{ items: (CallInfo & { myState: string; direction: string; initiator: CallCard })[] }>("/calls/active");
       const inc = r.items.find((c) => c.status === "ringing" && c.myState === "invited" && c.direction === "incoming" && c.id !== activeRef.current?.id);
       setRinging(inc ? { callId: inc.id, media: inc.media, caller: inc.initiator } : null);
+      if (inc) ackRinging(inc.id);
     } catch { /* الشبكة غير متاحة الآن */ }
   }, []);
   useEffect(() => {
@@ -154,13 +157,13 @@ export function CallProvider({ enabled, children }: { enabled: boolean; children
     if (!so) return;
     const mine = (id: string) => activeRef.current?.id === id;
     const nameOf = (uid: string) => partiesRef.current.find((p) => p.id === uid)?.displayName;
-    const onIncoming = (p: Ringing) => { if (!mine(p.callId)) setRinging(p); };
-    const onEnded = (p: { callId: string; status: string }) => {
+    const onIncoming = (p: Ringing) => { if (mine(p.callId)) return; setRinging(p); ackRinging(p.callId); };
+    const onEnded = (p: { callId: string; status: string; reason?: string }) => {
       setRinging((r) => (r?.callId === p.callId ? null : r));
       if (!mine(p.callId)) return;
       clear();
       playCallTone(p.status === "declined" || p.status === "missed" ? "busy" : "end");
-      toast(t(p.status === "declined" ? "calls.declined" : p.status === "missed" ? "calls.missed" : "calls.ended"));
+      toast(t(p.status === "declined" ? "calls.declined" : p.reason === "unreachable" ? "calls.unreachable" : p.status === "missed" ? "calls.missed" : "calls.ended"));
     };
     const onJoined = (p: { callId: string; userId: string }) => {
       if (!mine(p.callId)) return;
@@ -188,11 +191,11 @@ export function CallProvider({ enabled, children }: { enabled: boolean; children
     };
     so.on("message:new", onMsg);
     so.on("call:incoming", onIncoming); so.on("call:ended", onEnded); so.on("call:joined", onJoined);
-    so.on("call:left", onLeft); so.on("call:declined", onChange); so.on("call:screen-share", onScreen);
+    so.on("call:left", onLeft); so.on("call:declined", onChange); so.on("call:screen-share", onScreen); so.on("call:ringing", onChange);
     return () => {
       so.off("message:new", onMsg);
       so.off("call:incoming", onIncoming); so.off("call:ended", onEnded); so.off("call:joined", onJoined);
-      so.off("call:left", onLeft); so.off("call:declined", onChange); so.off("call:screen-share", onScreen);
+      so.off("call:left", onLeft); so.off("call:declined", onChange); so.off("call:screen-share", onScreen); so.off("call:ringing", onChange);
     };
   }, [enabled, myId, loadCall, clear, t, toast]);
 
@@ -208,13 +211,16 @@ export function CallProvider({ enabled, children }: { enabled: boolean; children
   }, [ringingId]);
   // نغمة انتظار للمتصل حتى يرد الطرف الآخر، ثم نغمة الاتصال
   const waitingOut = !!active?.outgoing && call?.status === "ringing" && !parties.some((p) => p.id !== myId && p.state === "joined");
+  // نغمة الانتظار تبدأ حين يؤكد جهاز الطرف الآخر أنه يرن فعلاً (قبلها «جارٍ الاتصال…» بصمت)
+  const rangOut = waitingOut && parties.some((p) => p.id !== myId && !!p.ringingAt);
   const wasWaiting = useRef(false);
   useEffect(() => {
     if (!waitingOut) { if (wasWaiting.current && activeRef.current) playCallTone("connect"); wasWaiting.current = false; return; }
     wasWaiting.current = true;
+    if (!rangOut) return;
     const h = startRingback();
     return () => h.stop();
-  }, [waitingOut]);
+  }, [waitingOut, rangOut]);
   // الشاشة لا تنطفئ أثناء المكالمة
   useEffect(() => {
     if (!active) return;

@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import crypto from "node:crypto";
 import { db, schema } from "../db/index.js";
 import { requireAuth, requireVerified, me } from "../lib/auth.js";
@@ -16,7 +16,9 @@ import { sendPush } from "../lib/push.js";
 import { config } from "../config.js";
 
 const CL = schema.calls, CP = schema.callParticipants;
-export const RING_TIMEOUT_MS = 45_000;
+export const RING_TIMEOUT_MS = Number(process.env.CALL_RING_TIMEOUT_MS) || 45_000;
+/** إعادة إرسال الدعوة (عبر الاتصال المباشر والإشعار) لمن لم يؤكد جهازه وصولها بعد، حتى انتهاء مهلة الرنين */
+export const RING_RETRY_MS = Number(process.env.CALL_RING_RETRY_MS) || 6_000;
 
 async function callParty(id: string, uid: string) {
   const [c] = await db.select().from(CL).where(eq(CL.id, id));
@@ -28,7 +30,7 @@ async function callParty(id: string, uid: string) {
 async function participants(id: string) { return db.select().from(CP).where(eq(CP.callId, id)); }
 async function broadcast(id: string, event: string, data: unknown) { for (const p of await participants(id)) emitToUser(p.userId, event, data); }
 
-type EndReason = "hangup" | "no_answer" | "declined" | "disconnected" | "cancelled";
+type EndReason = "hangup" | "no_answer" | "declined" | "disconnected" | "cancelled" | "unreachable";
 const defaultReason = (s: "ended" | "missed" | "declined"): EndReason => (s === "missed" ? "no_answer" : s === "declined" ? "declined" : "hangup");
 
 /**
@@ -53,7 +55,7 @@ export async function endCall(id: string, status: "ended" | "missed" | "declined
   const upd = await db.update(CL).set({ status, endedAt: new Date(), endReason: reason }).where(and(eq(CL.id, id), inArray(CL.status, ["ringing", "active"]))).returning();
   if (!upd.length) return;
   await db.update(CP).set({ leftAt: new Date() }).where(and(eq(CP.callId, id), isNull(CP.leftAt), eq(CP.state, "joined")));
-  await broadcast(id, "call:ended", { callId: id, status });
+  await broadcast(id, "call:ended", { callId: id, status, reason });
   await rtcDeleteRoom(upd[0].roomName);
   await logCallMessage(upd[0]).catch((e) => console.error("[calls] log message failed", e instanceof Error ? e.message : e));
   if (status === "missed") for (const p of await participants(id)) if (p.userId !== upd[0].initiatorId && p.state === "invited")
@@ -83,12 +85,41 @@ export default async function callRoutes(app: FastifyInstance) {
       // إشعار الهاتف عندما يكون التطبيق في الخلفية؛ لا يُخزَّن كإشعار (المكالمة الفائتة وحدها تُخزَّن)
       sendPush(o.id, { type: "call_incoming", actorId: uid, entityType: "call", entityId: c.id }).catch(() => {});
     }
+    // المدعو غير متصل أو لم تصله الدعوة بعد: نعيد إرسالها دورياً حتى يؤكد جهازه أنه يرن أو تنتهي المهلة
+    const incoming = { callId: c.id, conversationId: b.conversationId, media: b.media, caller, group: others.length > 1 };
+    const retry = setInterval(async () => {
+      try {
+        const [cur] = await db.select({ status: CL.status }).from(CL).where(eq(CL.id, c.id));
+        if (cur?.status !== "ringing") { clearInterval(retry); return; }
+        const pending = await db.select({ userId: CP.userId }).from(CP).where(and(eq(CP.callId, c.id), eq(CP.state, "invited"), isNull(CP.ringingAt)));
+        for (const p of pending) {
+          emitToUser(p.userId, "call:incoming", incoming);
+          sendPush(p.userId, { type: "call_incoming", actorId: uid, entityType: "call", entityId: c.id }).catch(() => {});
+        }
+      } catch { /* المحاولة التالية */ }
+    }, RING_RETRY_MS);
+    retry.unref();
     setTimeout(async () => {
+      clearInterval(retry);
       const [cur] = await db.select().from(CL).where(eq(CL.id, c.id));
-      if (cur?.status === "ringing") await endCall(c.id, "missed");
+      if (cur?.status !== "ringing") return;
+      // لم يرن أي جهاز طوال المهلة = تعذّر الوصول؛ رنّ ولم يُجب أحد = لم يتم الرد
+      const [rang] = await db.select({ x: CP.userId }).from(CP).where(and(eq(CP.callId, c.id), isNotNull(CP.ringingAt))).limit(1);
+      await endCall(c.id, "missed", rang ? "no_answer" : "unreachable");
     }, RING_TIMEOUT_MS).unref();
     const { roomName: _r, ...pub } = c; // eslint-disable-line @typescript-eslint/no-unused-vars
     return { call: pub, rtc: token };
+  });
+
+  // جهاز المدعو استلم الدعوة وبدأ يرن فعلاً: يتحول عرض المتصل من «جارٍ الاتصال…» إلى «يرن الآن…»
+  app.post("/calls/:id/ringing", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const uid = me(req).id;
+    const { c, p } = await callParty(id, uid);
+    if (c.status !== "ringing" || uid === c.initiatorId || p.state !== "invited") return { ok: true, ringing: false };
+    const upd = await db.update(CP).set({ ringingAt: new Date() }).where(and(eq(CP.callId, id), eq(CP.userId, uid), isNull(CP.ringingAt))).returning();
+    if (upd.length) await broadcast(id, "call:ringing", { callId: id, userId: uid });
+    return { ok: true, ringing: true };
   });
 
   app.post("/calls/:id/join", { preHandler: requireVerified }, async (req) => {
@@ -143,7 +174,7 @@ export default async function callRoutes(app: FastifyInstance) {
   app.get("/calls/:id", { preHandler: requireAuth }, async (req) => {
     const { id } = parse(idParam, req.params);
     const { c, p } = await callParty(id, me(req).id);
-    const ps = await db.select({ ...userCard, state: CP.state, screenSharing: CP.screenSharing, joinedAt: CP.joinedAt }).from(CP).innerJoin(schema.users, eq(schema.users.id, CP.userId)).where(eq(CP.callId, id));
+    const ps = await db.select({ ...userCard, state: CP.state, screenSharing: CP.screenSharing, joinedAt: CP.joinedAt, ringingAt: CP.ringingAt }).from(CP).innerJoin(schema.users, eq(schema.users.id, CP.userId)).where(eq(CP.callId, id));
     const { roomName, ...call } = c; // eslint-disable-line @typescript-eslint/no-unused-vars
     return { call, participants: ps, me: { state: p.state } };
   });

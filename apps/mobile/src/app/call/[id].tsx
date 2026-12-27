@@ -83,7 +83,7 @@ function ActiveCall({ onHangUp, onMinimize }: { onHangUp: () => void; onMinimize
   const status = rtc.state === "error" ? t("rtc.failed")
     : rtc.state === "reconnecting" ? t("rtc.reconnecting")
     : rtc.state === "connecting" ? t("rtc.connecting")
-    : waiting ? t("calls.calling")
+    : waiting ? (others.some((p) => !!p.ringingAt) ? t("calls.ringingNow") : t("calls.calling"))
     : duration ?? (others.length > 1 ? t("calls.participants", { n: remote.length + 1 }) : t("calls.waiting"));
 
   const toggleMic = async () => { if (!(await rtc.setMic(!rtc.micOn))) toast(t("rtc.micDenied")); };

@@ -12,7 +12,9 @@ import { loadTonePrefs, playCallTone, startRingback, startRingtone } from "../li
 const RtcRoom = lazy(() => import("./RtcRoom"));
 
 type Card = { id: string; username: string; displayName: string; avatarUrl: string | null; verifiedType?: string | null };
-type Party = Card & { state: string; screenSharing: boolean };
+type Party = Card & { state: string; screenSharing: boolean; ringingAt?: string | null };
+/** تأكيد للخادم أن الدعوة وصلت إلى هذا الجهاز وأنه يرن الآن (فيرى المتصل «يرن الآن…») */
+const ackRinging = (callId: string) => { void api(`/calls/${callId}/ringing`, { body: {} }).catch(() => {}); };
 type Media = "voice" | "video";
 type Ringing = { callId: string; media: Media; caller: Card; group?: boolean };
 type Active = { id: string; media: Media; rtc: { url: string; token: string }; outgoing: boolean };
@@ -69,7 +71,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
     if (!user) return;
     api<{ items: { id: string; status: string; myState: string; direction: string; media: Media; initiator: Card }[] }>("/calls/active").then((r) => {
       const inc = r.items.find((c) => c.status === "ringing" && c.myState === "invited" && c.direction === "incoming");
-      if (inc) setRinging({ callId: inc.id, media: inc.media, caller: inc.initiator });
+      if (inc) { setRinging({ callId: inc.id, media: inc.media, caller: inc.initiator }); ackRinging(inc.id); }
     }, () => {});
   }, [user]);
 
@@ -77,13 +79,13 @@ export function CallProvider({ children }: { children: ReactNode }) {
     const so = getSocket();
     if (!so || !user) return;
     const mine = (id: string) => activeRef.current?.id === id;
-    const onIncoming = (p: Ringing) => setRinging(p);
-    const onEnded = (p: { callId: string; status: string }) => {
+    const onIncoming = (p: Ringing) => { if (mine(p.callId)) return; setRinging(p); ackRinging(p.callId); };
+    const onEnded = (p: { callId: string; status: string; reason?: string }) => {
       setRinging((r) => (r?.callId === p.callId ? null : r));
       if (!mine(p.callId)) return;
       activeRef.current = null; setActive(null); setExpanded(false);
       playCallTone(p.status === "declined" || p.status === "missed" ? "busy" : "end");
-      toast(t(p.status === "declined" ? "calls.declined" : p.status === "missed" ? "calls.missed" : "calls.ended"));
+      toast(t(p.status === "declined" ? "calls.declined" : p.reason === "unreachable" ? "calls.unreachable" : p.status === "missed" ? "calls.missed" : "calls.ended"));
     };
     const onChange = (p: { callId: string }) => { if (mine(p.callId)) loadParties(p.callId); };
     // إشعار عابر بانضمام طرف أو مغادرته أو بدئه مشاركة الشاشة
@@ -95,10 +97,10 @@ export function CallProvider({ children }: { children: ReactNode }) {
     };
     const onJoined = announce("calls.joined"), onLeft = announce("calls.left"), onScreen = announce("calls.sharing");
     so.on("call:incoming", onIncoming); so.on("call:ended", onEnded);
-    so.on("call:joined", onJoined); so.on("call:left", onLeft); so.on("call:declined", onChange); so.on("call:screen-share", onScreen);
+    so.on("call:joined", onJoined); so.on("call:left", onLeft); so.on("call:declined", onChange); so.on("call:screen-share", onScreen); so.on("call:ringing", onChange);
     return () => {
       so.off("call:incoming", onIncoming); so.off("call:ended", onEnded);
-      so.off("call:joined", onJoined); so.off("call:left", onLeft); so.off("call:declined", onChange); so.off("call:screen-share", onScreen);
+      so.off("call:joined", onJoined); so.off("call:left", onLeft); so.off("call:declined", onChange); so.off("call:screen-share", onScreen); so.off("call:ringing", onChange);
     };
   }, [user, loadParties, t, toast]);
 
@@ -144,7 +146,9 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const others = parties.filter((p) => p.id !== user?.id);
   const people = Object.fromEntries(parties.map((p) => [p.id, { name: p.displayName, avatarUrl: p.avatarUrl }]));
   const waiting = !!active?.outgoing && status === "ringing" && !others.some((p) => p.state === "joined");
-  useRingback(waiting);
+  // «جارٍ الاتصال…» حتى يؤكد جهاز الطرف الآخر أنه يرن، ثم «يرن الآن…» مع نغمة الانتظار
+  const rangOut = waiting && others.some((p) => !!p.ringingAt);
+  useRingback(rangOut);
   // اتصال ناجح: نغمة قصيرة لحظة ردّ الطرف الآخر على مكالمة صادرة
   const wasWaiting = useRef(false);
   useEffect(() => { if (wasWaiting.current && !waiting && active) playCallTone("connect"); wasWaiting.current = waiting; }, [waiting, active]);
@@ -173,7 +177,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
             <div className="row" style={{ gap: 4 }}>{others.slice(0, 3).map((p) => <Avatar key={p.id} src={p.avatarUrl} name={p.displayName} size={28} />)}</div>
             <div className="grow" style={{ minWidth: 0 }}>
               <b className="ellipsis" style={{ display: "block" }}>{others.map((p) => p.displayName).join("، ") || "…"}</b>
-              <div className="xs muted" role="status">{waiting ? t("calls.calling") : t("calls.participants", { n: others.filter((p) => p.state === "joined").length + 1 })}</div>
+              <div className="xs muted" role="status">{waiting ? <span data-testid="call-status" data-stage={rangOut ? "ringing" : "connecting"}>{rangOut ? t("calls.ringingNow") : t("calls.calling")}</span> : t("calls.participants", { n: others.filter((p) => p.state === "joined").length + 1 })}</div>
             </div>
             <button className="icon-btn" onClick={() => setExpanded((x) => !x)} aria-label={expanded ? t("calls.minimize") : t("calls.expand")} title={expanded ? t("calls.minimize") : t("calls.expand")}><Icon name={expanded ? "chevron" : "layers"} /></button>
           </div>

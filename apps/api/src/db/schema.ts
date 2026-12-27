@@ -813,6 +813,8 @@ export const callParticipants = pgTable("call_participants", {
   callId: uuid("call_id").notNull().references(() => calls.id, { onDelete: "cascade" }),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   state: varchar("state", { length: 12 }).notNull().default("invited"), // invited|joined|left|declined
+  // وصلت الدعوة إلى جهاز المدعو وبدأ يرن فعلاً (تأكيد من الجهاز)؛ قبلها يرى المتصل «جارٍ الاتصال…» لا «يرن»
+  ringingAt: ts("ringing_at"),
   joinedAt: ts("joined_at"),
   leftAt: ts("left_at"),
   screenSharing: boolean("screen_sharing").notNull().default(false),
