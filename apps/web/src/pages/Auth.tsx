@@ -1,3 +1,4 @@
+import { AppealForm } from "./AccountStatus";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { useI18n } from "../lib/i18n";
@@ -42,6 +43,7 @@ export function Login() {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [appealOpen, setAppealOpen] = useState(false);
   const [blockedState, setBlockedState] = useState<AccountStateKey | null>(null);
   const done = (r: Session) => { setSession(r); nav(r.user.emailVerified || r.user.phoneVerified ? sp.get("next") ?? "/home" : "/verify"); };
   const submit = async (e: FormEvent) => {
@@ -54,7 +56,10 @@ export function Login() {
       }
     } catch (e) { const st = stateFromError(e instanceof ApiError ? e.code : null); if (st) setBlockedState(st); else setErr(errorText(e, t)); } finally { setBusy(false); }
   };
-  if (blockedState) return <AuthCard title="" sub=""><AccountState state={blockedState} compact action={<button className="btn btn-ghost btn-sm" onClick={() => setBlockedState(null)}>{t("common.back")}</button>} /></AuthCard>;
+  if (blockedState) return <AuthCard title="" sub=""><AccountState state={blockedState} compact action={<div className="stack-1" style={{ alignItems: "center" }}>
+    {(blockedState === "suspended" || blockedState === "banned") && <button className="btn btn-primary btn-sm" data-testid="login-appeal" onClick={() => setAppealOpen(true)}>{t("safety.loginAppeal")}</button>}
+    <button className="btn btn-ghost btn-sm" onClick={() => setBlockedState(null)}>{t("common.back")}</button>
+  </div>} />{appealOpen && <AppealForm path="/auth/appeal" credentials onClose={() => setAppealOpen(false)} onSent={() => setAppealOpen(false)} />}</AuthCard>;
   if (!err && sp.get("expired")) return <AuthCard title="" sub=""><AccountState state="session_expired" compact action={<Link className="btn btn-primary btn-sm" to="/login" replace>{t("idn.state.signIn")}</Link>} /></AuthCard>;
   return (
     <AuthCard title={mfa ? t("auth.twofaTitle") : t("auth.loginTitle")} sub={mfa ? t("auth.twofaSub") : t("auth.loginSub")}>

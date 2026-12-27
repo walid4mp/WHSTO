@@ -24,6 +24,20 @@ import { makeReelCover } from "../lib/reel-cover.js";
 import { sendDirectMessage, sendMessage } from "./messages.js";
 import { mediaView } from "./media.js";
 import type { AppError } from "../lib/errors.js";
+import { notLimited } from "../lib/safety.js";
+import { isRestrictedBy } from "../lib/safety.js";
+import { areFriends, isFollowing } from "../lib/social.js";
+
+/** إعداد صاحب المنشور «من يعلّق»: everyone|followers|following|friends|none */
+async function canComment(owner: string, actor: string) {
+  const [s] = await db.select({ v: schema.userSettings.commentsFrom }).from(schema.userSettings).where(eq(schema.userSettings.userId, owner));
+  const v = s?.v ?? "everyone";
+  if (v === "everyone") return true;
+  if (v === "none") return false;
+  if (v === "followers") return isFollowing(actor, owner);
+  if (v === "following") return isFollowing(owner, actor);
+  return areFriends(owner, actor);
+}
 
 const P = schema.posts, C = schema.comments, R = schema.reactions;
 const MAX_PINNED = 3;
@@ -96,7 +110,9 @@ function pageOut<T extends PostRow>(rows: T[], limit: number) {
   const last = items[items.length - 1];
   return { rows: items, nextCursor: rows.length > limit && last ? encodeCursor(last.publishedAt ?? last.createdAt, last.id) : null };
 }
-const mutedSql = (viewer: string) => sql`NOT EXISTS (SELECT 1 FROM mutes m WHERE m.user_id = ${viewer} AND m.muted_id = ${P.authorId})`;
+/** الحسابات المكتومة (منشوراتها) والمنشورات المخفية أو «غير مهتم» لا تظهر للمشاهد */
+const mutedSql = (viewer: string) => sql`(NOT EXISTS (SELECT 1 FROM mutes m WHERE m.user_id = ${viewer} AND m.muted_id = ${P.authorId} AND m.mute_posts)
+  AND NOT EXISTS (SELECT 1 FROM not_interested ni WHERE ni.user_id = ${viewer} AND ni.post_id = ${P.id}))`;
 
 /** يتحقق من تحرير الريلز مقابل إعدادات الإدارة والملف نفسه، ويثبّت ما يأتي من الخادم (اسم المُشار إليه، مصدر الموسيقى) */
 async function validateReelEdit(e: ReelEdit, uid: string, durSec: number) {
@@ -146,7 +162,7 @@ async function validateReelEdit(e: ReelEdit, uid: string, durSec: number) {
 
 export default async function postRoutes(app: FastifyInstance) {
   // ── إنشاء منشور ──
-  app.post("/posts", { preHandler: requireVerified, config: { rateLimit: { max: 60, timeWindow: "1 hour" } } }, async (req) => {
+  app.post("/posts", { preHandler: [requireVerified, notLimited], config: { rateLimit: { max: 60, timeWindow: "1 hour" } } }, async (req) => {
     const b = parse(createSchema, req.body);
     const uid = me(req).id;
     // إعادة إرسال المسودة نفسها: نعيد المنشور المحفوظ ولا ننشئ نسخة ثانية
@@ -377,7 +393,9 @@ export default async function postRoutes(app: FastifyInstance) {
         ${scopeWhere}
         ${uid ? sql`AND p.author_id <> ${uid}
           AND NOT EXISTS (SELECT 1 FROM not_interested ni WHERE ni.user_id = ${uid} AND ni.post_id = p.id)
-          AND NOT EXISTS (SELECT 1 FROM mutes m WHERE m.user_id = ${uid} AND m.muted_id = p.author_id)
+          AND NOT EXISTS (SELECT 1 FROM mutes m WHERE m.user_id = ${uid} AND m.muted_id = p.author_id AND m.mute_posts)
+          -- «غير مهتم» مرتين أو أكثر بمنشورات حساب خلال 30 يوماً: لا تُقترح منشوراته في «لك»
+          AND (SELECT count(*) FROM not_interested ni2 JOIN posts p2 ON p2.id = ni2.post_id WHERE ni2.user_id = ${uid} AND ni2.kind = 'not_interested' AND p2.author_id = p.author_id AND ni2.created_at > now() - interval '30 days') < 2
           AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = p.author_id AND b.blocked_id = ${uid}) OR (b.blocker_id = ${uid} AND b.blocked_id = p.author_id))
           AND NOT (p.is_sensitive AND COALESCE((SELECT sensitive_content_filter FROM user_settings WHERE user_id = ${uid}), true))
           ${personalize ? sql`AND NOT EXISTS (SELECT 1 FROM post_views pv WHERE pv.user_id = ${uid} AND pv.post_id = p.id AND (pv.completed OR pv.updated_at < now() - interval '1 day'))` : sql``}` : sql`AND NOT p.is_sensitive`}
@@ -719,7 +737,7 @@ export default async function postRoutes(app: FastifyInstance) {
       return {
         id: c.id, postId: c.postId, body: c.body, parentId: c.parentId, author, likeCount: c.likeCount, replyCount: c.replyCount, createdAt: c.createdAt, editedAt: c.editedAt,
         liked: !!my, myReaction: my, reactions: summary.filter((x) => x.targetId === c.id).sort((a, b) => b.n - a.n).slice(0, 3).map(({ type, n }) => ({ type, count: n })),
-        mentions: mentions.get(c.id) ?? [], pinned: c.id === pinnedId,
+        mentions: mentions.get(c.id) ?? [], pinned: c.id === pinnedId, ...(c.restricted ? { restricted: true } : {}),
       };
     });
   }
@@ -730,7 +748,9 @@ export default async function postRoutes(app: FastifyInstance) {
     const q = parse(pageQuery.extend({ parentId: z.string().uuid().optional(), sort: z.enum(["new", "top", "old"]).default("new") }), req.query);
     const uid = req.user?.id ?? null;
     const p = await loadVisiblePost(id, uid);
-    const base = and(eq(C.postId, id), q.parentId ? eq(C.parentId, q.parentId) : isNull(C.parentId), eq(C.status, "visible"), isNull(C.deletedAt), blockFilter(uid));
+    // تعليقات الحسابات المقيَّدة: يراها كاتبها وصاحب المنشور فقط حتى يوافق عليها
+    const restrictedFilter = p.authorId === uid ? undefined : uid ? or(eq(C.restricted, false), eq(C.authorId, uid)) : eq(C.restricted, false);
+    const base = and(eq(C.postId, id), q.parentId ? eq(C.parentId, q.parentId) : isNull(C.parentId), eq(C.status, "visible"), isNull(C.deletedAt), blockFilter(uid), restrictedFilter);
     const pinnedId = p.pinnedCommentId;
     // الردود دائماً بترتيب زمني تصاعدي؛ التعليقات الرئيسية: الأحدث أو الأقدم (مؤشر زمني) أو الأكثر تفاعلاً (مؤشر إزاحة)
     if (!q.parentId && q.sort === "top") {
@@ -779,7 +799,7 @@ export default async function postRoutes(app: FastifyInstance) {
     return found.map((f) => f.id);
   }
 
-  app.post("/posts/:id/comments", { preHandler: requireVerified, config: { rateLimit: { max: 120, timeWindow: "1 hour" } } }, async (req) => {
+  app.post("/posts/:id/comments", { preHandler: [requireVerified, notLimited], config: { rateLimit: { max: 120, timeWindow: "1 hour" } } }, async (req) => {
     const { id } = parse(idParam, req.params);
     const cfg = await social("social.comments");
     if (!cfg.enabled) throw forbidden("comments_disabled");
@@ -787,6 +807,9 @@ export default async function postRoutes(app: FastifyInstance) {
     const uid = me(req).id;
     const p = await loadVisiblePost(id, uid);
     if (!p.allowComments && p.authorId !== uid) throw forbidden("comments_disabled");
+    // من يعلّق على منشوراتي (إعداد صاحب المنشور)
+    if (p.authorId !== uid && !(await canComment(p.authorId, uid))) throw forbidden("comments_restricted");
+    const restrictedAuthor = p.authorId !== uid && (await isRestrictedBy(p.authorId, uid));
     const mod = await moderateText(b.body, uid);
     if (mod.blocked) throw badRequest("content_policy_violation");
     let parent: typeof C.$inferSelect | undefined;
@@ -800,7 +823,7 @@ export default async function postRoutes(app: FastifyInstance) {
     const [dup] = await db.select({ c: C, author: userCard }).from(C).innerJoin(schema.users, eq(schema.users.id, C.authorId))
       .where(and(eq(C.postId, id), eq(C.authorId, uid), eq(C.body, b.body), b.parentId ? eq(C.parentId, b.parentId) : isNull(C.parentId), isNull(C.deletedAt), sql`${C.createdAt} > now() - interval '10 seconds'`)).limit(1);
     if (dup) return { comment: (await hydrateComments([dup], uid, p.pinnedCommentId))[0] };
-    const [c] = await db.insert(C).values({ postId: id, authorId: uid, body: b.body, parentId: b.parentId }).returning();
+    const [c] = await db.insert(C).values({ postId: id, authorId: uid, body: b.body, parentId: b.parentId, restricted: restrictedAuthor }).returning();
     await db.update(P).set({ commentCount: sql`${P.commentCount} + 1` }).where(eq(P.id, id));
     if (b.parentId) await db.update(C).set({ replyCount: sql`${C.replyCount} + 1` }).where(eq(C.id, b.parentId));
     const mentioned = await syncCommentMentions(c.id, id, b.body, uid, true);
@@ -837,6 +860,16 @@ export default async function postRoutes(app: FastifyInstance) {
     const hidden = 1 + (c.parentId ? 0 : (await db.select({ n: sql<number>`count(*)::int` }).from(C).where(and(eq(C.parentId, id), isNull(C.deletedAt))))[0].n);
     await db.update(P).set({ commentCount: sql`greatest(${P.commentCount} - ${hidden}, 0)`, ...(p?.pin === id ? { pinnedCommentId: null } : {}) }).where(eq(P.id, c.postId));
     if (c.parentId) await db.update(C).set({ replyCount: sql`greatest(${C.replyCount} - 1, 0)` }).where(eq(C.id, c.parentId));
+    return { ok: true };
+  });
+  /** موافقة صاحب المنشور على تعليق من حساب مقيَّد: يصبح ظاهراً للجميع */
+  app.post("/comments/:id/approve", { preHandler: requireAuth }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const [c] = await db.select({ postId: C.postId, restricted: C.restricted }).from(C).where(and(eq(C.id, id), isNull(C.deletedAt)));
+    if (!c) throw notFound();
+    const [p] = await db.select({ authorId: P.authorId }).from(P).where(eq(P.id, c.postId));
+    if (p?.authorId !== me(req).id) throw forbidden();
+    await db.update(C).set({ restricted: false }).where(eq(C.id, id));
     return { ok: true };
   });
   /** تثبيت تعليق رئيسي أعلى التعليقات (صاحب المنشور فقط)؛ null يلغي التثبيت */

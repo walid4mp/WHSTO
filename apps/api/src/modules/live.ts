@@ -14,6 +14,7 @@ import { moderateText } from "../lib/moderation.js";
 import { hasPermission } from "../lib/rbac.js";
 import { notifyAvatar } from "../lib/avatarWatch.js";
 import { hasBenefitSql, userHasBenefit } from "../lib/verification.js";
+import { notLimited } from "../lib/safety.js";
 
 const L = schema.liveStreams, LM = schema.liveMembers, LC = schema.liveComments;
 
@@ -64,7 +65,7 @@ export default async function liveRoutes(app: FastifyInstance) {
     socket.on("live:unsubscribe", (p: { liveId?: string }) => { if (p?.liveId) socket.leave(`live:${p.liveId}`); });
   });
 
-  app.post("/live", { preHandler: requireVerified, config: { rateLimit: { max: 20, timeWindow: "1 day" } } }, async (req) => {
+  app.post("/live", { preHandler: [requireVerified, notLimited], config: { rateLimit: { max: 20, timeWindow: "1 day" } } }, async (req) => {
     const b = parse(z.object({ title: z.string().trim().min(1).max(140), isPrivate: z.boolean().default(false), minAge: z.number().int().min(13).max(21).default(13), allowGifts: z.boolean().default(true), allowReplay: z.boolean().default(false), scheduledAt: z.string().datetime().optional() }), req.body);
     if ((await age(me(req).id)) < 18 && b.allowGifts) b.allowGifts = false; // القاصرون لا يستقبلون هدايا
     if ((await moderateText(b.title)).blocked) throw badRequest("content_policy_violation");

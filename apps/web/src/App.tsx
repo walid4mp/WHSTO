@@ -36,6 +36,7 @@ const Ai = lazy(() => import("./pages/Ai"));
 const Creator = lazy(() => import("./pages/Creator"));
 const Ads = lazy(() => import("./pages/Ads"));
 const Settings = lazy(() => import("./pages/Settings"));
+const AccountStatus = lazy(() => import("./pages/AccountStatus"));
 const Admin = lazy(() => import("./pages/admin/Admin"));
 const Status = lazy(() => import("./pages/Status"));
 const AccountDeletion = lazy(() => import("./pages/AccountDeletion"));
@@ -128,6 +129,7 @@ export default function App() {
                   <Route path="/ads" element={<Ads />} />
                   <Route path="/settings" element={<Settings />} />
                   <Route path="/settings/:tab" element={<Settings />} />
+                  <Route path="/account-status" element={<AccountStatus />} />
                 </Route>
                 <Route path="*" element={<NotFound />} />
               </Routes>

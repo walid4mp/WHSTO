@@ -21,7 +21,12 @@ export async function resolveMentions(text: string, authorId: string): Promise<M
   const rows = await db.select({ id: schema.users.id, username: schema.users.username }).from(schema.users)
     .where(and(inArray(sql`lower(${schema.users.username})`, handles), eq(schema.users.status, "active"),
       sql`${schema.users.id} <> ${authorId}`,
-      sql`NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = ${schema.users.id} AND b.blocked_id = ${authorId}) OR (b.blocker_id = ${authorId} AND b.blocked_id = ${schema.users.id}))`));
+      sql`NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = ${schema.users.id} AND b.blocked_id = ${authorId}) OR (b.blocker_id = ${authorId} AND b.blocked_id = ${schema.users.id}))`,
+      // من قيّد الكاتب، أو لا يسمح بالإشارة إليه (أحد / من يتابعهم فقط): لا تُسجَّل الإشارة ولا يُشعر
+      sql`NOT EXISTS (SELECT 1 FROM restricts r WHERE r.user_id = ${schema.users.id} AND r.restricted_id = ${authorId})`,
+      sql`(SELECT coalesce(max(s.mentions_from), 'everyone') FROM user_settings s WHERE s.user_id = ${schema.users.id}) <> 'none'`,
+      sql`((SELECT coalesce(max(s.mentions_from), 'everyone') FROM user_settings s WHERE s.user_id = ${schema.users.id}) <> 'following'
+        OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ${schema.users.id} AND f.followee_id = ${authorId} AND f.status = 'accepted'))`));
   return rows.map((r) => ({ id: r.id, handle: r.username.toLowerCase() }));
 }
 

@@ -18,6 +18,7 @@ import { moderateText } from "../lib/moderation.js";
 import { purgeLater } from "../lib/media-cleanup.js";
 import { storyPreviews } from "../lib/stories.js";
 import { postPreviews } from "../lib/posts.js";
+import { notLimited } from "../lib/safety.js";
 
 const CV = schema.conversations, CM = schema.conversationMembers, MS = schema.messages;
 const EDIT_WINDOW_MS = 15 * 60_000;
@@ -44,6 +45,9 @@ async function canMessage(from: string, to: string) {
   if (pref === "none") return { ok: false, request: false };
   if (pref === "following" && !follows) return { ok: false, request: false };
   if (pref === "friends" && !(await areFriends(from, to))) return { ok: false, request: false };
+  // من قيّده المستلم: تصل رسائله كطلب دائماً
+  const { isRestrictedBy } = await import("../lib/safety.js");
+  if (await isRestrictedBy(to, from)) return { ok: true, request: true };
   // من لا يتابعه المستلم: تصل كطلب مراسلة
   return { ok: true, request: !follows && !(await areFriends(from, to)) };
 }
@@ -431,7 +435,7 @@ export default async function messageRoutes(app: FastifyInstance) {
     })().catch(() => {});
   });
 
-  app.post("/conversations", { preHandler: requireVerified, config: { rateLimit: { max: 60, timeWindow: "1 hour" } } }, async (req) => {
+  app.post("/conversations", { preHandler: [requireVerified, notLimited], config: { rateLimit: { max: 60, timeWindow: "1 hour" } } }, async (req) => {
     const b = parse(z.object({ type: z.enum(["direct", "group"]), userIds: z.array(z.string().uuid()).min(1).max(255), title: z.string().trim().max(80).optional() }), req.body);
     const uid = me(req).id;
     if (b.type === "direct") {
@@ -496,8 +500,11 @@ export default async function messageRoutes(app: FastifyInstance) {
     }
     const pres = await presenceFor(me(req).id, members.map((m) => m.id));
     const cfg = await social("social.messaging");
+    // من قيّدني لا أرى متى قرأ رسائلي
+    const { restrictedViewerBy } = await import("../lib/safety.js");
+    const hidesFromMe = await restrictedViewerBy(me(req).id, members.map((m) => m.id).filter((x) => x !== me(req).id));
     return { conversation: { ...c, directKey: undefined, me: { ...mine, backgroundUrl }, members: members.map((m) => ({ ...m, ...(pres.get(m.id) ?? { online: null, lastSeenAt: null }),
-      lastReadAt: !cfg.readReceipts || settings.find((s) => s.userId === m.id)?.rr === false ? null : m.lastReadAt,
+      lastReadAt: !cfg.readReceipts || hidesFromMe.has(m.id) || settings.find((s) => s.userId === m.id)?.rr === false ? null : m.lastReadAt,
       lastDeliveredAt: cfg.deliveryReceipts ? m.lastDeliveredAt : null })) } };
   });
 

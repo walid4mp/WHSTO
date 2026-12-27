@@ -16,6 +16,7 @@ import { moderateText } from "../lib/moderation.js";
 import { decodeCursor, encodeCursor } from "../lib/pagination.js";
 import { mediaView } from "./media.js";
 import { hasPermission } from "../lib/rbac.js";
+import { notLimited } from "../lib/safety.js";
 
 const CO = schema.communities, CMB = schema.communityMembers, CR = schema.communityRoles, CH = schema.channels, CHM = schema.channelMessages;
 
@@ -75,7 +76,7 @@ export default async function communityRoutes(app: FastifyInstance) {
     });
   });
 
-  app.post("/communities", { preHandler: requireVerified, config: { rateLimit: { max: 10, timeWindow: "1 day" } } }, async (req) => {
+  app.post("/communities", { preHandler: [requireVerified, notLimited], config: { rateLimit: { max: 10, timeWindow: "1 day" } } }, async (req) => {
     const b = parse(z.object({ name: z.string().trim().min(2).max(80), slug: z.string().regex(/^[a-z0-9-]{3,48}$/), description: z.string().max(1000).default(""), isPrivate: z.boolean().default(false), topics: z.array(z.string().max(32)).max(10).default([]), template: z.enum(["social", "gaming", "study", "creators"]).default("social") }), req.body);
     if ((await moderateText(`${b.name} ${b.description}`)).blocked) throw badRequest("content_policy_violation");
     const uid = me(req).id;
@@ -291,7 +292,7 @@ export default async function communityRoutes(app: FastifyInstance) {
     const last = items[items.length - 1];
     return { items: items.map((r) => ({ ...r.m, author: r.author, media: r.media ? mediaView(r.media) : null })), nextCursor: rows.length > q.limit && last ? encodeCursor(last.m.createdAt, last.m.id) : null };
   });
-  app.post("/channels/:id/messages", { preHandler: requireVerified, config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (req) => {
+  app.post("/channels/:id/messages", { preHandler: [requireVerified, notLimited], config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (req) => {
     const { id } = parse(idParam, req.params);
     const b = parse(z.object({ body: z.string().trim().max(4000).optional(), mediaId: z.string().uuid().optional(), replyToId: z.string().uuid().optional() }).refine((v) => v.body || v.mediaId, "empty"), req.body);
     const { ch, ms } = await channelAccess(id, me(req).id);

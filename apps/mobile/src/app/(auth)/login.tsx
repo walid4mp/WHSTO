@@ -1,3 +1,4 @@
+import { AppealSheet } from "../../components/Appeal";
 import { useState } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
@@ -23,6 +24,7 @@ export default function Login() {
   const [busy, setBusy] = useState(false);
   // حساب محظور/موقوف/مقفل: صورة الحالة ورسالتها بدل نص الخطأ المجرد
   const [state, setState] = useState<{ key: AccountStateKey; until?: string | null } | null>(null);
+  const [appealOpen, setAppealOpen] = useState(false);
   const submit = async () => {
     setErr(null); setState(null);
     if (!mfa && (!identifier.trim() || !password)) { setErr(t("common.required")); return; }
@@ -46,6 +48,8 @@ export default function Login() {
         <ScrollView contentContainerStyle={{ padding: S(3), gap: S(2) }} keyboardShouldPersistTaps="handled">
           <Txt variant="muted">{mfa ? t("auth.twofaSub") : t("auth.loginSub")}</Txt>
           {state && <AccountState state={state.key} until={state.until} compact />}
+          {state && (state.key === "suspended" || state.key === "banned") && <Button kind="secondary" small title={t("safety.loginAppeal")} onPress={() => setAppealOpen(true)} testID="login-appeal" />}
+          {appealOpen && <AppealSheet path="/auth/appeal" credentials onClose={() => setAppealOpen(false)} onSent={() => setAppealOpen(false)} />}
           {err && <Notice text={err} />}
           {mfa ? <Field label={t("auth.code")} value={code} onChangeText={setCode} keyboardType="number-pad" autoComplete="one-time-code" textContentType="oneTimeCode" autoFocus maxLength={12} />
             : <>

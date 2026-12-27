@@ -22,7 +22,7 @@ import { ChatLockSettings } from "../components/chat/Collab";
 import { ContactsSyncSection, CountryCard, FeedScopeSection, GenderCard, type FeedScope } from "../components/Identity";
 import { MESSAGE_TONES, RINGTONES, playSound, setTonePrefs, type MessageTone, type Ringtone } from "../lib/tones";
 
-type Settings = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; ringtone?: Ringtone; messageTone?: MessageTone; vibrate?: boolean; feedScope?: FeedScope; suggestNotifications?: boolean; showTyping?: boolean; presenceStatus?: "auto" | "busy" | "dnd" | "calls"; presenceText?: string | null; presenceUntil?: string | null; defaultDisappearingSeconds?: number | null; profileVisits?: boolean; hideSignupCountry?: boolean; pushPreviews?: boolean };
+type Settings = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; commentsFrom?: string; mentionsFrom?: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; ringtone?: Ringtone; messageTone?: MessageTone; vibrate?: boolean; feedScope?: FeedScope; suggestNotifications?: boolean; showTyping?: boolean; presenceStatus?: "auto" | "busy" | "dnd" | "calls"; presenceText?: string | null; presenceUntil?: string | null; defaultDisappearingSeconds?: number | null; profileVisits?: boolean; hideSignupCountry?: boolean; pushPreviews?: boolean };
 type Sess = { id: string; deviceName: string | null; userAgent: string | null; lastUsedAt: string; current: boolean };
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -207,6 +207,18 @@ export default function SettingsScreen() {
               <Row gap={0.75} style={{ flexWrap: "wrap" }}>
                 {([[0, "dOff"], [3600, "dHour"], [86400, "dDay"], [604800, "dWeek"]] as const).map(([sec, k]) => (
                   <View key={sec} testID={`def-ttl-${sec}`}><Chip label={t(`chat.${k}`)} active={(v.defaultDisappearingSeconds ?? 0) === sec} onPress={() => save({ defaultDisappearingSeconds: sec || null })} /></View>))}
+              </Row>
+            </View>
+          </Section>
+          <Section title={t("safety.title")}>
+            <View testID="safety-section">
+              <View style={{ paddingTop: S(1.5), paddingHorizontal: S(1.5) }}><Txt>{t("safety.commentsFrom")}</Txt></View>
+              <Choice value={v.commentsFrom ?? "everyone"} options={["everyone", "followers", "following", "friends", "none"].map((k) => ({ key: k, label: t(`safety.cf.${k}`) }))} onChange={(x) => save({ commentsFrom: x })} />
+              <View style={{ paddingTop: S(1.5), paddingHorizontal: S(1.5) }}><Txt>{t("safety.mentionsFrom")}</Txt></View>
+              <Choice value={v.mentionsFrom ?? "everyone"} options={["everyone", "following", "none"].map((k) => ({ key: k, label: t(`safety.mf.${k}`) }))} onChange={(x) => save({ mentionsFrom: x })} />
+              <Row gap={1} style={{ padding: S(1.5), flexWrap: "wrap" }}>
+                <Button small kind="secondary" title={`${t("safety.lists.restricted")} · ${t("safety.lists.muted")} · ${t("safety.lists.hidden")}`} onPress={() => router.push("/safety")} />
+                <Button small kind="ghost" title={t("safety.status.open")} onPress={() => router.push("/account-status")} />
               </Row>
             </View>
           </Section>

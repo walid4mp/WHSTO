@@ -1,3 +1,4 @@
+import { REPORT_REASONS } from "../../components/Safety";
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as Clipboard from "expo-clipboard";
 import { FlatList, KeyboardAvoidingView, Platform, Pressable, View } from "react-native";
@@ -19,9 +20,8 @@ import { C, FONT, R, S } from "../../lib/theme";
 import { useComposerInset } from "../../lib/keyboard";
 
 type Author = { id: string; username: string; displayName: string; avatarUrl: string | null };
-type Cm = { id: string; parentId: string | null; body: string; createdAt: string; editedAt?: string | null; likeCount: number; replyCount?: number; liked: boolean; myReaction?: string | null; reactions?: { type: string; count: number }[]; mentions?: Mention[]; pinned?: boolean; author: Author };
+type Cm = { id: string; restricted?: boolean; parentId: string | null; body: string; createdAt: string; editedAt?: string | null; likeCount: number; replyCount?: number; liked: boolean; myReaction?: string | null; reactions?: { type: string; count: number }[]; mentions?: Mention[]; pinned?: boolean; author: Author };
 type Page = { items: Cm[]; next: string | null; loading: boolean };
-const REPORT_REASONS = ["spam", "harassment", "hate", "violence", "nudity", "misinformation", "scam", "other"] as const;
 const REACTIONS: Record<string, string> = { like: "👍", love: "❤️", haha: "😂", wow: "😮", sad: "😢", angry: "😡", fire: "🔥", clap: "👏" };
 
 /**
@@ -149,6 +149,9 @@ export default function PostPage() {
     composer.current?.set(c.parentId && c.author.id !== user?.id ? `@${c.author.username} ` : "", true);
   };
 
+  const approve = async (c: Cm) => {
+    try { await api(`/comments/${c.id}/approve`, { method: "POST" }); patch(c.id, (x) => ({ ...x, restricted: false })); toast(t("safety.approved")); } catch (e) { toast(errorText(e, t)); }
+  };
   const actionsFor = (c: Cm): SheetAction[] => {
     const mine = c.author.id === user?.id;
     const canDelete = mine || isOwner;
@@ -156,6 +159,7 @@ export default function PostPage() {
       ...(canComment ? [{ label: t("feed.reply"), icon: "comment", onPress: () => startReply(c) }] : []),
       { label: t("cm.react"), icon: "smile", onPress: () => setTimeout(() => setMenu({ c, mode: "react" }), 0) },
       { label: t("cm.copy"), icon: "copy", onPress: () => { void Clipboard.setStringAsync(c.body).then(() => toast(t("cm.copied"))); } },
+      ...(isOwner && c.restricted ? [{ label: t("safety.approve"), icon: "check", onPress: () => { void approve(c); } }] : []),
       ...(isOwner && !c.parentId ? [{ label: page.pinned?.id === c.id ? t("cm.unpin") : t("cm.pin"), icon: "pin", onPress: () => pin(c) }] : []),
       ...(mine ? [{ label: t("postMenu.editComment"), icon: "edit", onPress: () => { setReplyTo(null); setEditing(c); composer.current?.set(c.body, true); } }] : []),
       ...(!mine ? [{ label: t("common.report"), icon: "flag", destructive: true, onPress: () => setTimeout(() => setMenu({ c, mode: "report" }), 0) }] : []),
@@ -176,6 +180,7 @@ export default function PostPage() {
             <Pressable onLongPress={() => setMenu({ c, mode: "main" })} delayLongPress={350} accessibilityHint={t("feed.commentOptions")}
               style={{ backgroundColor: editing?.id === c.id ? C.purpleSoft : C.surface, borderRadius: R.md, padding: S(1.5), borderWidth: 1, borderColor: editing?.id === c.id ? C.purple : opts.pinned ? C.gold : C.border, gap: 2 }}>
               {opts.pinned && <Row gap={0.5}><Icon name="pin" size={12} color={C.gold} /><Txt variant="faint" style={{ color: C.gold }}>{t("cm.pinned")}</Txt></Row>}
+              {c.restricted && <Row gap={0.5} testID="comment-restricted"><Icon name="shield" size={12} color={C.gold} /><Txt variant="faint" style={{ color: C.gold }}>{t("safety.restrictedBadge")}</Txt></Row>}
               <Row gap={0.5}><Txt variant="bold" numberOfLines={1} style={{ flexShrink: 1 }}>{c.author.displayName}</Txt>{c.author.id === postAuthorId && <Icon name="verified" size={12} color={C.violet} />}</Row>
               <MentionText body={c.body} mentions={c.mentions} rtl={rtl} />
             </Pressable>

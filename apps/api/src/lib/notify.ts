@@ -10,6 +10,7 @@ export const NOTIF_CATEGORY: Record<string, string> = {
   friend_suggestion: "suggestions", contact_joined: "suggestions", country_request: "account", creator_application: "account", username_change: "account",
   live_started: "live", gift_received: "gifts", competition: "competitions", reward: "rewards", verification: "verification", support_reply: "security",
   recharge: "recharge", promotion: "promotions", campaign: "advertising", security: "security", announcement: "announcements",
+  moderation: "security", moderation_appeal: "security", report_update: "security",
   relationship: "friends", call_missed: "messages", profile_visit: "visits", room_invite: "live", game_invite: "other",
   live_guest_invite: "live", live_invite: "live", live_battle: "live",
   game_result: "games", game_streak: "games", game_comeback: "games", level_up: "games", game_turn_soon: "games", game_join_accepted: "games",
@@ -29,6 +30,11 @@ const DEDUPE_TYPES = new Set(["like", "comment_like", "repost", "follow", "follo
 
 export async function notify(n: { userId: string; type: string; actorId?: string | null; entityType?: string; entityId?: string; data?: Record<string, unknown> }) {
   if (n.actorId && n.actorId === n.userId) return;
+  // من قيّده المستلم لا تصله منه إشعارات (التقييد لا يُخطر الطرف الآخر)
+  if (n.actorId) {
+    const { isRestrictedBy } = await import("./safety.js");
+    if (await isRestrictedBy(n.userId, n.actorId)) return;
+  }
   const [s] = await db.select({ prefs: schema.userSettings.notificationPrefs }).from(schema.userSettings).where(eq(schema.userSettings.userId, n.userId));
   const cat = NOTIF_CATEGORY[n.type] ?? "other";
   if (s?.prefs?.[cat] === false && cat !== "security") return;

@@ -1,3 +1,4 @@
+import { MuteSheet, ReportFlow } from "./Safety";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, Share, View, useWindowDimensions } from "react-native";
 import Animated, { Extrapolation, interpolate, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
@@ -29,7 +30,6 @@ import { C, FONT, G, R, S, glow } from "../lib/theme";
 
 type P = Record<string, any>;
 type Tab = "all" | "media" | "reel" | "text" | "reposts";
-const REPORT_REASONS = ["spam", "harassment", "impersonation", "hate", "scam", "minor_safety", "other"] as const;
 const COVER_H = 170;
 
 function Stat({ n, label }: { n: number; label: string }) {
@@ -45,7 +45,7 @@ export function ProfileView({ username, header, tabRoute }: { username: string; 
   const { width } = useWindowDimensions();
   const cell = (Math.min(width, 640) - 4) / 3;
   const [tab, setTab] = useState<Tab>("all");
-  const [menu, setMenu] = useState<null | "main" | "report">(null);
+  const [menu, setMenu] = useState<null | "main" | "report" | "mute">(null);
   const [sheet, setSheet] = useState<null | "about" | "visitors">(null);
   const s = useAsync(() => api<{ profile: P }>(`/users/${username}`), [username]);
   const p = s.data?.profile;
@@ -104,6 +104,10 @@ export function ProfileView({ username, header, tabRoute }: { username: string; 
       p.blockedByYou
         ? { label: t("common.unblock"), icon: "block", onPress: () => act(() => api(`/users/${p.id}/block`, { method: "DELETE" })) }
         : { label: t("common.block"), icon: "block", destructive: true, onPress: async () => { if (await confirmAction(t("common.block"), `@${p.username}`, t("common.block"), t("common.cancel"))) act(() => api(`/users/${p.id}/block`, { method: "POST" })); } },
+      { label: p.restrictedByYou ? t("safety.unrestrict", { name: p.displayName }) : t("safety.restrict", { name: p.displayName }), icon: "shield", onPress: async () => {
+        if (p.restrictedByYou || await confirmAction(t("safety.restrict", { name: p.displayName }), t("safety.restrictHint"), t("safety.restrict", { name: "" }).trim(), t("common.cancel"))) act(() => api(`/users/${p.id}/restrict`, { method: p.restrictedByYou ? "DELETE" : "POST" }), t(p.restrictedByYou ? "safety.unrestricted" : "safety.restricted"));
+      } },
+      { label: p.mutedByYou ? t("safety.unmute") : t("safety.mute", { name: p.displayName }), icon: "volume-off", onPress: () => setTimeout(() => setMenu("mute"), 0) },
       { label: t("common.report"), icon: "flag", destructive: true, onPress: () => setTimeout(() => setMenu("report"), 0) },
     ] : []),
   ];
@@ -197,7 +201,8 @@ export function ProfileView({ username, header, tabRoute }: { username: string; 
       <ActionSheet visible={menu === "main"} onClose={() => setMenu(null)} title={t("profile.options")} actions={menuActions} />
       {sheet === "about" && <AboutSheet username={p.username} onClose={() => setSheet(null)} />}
       {sheet === "visitors" && <VisitorsSheet onClose={() => setSheet(null)} />}
-      <ActionSheet visible={menu === "report"} onClose={() => setMenu(null)} title={t("report.title")} actions={REPORT_REASONS.map((r) => ({ label: t(`report.reasons.${r}`), onPress: () => act(() => api("/reports", { body: { targetType: "user", targetId: p.id, reason: r } }), t("report.sent")) }))} />
+      <ReportFlow visible={menu === "report"} targetType="user" targetId={p.id} aspects onClose={() => setMenu(null)} />
+      <MuteSheet visible={menu === "mute"} userId={p.id} name={p.displayName} current={p.mutedByYou ?? null} onClose={() => setMenu(null)} onDone={() => { void s.reload(); }} />
     </View>
   );
   if (!p.canSeeContent) return <View style={{ flex: 1 }}>{head}<AccountState state="private" compact /></View>;

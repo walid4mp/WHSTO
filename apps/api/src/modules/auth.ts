@@ -88,6 +88,9 @@ export function publicSelf(u: typeof U.$inferSelect) {
   };
 }
 
+/** إيقاف مؤقت لم تنتهِ مدته (نفس شرط التحقق في كل طلب) */
+const suspendedNow = (u: { status: string; suspendedUntil: Date | null }) => u.status === "suspended" && (!u.suspendedUntil || u.suspendedUntil > new Date());
+
 export default async function authRoutes(app: FastifyInstance) {
   // ── التسجيل ──
   // لا يُحفظ الحساب إلا بعد نجاح إرسال رمز التحقق (معاملة واحدة)، وحساب غير مؤكد بنفس البريد
@@ -217,6 +220,8 @@ export default async function authRoutes(app: FastifyInstance) {
     if (!u || !ok || u.status === "deleted") throw unauthorized("invalid_credentials");
     await attempt.succeeded();
     if (u.status === "banned") throw forbidden("account_banned");
+    // الإيقاف الساري يُرفض عند الدخول بنفس رمز الطلبات اللاحقة، فيظهر للمستخدم سببه وزر الاستئناف بدل جلسة لا تعمل
+    if (suspendedNow(u)) throw forbidden("account_suspended");
     if (u.totpEnabled) return { mfaRequired: true, mfaToken: await signPurpose(u.id, "mfa") };
     const tokens = await createSession(u.id, req, b.deviceName);
     await securityEvent(u.id, "login", req.ip, req.headers["user-agent"]);
@@ -286,6 +291,7 @@ export default async function authRoutes(app: FastifyInstance) {
       }
     }
     if (u.status === "banned" || u.status === "deleted") throw forbidden("account_" + u.status);
+    if (suspendedNow(u)) throw forbidden("account_suspended");
     if (u.totpEnabled) return { mfaRequired: true, mfaToken: await signPurpose(u.id, "mfa") };
     const tokens = await createSession(u.id, req, b.deviceName);
     await securityEvent(u.id, "login", req.ip, req.headers["user-agent"], { google: true });

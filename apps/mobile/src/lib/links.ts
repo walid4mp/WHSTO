@@ -7,6 +7,8 @@ const FOLLOW_TYPES = ["follow", "follow_request", "friend_request", "friend_acce
 export function notificationHref(n: NotifLike): Href | null {
   const id = n.entityId;
   if (["gift_received", "recharge", "payout"].includes(n.type)) return "/wallet";
+  if (n.type === "moderation" || n.type === "moderation_appeal") return "/account-status";
+  if (n.type === "report_update") return "/safety";
   if (n.entityType === "relationship") return "/love";
   if (n.entityType === "campaign") return "/ads";
   if (n.actor && FOLLOW_TYPES.includes(n.type)) return `/u/${n.actor.username}`;

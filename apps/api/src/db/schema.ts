@@ -96,6 +96,9 @@ export const users = pgTable("users", {
   status: userStatus("status").notNull().default("active"),
   statusReason: text("status_reason"),
   suspendedUntil: ts("suspended_until"),
+  /** تقييد إداري للحساب حتى تاريخ: لا نشر ولا تعليقات ولا محادثات جديدة ولا بث (التصفح والمحادثات القائمة مسموحة) */
+  limitedUntil: ts("limited_until"),
+  limitedReason: varchar("limited_reason", { length: 500 }),
   adminRole: adminRole("admin_role"),
   // مفتاح نوع التوثيق من verification_types (كان enum ثابتاً؛ صار قابلاً للإدارة)
   verifiedType: varchar("verified_type", { length: 32 }),
@@ -155,6 +158,10 @@ export const userSettings = pgTable("user_settings", {
   showLastSeen: boolean("show_last_seen").notNull().default(true),
   readReceipts: boolean("read_receipts").notNull().default(true),
   messagesFrom: varchar("messages_from", { length: 16 }).notNull().default("everyone"), // everyone|following|friends|none
+  /** من يعلّق على منشوراتي: everyone|followers|following|friends|none */
+  commentsFrom: varchar("comments_from", { length: 16 }).notNull().default("everyone"),
+  /** من يشير إليّ @: everyone|following (من أتابعهم)|none */
+  mentionsFrom: varchar("mentions_from", { length: 16 }).notNull().default("everyone"),
   personalization: boolean("personalization").notNull().default(true),
   sensitiveContentFilter: boolean("sensitive_content_filter").notNull().default(true),
   shareFriendActivity: boolean("share_friend_activity").notNull().default(true),
@@ -316,11 +323,24 @@ export const blocks = pgTable("blocks", {
   createdAt: createdAt(),
 }, (t) => [primaryKey({ columns: [t.blockerId, t.blockedId] }), index("blocks_blocked_idx").on(t.blockedId)]);
 
+/** الكتم لا يُخطر الطرف الآخر: منشوراته و/أو قصصه لا تظهر لي (الافتراضي كلاهما كما في الإصدارات السابقة) */
 export const mutes = pgTable("mutes", {
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   mutedId: uuid("muted_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  mutePosts: boolean("mute_posts").notNull().default(true),
+  muteStories: boolean("mute_stories").notNull().default(true),
   createdAt: createdAt(),
 }, (t) => [primaryKey({ columns: [t.userId, t.mutedId] })]);
+
+/**
+ * التقييد (أخف من الحظر ولا يُخطر الطرف الآخر): تعليقاته على منشوراتي تظهر له وحده حتى أوافق عليها،
+ * لا تصلني إشعاراته، لا يستطيع الإشارة إليّ، رسائله تصل كطلبات، ولا يرى حالة اتصالي أو قراءتي.
+ */
+export const restricts = pgTable("restricts", {
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  restrictedId: uuid("restricted_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  createdAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.userId, t.restrictedId] }), index("restricts_restricted_idx").on(t.restrictedId)]);
 
 /** صداقة: userA < userB دائماً لضمان سجل واحد لكل زوج */
 export const friendships = pgTable("friendships", {
@@ -479,6 +499,8 @@ export const comments = pgTable("comments", {
   likeCount: integer("like_count").notNull().default(0),
   replyCount: integer("reply_count").notNull().default(0),
   status: varchar("status", { length: 12 }).notNull().default("visible"), // visible|removed
+  /** تعليق من حساب قيّده صاحب المنشور: يظهر لكاتبه ولصاحب المنشور فقط حتى الموافقة */
+  restricted: boolean("restricted").notNull().default(false),
   createdAt: createdAt(),
   editedAt: ts("edited_at"),
   deletedAt: ts("deleted_at"),
@@ -530,6 +552,8 @@ export const postViews = pgTable("post_views", {
 export const notInterested = pgTable("not_interested", {
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   postId: uuid("post_id").notNull().references(() => posts.id, { onDelete: "cascade" }),
+  /** not_interested: يُخفى ويقلل ظهور هذا النوع/الحساب؛ hidden: إخفاء المنشور فقط */
+  kind: varchar("kind", { length: 16 }).notNull().default("not_interested"),
   createdAt: createdAt(),
 }, (t) => [primaryKey({ columns: [t.userId, t.postId] })]);
 
@@ -1502,12 +1526,42 @@ export const reports = pgTable("reports", {
   targetId: uuid("target_id").notNull(),
   reason: varchar("reason", { length: 32 }).notNull(),
   details: varchar("details", { length: 2000 }).notNull().default(""),
+  /** 1 عادي، 2 مهم، 3 عاجل (سلامة القاصرين، إيذاء النفس، التهديد...) ويرتفع مع تعدد المبلّغين */
+  priority: smallint("priority").notNull().default(1),
+  /** صاحب المحتوى وقت البلاغ، ولقطة من المحتوى تبقى للمراجعة حتى لو حُذف */
+  ownerId: uuid("owner_id").references(() => users.id, { onDelete: "set null" }),
+  snapshot: jsonb("snapshot").$type<Record<string, unknown>>().notNull().default({}),
   status: reportStatus("status").notNull().default("open"),
   handledBy: uuid("handled_by").references(() => users.id),
   resolution: text("resolution"),
   createdAt: createdAt(),
   handledAt: ts("handled_at"),
 }, (t) => [index("reports_status_idx").on(t.status, t.createdAt), index("reports_target_idx").on(t.targetType, t.targetId)]);
+
+/**
+ * سجل قرارات الإشراف على حساب (تحذير، إزالة محتوى، تقييد، إيقاف، حظر) مع الاستئناف.
+ * يُعرض لصاحب الحساب في «حالة حسابي» ويُراجع في مركز البلاغات.
+ */
+export const moderationActions = pgTable("moderation_actions", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  reportId: uuid("report_id").references(() => reports.id, { onDelete: "set null" }),
+  targetType: varchar("target_type", { length: 24 }),
+  targetId: uuid("target_id"),
+  action: varchar("action", { length: 24 }).notNull(), // warn|remove_content|limit|suspend|ban
+  reason: varchar("reason", { length: 32 }),
+  note: varchar("note", { length: 1000 }).notNull().default(""),
+  until: ts("until"),
+  byId: uuid("by_id").references(() => users.id, { onDelete: "set null" }),
+  reversedAt: ts("reversed_at"),
+  appealStatus: varchar("appeal_status", { length: 12 }).notNull().default("none"), // none|pending|accepted|rejected
+  appealText: varchar("appeal_text", { length: 2000 }),
+  appealedAt: ts("appealed_at"),
+  appealNote: varchar("appeal_note", { length: 1000 }),
+  appealHandledBy: uuid("appeal_handled_by").references(() => users.id, { onDelete: "set null" }),
+  appealHandledAt: ts("appeal_handled_at"),
+  createdAt: createdAt(),
+}, (t) => [index("modact_user_idx").on(t.userId, t.createdAt), index("modact_appeal_idx").on(t.appealStatus, t.appealedAt), index("modact_target_idx").on(t.targetType, t.targetId)]);
 
 // ───────────────────────── Promotion & Ads ─────────────────────────
 export const advertisers = pgTable("advertisers", {

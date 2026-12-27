@@ -1,3 +1,4 @@
+import { REPORT_REASONS } from "../components/Safety";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useI18n } from "../lib/i18n";
@@ -11,9 +12,9 @@ import GiftPicker from "../components/Gifts";
 import { MentionInput } from "../components/MentionInput";
 import { Icon } from "../components/Icon";
 
-type C = { id: string; body: string; parentId: string | null; author: any; likeCount: number; replyCount: number; createdAt: string; editedAt?: string | null; liked: boolean; myReaction?: string | null; reactions?: { type: string; count: number }[]; mentions?: Mention[] };
+type C = { id: string; body: string; parentId: string | null; author: any; likeCount: number; replyCount: number; createdAt: string; editedAt?: string | null; liked: boolean; myReaction?: string | null; reactions?: { type: string; count: number }[]; mentions?: Mention[]; restricted?: boolean };
 type Page = { items: C[]; next: string | null; loading: boolean };
-const REPORT_REASONS = ["spam", "harassment", "hate", "violence", "nudity", "misinformation", "scam", "other"] as const;
+
 const REACTIONS: Record<string, string> = { like: "👍", love: "❤️", haha: "😂", wow: "😮", sad: "😢", angry: "😡", fire: "🔥", clap: "👏" };
 
 /**
@@ -117,6 +118,9 @@ export default function PostPage() {
     try { await api(`/posts/${id}/pinned-comment`, { method: "PUT", body: { commentId: unpin ? null : c.id } }); toast(t(unpin ? "cm.unpinnedToast" : "cm.pinnedToast")); void load(null); }
     catch (e) { toast(errorText(e, t)); }
   };
+  const approve = async (c: C) => {
+    try { await api(`/comments/${c.id}/approve`, { method: "POST" }); patch(c.id, (x) => ({ ...x, restricted: false })); toast(t("safety.approved")); } catch (e) { toast(errorText(e, t)); }
+  };
   const report = async (c: C, reason: string) => {
     setReporting(null);
     try { await api("/reports", { body: { targetType: "comment", targetId: c.id, reason } }); toast(t("report.sent")); } catch (e) { toast(errorText(e, t)); }
@@ -132,6 +136,7 @@ export default function PostPage() {
       <div key={(pinned ? "pin-" : "") + c.id} className="stack-1" data-testid={pinned ? "pinned-comment" : c.parentId ? "reply" : "comment"}>
         <div className={`card${pinned ? " cm-pinned" : ""}`} style={{ marginInlineStart: c.parentId ? 40 : 0 }}>
           {pinned && <div className="cm-pin-tag"><Icon name="pin" size={12} />{t("cm.pinned")}</div>}
+          {c.restricted && <div className="cm-pin-tag" data-testid="comment-restricted" style={{ color: "var(--gold, #d4af37)" }}><Icon name="shield" size={12} />{t("safety.restrictedBadge")}</div>}
           <UserLine u={c.author} size={c.parentId ? 28 : 32} sub={`${timeAgo(c.createdAt, t)}${c.editedAt ? ` · ${t("postMenu.edited")}` : ""}`} />
           {editing?.id === c.id ? (
             <div className="row" style={{ margin: "8px 0", alignItems: "flex-end" }}>
@@ -153,6 +158,7 @@ export default function PostPage() {
             </span>
             {total > 0 && <span className="cm-reactions muted" data-testid="comment-reactions">{(c.reactions?.length ? c.reactions : [{ type: "like", count: total }]).map((r) => REACTIONS[r.type] ?? "👍").join("")} {total}</span>}
             {canComment && <button className="btn btn-sm" data-testid="comment-reply" onClick={() => startReply(c)}>{t("feed.reply")}</button>}
+            {isOwner && c.restricted && <button className="btn btn-sm btn-ghost" data-testid="comment-approve" onClick={() => approve(c)}>{t("safety.approve")}</button>}
             {isOwner && !c.parentId && <button className="btn btn-sm btn-ghost" data-testid="comment-pin" onClick={() => pin(c)}>{page.pinned?.id === c.id ? t("cm.unpin") : t("cm.pin")}</button>}
             {mine && editing?.id !== c.id && <button className="btn btn-sm" onClick={() => setEditing({ id: c.id, body: c.body })}>{t("common.edit")}</button>}
             {(mine || isOwner) && <button className="btn btn-sm btn-danger" onClick={() => del(c)}>{t("common.delete")}</button>}

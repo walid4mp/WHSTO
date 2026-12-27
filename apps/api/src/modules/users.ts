@@ -16,6 +16,7 @@ import { publicMediaUrl } from "../lib/storage.js";
 import { BG_KINDS, BG_PRESETS, activePerks, effectiveDecor, perkSummary, tierAllowed } from "../lib/profile-perks.js";
 import type { ProfileBg } from "../db/schema.js";
 import { notifyAvatar } from "../lib/avatarWatch.js";
+import { notLimited } from "../lib/safety.js";
 
 const U = schema.users, F = schema.follows, FR = schema.friendships;
 
@@ -26,19 +27,21 @@ async function getUserBy(where: ReturnType<typeof eq> | ReturnType<typeof sql>) 
 
 async function profileView(u: typeof U.$inferSelect, viewerId: string | null) {
   const own = viewerId === u.id;
-  let rel = { following: false, followRequested: false, followsYou: false, friendStatus: "none" as string, blockedByYou: false, closeFriend: false };
+  let rel = { following: false, followRequested: false, followsYou: false, friendStatus: "none" as string, blockedByYou: false, closeFriend: false, restrictedByYou: false, mutedByYou: null as null | { posts: boolean; stories: boolean } };
   if (viewerId && !own) {
-    const [[f], [fb], [fr], [bl], [cf]] = await Promise.all([
+    const [[f], [fb], [fr], [bl], [cf], [rs], [mu]] = await Promise.all([
       db.select({ s: F.status }).from(F).where(and(eq(F.followerId, viewerId), eq(F.followeeId, u.id))),
       db.select({ s: F.status }).from(F).where(and(eq(F.followerId, u.id), eq(F.followeeId, viewerId), eq(F.status, "accepted"))),
       db.select().from(FR).where(and(eq(FR.userA, pair(viewerId, u.id)[0]), eq(FR.userB, pair(viewerId, u.id)[1]))),
       db.select({ x: sql`1` }).from(schema.blocks).where(and(eq(schema.blocks.blockerId, viewerId), eq(schema.blocks.blockedId, u.id))),
       db.select({ x: sql`1` }).from(schema.closeFriends).where(and(eq(schema.closeFriends.userId, viewerId), eq(schema.closeFriends.friendId, u.id))),
+      db.select({ x: sql`1` }).from(schema.restricts).where(and(eq(schema.restricts.userId, viewerId), eq(schema.restricts.restrictedId, u.id))),
+      db.select({ posts: schema.mutes.mutePosts, stories: schema.mutes.muteStories }).from(schema.mutes).where(and(eq(schema.mutes.userId, viewerId), eq(schema.mutes.mutedId, u.id))),
     ]);
     rel = {
       following: f?.s === "accepted", followRequested: f?.s === "pending", followsYou: !!fb,
       friendStatus: !fr ? "none" : fr.status === "accepted" ? "friends" : fr.requestedBy === viewerId ? "request_sent" : "request_received",
-      blockedByYou: !!bl, closeFriend: !!cf,
+      blockedByYou: !!bl, closeFriend: !!cf, restrictedByYou: !!rs, mutedByYou: mu ? { posts: mu.posts, stories: mu.stories } : null,
     };
   }
   const [settings] = await db.select({ showOnline: schema.userSettings.showOnline, showLastSeen: schema.userSettings.showLastSeen }).from(schema.userSettings).where(eq(schema.userSettings.userId, u.id));
@@ -285,6 +288,7 @@ export default async function userRoutes(app: FastifyInstance) {
       showOnline: z.boolean(), showLastSeen: z.boolean(), readReceipts: z.boolean(),
       hideSignupCountry: z.boolean(), profileVisits: z.boolean(), pushPreviews: z.boolean(),
       messagesFrom: z.enum(["everyone", "following", "friends", "none"]), personalization: z.boolean(),
+      commentsFrom: z.enum(["everyone", "followers", "following", "friends", "none"]), mentionsFrom: z.enum(["everyone", "following", "none"]),
       sensitiveContentFilter: z.boolean(), shareFriendActivity: z.boolean(), adPersonalization: z.boolean(),
       notificationPrefs: z.record(z.string(), z.boolean()), interests: z.array(z.string().max(32)).max(30),
       ringtone: z.enum(RINGTONES), messageTone: z.enum(MESSAGE_TONES), vibrate: z.boolean(),
@@ -405,7 +409,7 @@ export default async function userRoutes(app: FastifyInstance) {
   });
 
   // ── الأصدقاء ──
-  app.post("/friends/:id/request", { preHandler: requireVerified, config: { rateLimit: { max: 60, timeWindow: "1 hour" } } }, async (req) => {
+  app.post("/friends/:id/request", { preHandler: [requireVerified, notLimited], config: { rateLimit: { max: 60, timeWindow: "1 hour" } } }, async (req) => {
     const { id } = parse(idParam, req.params);
     const uid = me(req).id;
     if (id === uid) throw badRequest("cannot_friend_self");
@@ -538,17 +542,7 @@ export default async function userRoutes(app: FastifyInstance) {
   // واجهة قديمة (إصدارات سابقة من التطبيق): نفس محرك «أصدقاء قد تعرفهم»
   app.get("/suggestions/users", { preHandler: requireAuth }, async (req) => ({ items: await suggestPeople(me(req).id, { limit: 20 }) }));
 
-  // ── الإبلاغ ──
-  app.post("/reports", { preHandler: requireAuth, config: { rateLimit: { max: 30, timeWindow: "1 hour" } } }, async (req) => {
-    const b = parse(z.object({
-      targetType: z.enum(["user", "post", "comment", "message", "story", "live", "community", "ad", "channel_message", "game_room", "game_message"]),
-      targetId: z.string().uuid(),
-      reason: z.enum(["spam", "harassment", "hate", "violence", "nudity", "self_harm", "misinformation", "scam", "impersonation", "minor_safety", "ip_violation", "other"]),
-      details: z.string().max(2000).default(""),
-    }), req.body);
-    const [r] = await db.insert(schema.reports).values({ ...b, reporterId: me(req).id }).returning({ id: schema.reports.id });
-    return { id: r.id };
-  });
+  // الإبلاغ: modules/safety.ts
 
   // ── رموز الإشعارات الفورية ──
   app.post("/me/push-tokens", { preHandler: requireAuth }, async (req) => {

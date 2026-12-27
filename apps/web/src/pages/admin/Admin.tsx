@@ -24,6 +24,7 @@ import { AccountState } from "../../components/Identity";
 // عقود المتجر (zod) تُحمَّل عند فتح القسم فقط
 const StoreAdmin = lazy(() => import("./StoreAdmin"));
 const EmailsAdmin = lazy(() => import("./EmailsAdmin"));
+const ModerationAdmin = lazy(() => import("./ModerationAdmin"));
 
 const ROLES = ["super_admin", "admin", "moderator", "support", "finance_manager", "ads_manager", "verification_manager", "content_manager"];
 
@@ -87,7 +88,7 @@ export default function Admin() {
           <Route path="users" element={guard("users.view", <Users can={can} />)} />
           <Route path="boosts" element={guard("stats.adjust", <BoostsAdmin />)} />
           <Route path="perks" element={guard("users.view", <PerksAdmin can={can} />)} />
-          <Route path="reports" element={guard("reports.handle", <Reports />)} />
+          <Route path="reports" element={guard("reports.handle", <Suspense fallback={<Loading />}><ModerationAdmin can={can} /></Suspense>)} />
           <Route path="live" element={guard("live.monitor", <LiveAdmin can={can} />)} />
           <Route path="rtc" element={guard("live.monitor", <RtcAdmin can={can} />)} />
           <Route path="games" element={guard("games.monitor", <GamesAdmin can={can} />)} />
@@ -212,33 +213,6 @@ function UserDetail({ id, can, onClose }: { id: string; can: (p: Perm) => boolea
       )}</Async>
       {el}
     </Modal>
-  );
-}
-
-function Reports() {
-  const { t, locale } = useI18n();
-  const toast = useToast();
-  const { ask, el } = useReason();
-  const [status, setStatus] = useState<"open" | "actioned" | "dismissed">("open");
-  const s = useAsync(() => api<{ items: Array<{ id: string; targetType: string; targetId: string; reason: string; details: string | null; status: string; createdAt: string; reporter: UC | { automated: true } }> }>("/admin/reports", { query: { status } }), [status]);
-  const resolve = async (id: string, action: string) => { const note = await ask(t(`admin.ra.${action}`)); if (!note) return; try { await api(`/admin/reports/${id}/resolve`, { body: { action, note } }); s.reload(); } catch (x) { toast(errorText(x, t)); } };
-  const link = (r: { targetType: string; targetId: string }) => r.targetType === "post" ? `/post/${r.targetId}` : r.targetType === "user" ? null : null;
-  return (
-    <>
-      <Head title={t("admin.reports")} />
-      <Tabs value={status} onChange={setStatus} items={[["open", t("admin.rs.open")], ["actioned", t("admin.rs.actioned")], ["dismissed", t("admin.rs.dismissed")]]} />
-      <Async s={s}>{(d) => d.items.length === 0 ? <Empty icon="check" title={t("common.empty")} /> : (
-        <div className="stack">{d.items.map((r) => (
-          <div key={r.id} className="card stack-1">
-            <div className="row between"><span className="row"><span className="badge">{r.targetType}</span><b className="small">{r.reason}</b></span><span className="xs faint">{fmtDate(r.createdAt, locale)}</span></div>
-            {r.details && <p className="small muted">{r.details}</p>}
-            <div className="xs faint">{"automated" in r.reporter ? t("admin.automated") : `@${r.reporter.username}`} · <span dir="ltr">{r.targetId}</span> {link(r) && <Link to={link(r)!}>↗</Link>}</div>
-            {r.status === "open" && <div className="row" style={{ flexWrap: "wrap" }}>{["dismiss", "remove_content", "warn_user", "suspend_user", "ban_user"].map((a) => <button key={a} className={`btn btn-sm ${a === "dismiss" ? "btn-ghost" : a === "ban_user" ? "btn-danger" : "btn-ghost"}`} onClick={() => resolve(r.id, a)}>{t(`admin.ra.${a}`)}</button>)}</div>}
-          </div>
-        ))}</div>
-      )}</Async>
-      {el}
-    </>
   );
 }
 

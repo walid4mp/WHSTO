@@ -1,3 +1,4 @@
+import { MuteSheet, ReportFlow } from "../components/Safety";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useI18n } from "../lib/i18n";
@@ -41,7 +42,6 @@ function VerificationInfo({ type, since, until, name, onClose }: { type: string;
   );
 }
 type Tab = "all" | "media" | "reel" | "reposts" | "text";
-const USER_REPORT_REASONS = ["spam", "harassment", "impersonation", "hate", "scam", "minor_safety", "other"] as const;
 
 /** غلاف الملف: يتحرك أبطأ من الصفحة عند التمرير، ويظهر بتكبير خفيف عند فتح الملف */
 function Cover({ url, bg }: { url?: string | null; bg?: ProfileBg | null }) {
@@ -120,6 +120,7 @@ export default function Profile() {
   const [tab, setTab] = useState<Tab>("all");
   const [reporting, setReporting] = useState(false);
   const [moreMenu, setMoreMenu] = useState(false);
+  const [muting, setMuting] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [visitorsOpen, setVisitorsOpen] = useState(false);
   const [gifting, setGifting] = useState(false);
@@ -172,6 +173,8 @@ export default function Profile() {
           </div>
           {!p.isSelf && user && <div className="row" style={{ marginTop: 12 }}>
             <button className="btn btn-sm" onClick={() => { if (p.blockedByYou || window.confirm(`${t("common.block")} @${p.username}\n\n${t("postMenu.blockConfirm")}`)) act(() => api(`/users/${p.id}/block`, { method: p.blockedByYou ? "DELETE" : "POST" })); }}>{p.blockedByYou ? t("common.unblock") : t("common.block")}</button>
+            <button className="btn btn-sm" data-testid="profile-restrict" onClick={() => { if (p.restrictedByYou || window.confirm(`${t("safety.restrict", { name: p.displayName })}\n\n${t("safety.restrictHint")}`)) act(() => api(`/users/${p.id}/restrict`, { method: p.restrictedByYou ? "DELETE" : "POST" })); }}>{t(p.restrictedByYou ? "safety.unrestrict" : "safety.restrict", { name: "" }).trim()}</button>
+            <button className="btn btn-sm" data-testid="profile-mute" onClick={() => setMuting(true)} aria-haspopup="menu">{p.mutedByYou ? t("safety.unmute") : t("safety.mute", { name: "" }).trim()}</button>
             <button className="btn btn-sm" onClick={() => setReporting(true)} aria-haspopup="menu">{t("common.report")}</button>
           </div>}
         </div>
@@ -186,8 +189,8 @@ export default function Profile() {
         </>) : <AccountState state="private" compact />}
       </div>
       {edit && <EditProfile p={p} onClose={() => setEdit(false)} onSaved={s.reload} />}
-      {reporting && <ActionSheet title={t("report.title")} onClose={() => setReporting(false)}
-        actions={USER_REPORT_REASONS.map((r) => ({ label: t(`report.reasons.${r}`), onSelect: () => { void api("/reports", { body: { targetType: "user", targetId: p.id, reason: r } }).then(() => toast(t("report.sent")), (e) => toast(errorText(e, t))); } }))} />}
+      {reporting && <ReportFlow targetType="user" targetId={p.id} aspects onClose={() => setReporting(false)} />}
+      {muting && <MuteSheet userId={p.id} name={p.displayName} current={p.mutedByYou ?? null} onClose={() => setMuting(false)} onDone={() => s.reload()} />}
       {moreMenu && <ActionSheet title={`@${p.username}`} onClose={() => setMoreMenu(false)}
         actions={[{ label: t("about.title"), onSelect: () => setAboutOpen(true) }, ...(p.isSelf ? [{ label: t("about.visitors"), onSelect: () => setVisitorsOpen(true) }] : [])]} />}
       {aboutOpen && <AboutAccount username={p.username} onClose={() => setAboutOpen(false)} />}

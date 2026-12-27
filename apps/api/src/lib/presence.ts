@@ -17,15 +17,18 @@ export async function presenceFor(viewer: string, ids: string[]) {
   const cfg = await social("social.presence");
   const all = [...new Set([...ids, viewer])];
   const others = ids.filter((x) => x !== viewer);
-  const [settings, users, blocked] = await Promise.all([
+  const { restrictedViewerBy } = await import("./safety.js");
+  const [settings, users, blocked, restrictedBy] = await Promise.all([
     db.select({ id: schema.userSettings.userId, on: schema.userSettings.showOnline, ls: schema.userSettings.showLastSeen, mode: schema.userSettings.presenceStatus, text: schema.userSettings.presenceText, until: schema.userSettings.presenceUntil }).from(schema.userSettings).where(inArray(schema.userSettings.userId, all)),
     db.select({ id: schema.users.id, lastSeenAt: schema.users.lastSeenAt }).from(schema.users).where(inArray(schema.users.id, ids)),
     others.length ? blockedWith(viewer, others) : Promise.resolve(new Set<string>()),
+    others.length ? restrictedViewerBy(viewer, others) : Promise.resolve(new Set<string>()),
   ]);
   const s = (id: string) => settings.find((x) => x.id === id);
   const viewerShowsLastSeen = s(viewer)?.ls !== false;
   for (const id of ids) {
-    if (blocked.has(id)) { out.set(id, { online: null, lastSeenAt: null }); continue; }
+    // الحظر، أو أن صاحب الحالة قيّد المشاهد: لا حالة ولا آخر ظهور
+    if (blocked.has(id) || restrictedBy.has(id)) { out.set(id, { online: null, lastSeenAt: null }); continue; }
     const st = s(id);
     const showOnline = cfg.enabled && st?.on !== false;
     const showLast = cfg.enabled && cfg.lastSeen && st?.ls !== false && (viewerShowsLastSeen || id === viewer);

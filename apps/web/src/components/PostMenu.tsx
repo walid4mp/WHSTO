@@ -9,9 +9,11 @@ import { downloadPost } from "../lib/download";
 import { ActionSheet, Modal, Spinner, useToast, type SheetAction } from "./ui";
 import { Icon } from "./Icon";
 import { ShareSheet, copyText, postUrl } from "./ShareSheet";
+import { MuteSheet, REPORT_REASONS as ALL_REASONS, ReportFlow } from "./Safety";
 
 type Post = Record<string, any>;
-export const REPORT_REASONS = ["spam", "harassment", "hate", "violence", "nudity", "self_harm", "misinformation", "scam", "impersonation", "minor_safety", "ip_violation", "other"] as const;
+/** للتوافق مع من يستورد القائمة من هنا */
+export const REPORT_REASONS = ALL_REASONS;
 
 /** هل في المنشور صورة أو مقطع جاهز يمكن حفظه؟ */
 export const hasSavableMedia = (p: Post) => (p.media ?? []).some((m: { kind: string; status: string }) => m.status === "ready" && (m.kind === "image" || m.kind === "video"));
@@ -88,7 +90,7 @@ export function usePostMenu({ post, setPost, onRemoved, onAuthorHidden, onEdited
   const { user } = useAuth();
   const toast = useToast();
   const nav = useNavigate();
-  const [menu, setMenu] = useState<null | "main" | "report">(null);
+  const [menu, setMenu] = useState<null | "main" | "report" | "mute">(null);
   const [sharing, setSharing] = useState(false);
   const [editing, setEditing] = useState(false);
   const [why, setWhy] = useState<string[] | null>(null);
@@ -127,8 +129,11 @@ export function usePostMenu({ post, setPost, onRemoved, onAuthorHidden, onEdited
     if (!window.confirm(`${t("postMenu.block", { name })}\n\n${t("postMenu.blockConfirm")}`)) return;
     if (await run(() => api(`/users/${a.id}/block`, { method: "POST" }), t("postMenu.blocked"))) hideAuthor(a.id);
   };
-  const mute = async () => { if (await run(() => api(`/users/${a.id}/mute`, { method: "POST" }), t("postMenu.muted"))) hideAuthor(a.id); };
-  const report = (reason: string) => run(() => api("/reports", { body: { targetType: "post", targetId: realId, reason } }), t("report.sent"));
+  const restrict = async () => {
+    if (!window.confirm(`${t("safety.restrict", { name })}\n\n${t("safety.restrictHint")}`)) return;
+    await run(() => api(`/users/${a.id}/restrict`, { method: "POST" }), t("safety.restricted"));
+  };
+  const hide = async () => { if (await run(() => api(`/posts/${realId}/hide`, { method: "POST" }), t("safety.hiddenToast"))) onRemoved?.(post.id); };
   const notInterested = async () => {
     // إعلان: رأي في الإعلان نفسه؛ منشور: لا يُعرض مجدداً في الخلاصات
     const ok = await run(() => (sp ? api(`/ads/${sp.campaignId}/feedback`, { body: { reason: "irrelevant" } }) : api(`/posts/${realId}/not-interested`, { method: "POST" })));
@@ -148,9 +153,11 @@ export function usePostMenu({ post, setPost, onRemoved, onAuthorHidden, onEdited
     ...(!sp ? [{ label: t("postMenu.copyLink"), icon: "link", onSelect: async () => { toast(t((await copyText(postUrl(realId))) ? "postMenu.linkCopied" : "common.error")); } }] : []),
     ...(canDownload ? [{ label: t("postMenu.download"), icon: "download", onSelect: download }] : []),
     ...(!mine && user ? [
+      ...(onRemoved && !sp ? [{ label: t("safety.hidePost"), icon: "eye", onSelect: hide }] : []),
       ...(onRemoved ? [{ label: t("feed.notInterested"), icon: "eye", onSelect: notInterested }] : []),
       ...(!sp && a.id ? [
-        { label: t("postMenu.mute", { name }), icon: "volume-off", onSelect: mute },
+        { label: t("safety.mute", { name }), icon: "volume-off", onSelect: () => setMenu("mute") },
+        { label: t("safety.restrict", { name }), icon: "shield", onSelect: restrict },
         { label: t("postMenu.block", { name }), icon: "block", destructive: true, onSelect: block },
       ] : []),
       ...(!sp ? [{ label: t("common.report"), icon: "flag", destructive: true, onSelect: () => setMenu("report") }] : []),
@@ -161,7 +168,8 @@ export function usePostMenu({ post, setPost, onRemoved, onAuthorHidden, onEdited
   const node: ReactNode = (
     <>
       {menu === "main" && <ActionSheet title={t("postMenu.options")} actions={actions} onClose={() => setMenu(null)} />}
-      {menu === "report" && <ActionSheet title={t("report.title")} actions={REPORT_REASONS.map((r) => ({ label: t(`report.reasons.${r}`), onSelect: () => { void report(r); } }))} onClose={() => setMenu(null)} />}
+      {menu === "report" && <ReportFlow targetType={post.type === "reel" ? "reel" : "post"} targetId={realId} onClose={() => setMenu(null)} />}
+      {menu === "mute" && <MuteSheet userId={a.id} name={name} onClose={() => setMenu(null)} onDone={(m) => { if (m?.posts) hideAuthor(a.id); }} />}
       {sharing && <ShareSheet postId={realId} onClose={() => setSharing(false)} onShared={() => setPost((p) => ({ ...p, counts: p.counts ? { ...p.counts, shares: (p.counts.shares ?? 0) + 1 } : p.counts }))} />}
       {editing && <EditPost post={post} onClose={() => setEditing(false)} onSaved={(np) => { setEditing(false); setPost((p) => ({ ...p, body: np.body, visibility: np.visibility, allowComments: np.allowComments, allowDownload: np.allowDownload })); onEdited?.(np); toast(t("postMenu.updated")); }} />}
       {why && <Modal title={t("feed.why")} onClose={() => setWhy(null)}><ul className="stack-1" style={{ margin: 0, paddingInlineStart: 20 }}>{why.map((w, i) => <li key={i}>{w.includes("_") ? w.replace(/_/g, " ") : w}</li>)}</ul><p className="faint small" style={{ marginTop: 16 }}><Link to="/settings">{t("settings.personalization")}</Link></p></Modal>}

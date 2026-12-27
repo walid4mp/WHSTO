@@ -17,6 +17,7 @@ import { sendMessage } from "./messages.js";
 import type { AppError } from "../lib/errors.js";
 import { notifyAvatar } from "../lib/avatarWatch.js";
 import { emitToUser, isOnline } from "../lib/realtime.js";
+import { notLimited } from "../lib/safety.js";
 
 /** تلميح للمتابعين والأصدقاء المتصلين بأن شريط القصص تغيّر (بلا تفاصيل): يعيدون جلبه بقواعد الرؤية في الخادم */
 async function hintFollowers(authorId: string) {
@@ -40,7 +41,7 @@ const audienceEnum = z.enum(["public", "followers", "friends", "close_friends", 
 const peopleList = z.array(z.string().uuid()).max(500);
 
 export default async function storyRoutes(app: FastifyInstance) {
-  app.post("/stories", { preHandler: requireVerified, config: { rateLimit: { max: 100, timeWindow: "1 day" } } }, async (req) => {
+  app.post("/stories", { preHandler: [requireVerified, notLimited], config: { rateLimit: { max: 100, timeWindow: "1 day" } } }, async (req) => {
     const b = parse(z.object({
       type: z.enum(["image", "video", "text"]), mediaId: z.string().uuid().optional(), text: z.string().max(500).optional(),
       background: z.string().max(64).optional(), musicTitle: z.string().max(120).optional(),
@@ -113,7 +114,7 @@ export default async function storyRoutes(app: FastifyInstance) {
       .from(S).innerJoin(schema.users, eq(schema.users.id, S.authorId)).leftJoin(schema.media, eq(schema.media.id, S.mediaId))
       .where(and(isNull(S.deletedAt), gt(S.expiresAt, new Date()), eq(schema.users.status, "active"), canViewStorySql(uid),
         sql`(${S.authorId} = ${uid} OR ${S.authorId} IN (SELECT followee_id FROM follows WHERE follower_id = ${uid} AND status='accepted') OR ${S.authorId} IN (SELECT CASE WHEN user_a = ${uid} THEN user_b ELSE user_a END FROM friendships WHERE (user_a = ${uid} OR user_b = ${uid}) AND status='accepted'))`,
-        sql`NOT EXISTS (SELECT 1 FROM mutes m WHERE m.user_id = ${uid} AND m.muted_id = ${S.authorId})`))
+        sql`NOT EXISTS (SELECT 1 FROM mutes m WHERE m.user_id = ${uid} AND m.muted_id = ${S.authorId} AND m.mute_stories)`))
       .orderBy(S.createdAt).limit(1000);
     const groups = new Map<string, { author: typeof rows[0]["author"]; stories: unknown[]; hasUnseen: boolean; latest: Date; isSelf: boolean }>();
     for (const r of rows) {

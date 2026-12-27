@@ -19,6 +19,7 @@ import { createTurnSession } from "./games.js";
 import { rtcCallEvent } from "./calls.js";
 import { rtcLiveEvent } from "./live.js";
 import { syncRoomSpeakers } from "../lib/avatarWatch.js";
+import { notLimited } from "../lib/safety.js";
 
 /**
  * الغرف الصوتية الجماعية.
@@ -227,7 +228,7 @@ export default async function roomRoutes(app: FastifyInstance) {
     });
   });
 
-  app.post("/rooms", { preHandler: requireVerified, config: { rateLimit: { max: 20, timeWindow: "1 day" } } }, async (req) => {
+  app.post("/rooms", { preHandler: [requireVerified, notLimited], config: { rateLimit: { max: 20, timeWindow: "1 day" } } }, async (req) => {
     const b = parse(z.object({
       title: z.string().trim().min(1).max(120), topic: z.string().trim().max(300).optional(),
       isPrivate: z.boolean().default(false), seatCount: z.number().int().min(2).max(12).default(8), seatMode: z.enum(["request", "free"]).default("request"),

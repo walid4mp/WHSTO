@@ -17,8 +17,9 @@ import { waitReady } from "../components/Composer";
 import { Icon } from "../components/Icon";
 import { UsernameCard } from "../components/UsernameCard";
 import { ChatLockSettings } from "../components/chat/Collab";
+import { SafetyCenter } from "../components/SafetyCenter";
 
-type S = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; feedScope: FeedScope; suggestNotifications: boolean; ringtone: Ringtone; messageTone: MessageTone; vibrate: boolean; showTyping?: boolean; presenceStatus?: "auto" | "busy" | "dnd" | "calls"; presenceText?: string | null; presenceUntil?: string | null; defaultDisappearingSeconds?: number | null; profileVisits?: boolean; hideSignupCountry?: boolean; pushPreviews?: boolean };
+type S = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; commentsFrom?: string; mentionsFrom?: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; feedScope: FeedScope; suggestNotifications: boolean; ringtone: Ringtone; messageTone: MessageTone; vibrate: boolean; showTyping?: boolean; presenceStatus?: "auto" | "busy" | "dnd" | "calls"; presenceText?: string | null; presenceUntil?: string | null; defaultDisappearingSeconds?: number | null; profileVisits?: boolean; hideSignupCountry?: boolean; pushPreviews?: boolean };
 
 /** حالتي: تلقائي/مشغول/عدم الإزعاج مع نص ومدة اختياريين */
 function StatusCard({ v, onSaved }: { v: S; onSaved: (x: Partial<S>) => void }) {
@@ -55,17 +56,17 @@ function StatusCard({ v, onSaved }: { v: S; onSaved: (x: Partial<S>) => void }) 
 
 export default function Settings() {
   const { t } = useI18n();
-  const TABS = ["account", "security", "privacy", "notifications", "verification", "danger"] as const;
+  const TABS = ["account", "security", "privacy", "safety", "notifications", "verification", "danger"] as const;
   const { tab: param } = useParams();
   const [tab, setTab] = useState<(typeof TABS)[number]>(TABS.find((x) => x === param) ?? "account");
   useEffect(() => { const x = TABS.find((k) => k === param); if (x) setTab(x); }, [param]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <main className="page">
       <div className="page-head"><h1 className="h2">{t("settings.title")}</h1></div>
-      <Tabs value={tab} onChange={setTab} items={[["account", t("settings.account")], ["security", t("settings.security")], ["privacy", t("settings.privacy")], ["notifications", t("settings.notifications")], ["verification", t("settings.verification")], ["danger", t("settings.danger")]]} />
+      <Tabs value={tab} onChange={setTab} items={[["account", t("settings.account")], ["security", t("settings.security")], ["privacy", t("settings.privacy")], ["safety", t("safety.title")], ["notifications", t("settings.notifications")], ["verification", t("settings.verification")], ["danger", t("settings.danger")]]} />
       {tab === "account" && <Account />}
       {tab === "security" && <Security />}
-      {(tab === "privacy" || tab === "notifications") && <Prefs section={tab} />}
+      {(tab === "privacy" || tab === "notifications" || tab === "safety") && <Prefs section={tab} />}
       {tab === "verification" && <Verification />}
       {tab === "danger" && <Danger />}
     </main>
@@ -164,19 +165,6 @@ function ContactCard() {
   );
 }
 
-function BlockedCard() {
-  const { t } = useI18n();
-  const toast = useToast();
-  const s = useAsync(() => api<{ items: Array<{ id: string; username: string; displayName: string; avatarUrl: string | null }> }>("/me/blocks"), []);
-  const unblock = async (id: string) => { try { await api(`/users/${id}/block`, { method: "DELETE" }); s.reload(); } catch (x) { toast(errorText(x, t)); } };
-  return (
-    <div className="card stack-1" data-testid="blocked-card">
-      <b>{t("acct.blocked")}</b>
-      <Async s={s}>{(d) => d.items.length === 0 ? <span className="small muted">{t("acct.noBlocked")}</span> : <>{d.items.map((u) => <div key={u.id} className="row between small setting-row"><span className="ellipsis">{u.displayName} <span className="faint" dir="ltr">@{u.username}</span></span><button type="button" className="btn btn-ghost btn-sm" onClick={() => unblock(u.id)}>{t("acct.unblock")}</button></div>)}</>}</Async>
-    </div>
-  );
-}
-
 function Security() {
   const { t, locale } = useI18n();
   const { user, reload, logout } = useAuth();
@@ -244,7 +232,7 @@ function Security() {
   );
 }
 
-function Prefs({ section }: { section: "privacy" | "notifications" }) {
+function Prefs({ section }: { section: "privacy" | "notifications" | "safety" }) {
   const { t } = useI18n();
   const toast = useToast();
   const s = useAsync(() => api<{ settings: S }>("/me/settings"), []);
@@ -253,7 +241,7 @@ function Prefs({ section }: { section: "privacy" | "notifications" }) {
     if (prev) s.setData({ settings: { ...prev.settings, ...patch } });
     try { await api("/me/settings", { method: "PATCH", body: patch }); } catch (x) { s.setData(prev); toast(errorText(x, t)); }
   };
-  return <Async s={s}>{({ settings: v }) => section === "privacy" ? (
+  return <Async s={s}>{({ settings: v }) => section === "safety" ? <SafetyCenter v={v} save={save} /> : section === "privacy" ? (
     <div className="stack">
     <StatusCard v={v} onSaved={(x) => s.setData({ settings: { ...v, ...x } })} />
     {v.feedScope && <FeedScopeCard value={v.feedScope} onSave={(x) => save({ feedScope: x })} />}
@@ -284,7 +272,6 @@ function Prefs({ section }: { section: "privacy" | "notifications" }) {
       </div>
     </div>
     <div className="card"><ChatLockSettings /></div>
-    <BlockedCard />
     </div>
   ) : (
     <div className="stack">

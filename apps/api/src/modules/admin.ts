@@ -108,6 +108,10 @@ export default async function adminRoutes(app: FastifyInstance) {
     await db.update(U).set(patch).where(eq(U.id, id));
     if (b.action !== "restore") await revokeSessions(id);
     await adminAudit(req, `user.${b.action}`, "user", id, { ...patch, reason: b.reason }, pick(before, ["status", "statusReason", "suspendedUntil"]));
+    // سجل القرار لصاحب الحساب (يمكنه الاستئناف)؛ الاستعادة تُلغي آخر إيقاف/حظر فعّال
+    const MA = schema.moderationActions;
+    if (b.action === "restore") await db.update(MA).set({ reversedAt: new Date() }).where(and(eq(MA.userId, id), inArray(MA.action, ["suspend", "ban"]), isNull(MA.reversedAt)));
+    else await db.insert(MA).values({ userId: id, action: b.action, note: b.reason, until: "suspendedUntil" in patch ? patch.suspendedUntil : null, byId: me(req).id });
     // إبلاغ صاحب الحساب بالبريد (حالة الحساب رسالة إلزامية لا تُوقف من الإعدادات)
     if (before.email) {
       const until = "suspendedUntil" in patch && patch.suspendedUntil ? patch.suspendedUntil.toISOString().slice(0, 10) : b.action === "ban" ? "—" : "";
@@ -208,42 +212,15 @@ export default async function adminRoutes(app: FastifyInstance) {
     const counts = await db.execute(sql`SELECT target_type AS "targetType", target_id AS "targetId", count(*)::int AS n FROM reports WHERE status = 'open' GROUP BY 1, 2 ORDER BY n DESC LIMIT 50`);
     return { items: rows.map((r) => ({ ...r.r, reporter: r.reporter?.id ? r.reporter : { automated: true } })), hotTargets: counts.rows };
   });
+  // قرار على بلاغ (واجهة قديمة): يُطبَّق على كل البلاغات المفتوحة لنفس الهدف عبر مركز البلاغات
   app.post("/admin/reports/:id/resolve", { preHandler: requirePermission("reports.handle") }, async (req) => {
     const { id } = parse(idParam, req.params);
-    const b = parse(z.object({ action: z.enum(["dismiss", "remove_content", "warn_user", "suspend_user", "ban_user"]), note: z.string().trim().min(3).max(1000) }), req.body);
+    const b = parse(z.object({ action: z.enum(["dismiss", "remove_content", "warn_user", "limit_user", "suspend_user", "ban_user"]), note: z.string().trim().min(3).max(1000), days: z.number().int().min(1).max(365).optional() }), req.body);
     const [r] = await db.select().from(schema.reports).where(eq(schema.reports.id, id));
     if (!r) throw notFound();
     if (r.status !== "open") throw conflict("already_handled");
-    const role = me(req).adminRole;
-    if (b.action === "remove_content" && !hasPermission(role, "content.moderate")) throw forbidden();
-    if ((b.action === "suspend_user" || b.action === "ban_user") && !hasPermission(role, "users.ban")) throw forbidden();
-    let ownerId: string | null = r.targetType === "user" ? r.targetId : null;
-    if (b.action === "remove_content") {
-      if (r.targetType === "post") { const [p] = await db.update(schema.posts).set({ status: "removed", removedReason: b.note }).where(eq(schema.posts.id, r.targetId)).returning(); ownerId = p?.authorId ?? null; }
-      else if (r.targetType === "comment") { const [c] = await db.update(schema.comments).set({ status: "removed" }).where(eq(schema.comments.id, r.targetId)).returning(); ownerId = c?.authorId ?? null; }
-      else if (r.targetType === "story") { const [s] = await db.update(schema.stories).set({ deletedAt: new Date() }).where(eq(schema.stories.id, r.targetId)).returning(); ownerId = s?.authorId ?? null; }
-      else if (r.targetType === "campaign") await db.update(schema.campaigns).set({ status: "paused" }).where(eq(schema.campaigns.id, r.targetId));
-      else if (r.targetType === "game_room") {
-        // غرفة لعب مخالفة: تُغلق نهائياً (تبقى بياناتها وسجلها للمراجعة)
-        const [gr] = await db.select().from(schema.gameRooms).where(eq(schema.gameRooms.id, r.targetId));
-        if (gr && gr.status !== "closed") { const { closeRoom } = await import("../lib/game-rooms.js"); await closeRoom(gr, "admin_report", me(req).id); }
-        ownerId = gr?.ownerId ?? null;
-      } else if (r.targetType === "game_message") {
-        const [m] = await db.update(schema.gameRoomMessages).set({ deletedAt: new Date(), body: null }).where(eq(schema.gameRoomMessages.id, r.targetId)).returning();
-        ownerId = m?.userId ?? null;
-      }
-      else throw badRequest("unsupported_target");
-    }
-    if ((b.action === "suspend_user" || b.action === "ban_user") && ownerId) {
-      await db.update(U).set(b.action === "ban_user" ? { status: "banned", statusReason: b.note } : { status: "suspended", statusReason: b.note, suspendedUntil: new Date(Date.now() + 7 * 86400_000) }).where(eq(U.id, ownerId));
-      await revokeSessions(ownerId);
-    }
-    if (ownerId && b.action !== "dismiss") await notify({ userId: ownerId, type: "moderation", entityType: r.targetType, entityId: r.targetId, data: { action: b.action, note: b.note } });
-    // إغلاق كل البلاغات المفتوحة على نفس الهدف
-    await db.update(schema.reports).set({ status: b.action === "dismiss" ? "dismissed" : "actioned", handledBy: me(req).id, resolution: `${b.action}: ${b.note}`, handledAt: new Date() })
-      .where(and(eq(schema.reports.targetType, r.targetType), eq(schema.reports.targetId, r.targetId), eq(schema.reports.status, "open")));
-    await adminAudit(req, `report.${b.action}`, r.targetType, r.targetId, { note: b.note, reportId: id });
-    return { ok: true };
+    const { resolveCase } = await import("./admin-moderation.js");
+    return resolveCase(req, r.targetType, r.targetId, b);
   });
   app.post("/admin/posts/:id/:action", { preHandler: requirePermission("content.moderate") }, async (req) => {
     const { id, action } = parse(z.object({ id: z.string().uuid(), action: z.enum(["remove", "restore", "feature", "unfeature"]) }), req.params);
