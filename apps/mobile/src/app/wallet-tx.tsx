@@ -35,7 +35,7 @@ export default function WalletTx() {
             <View testID="tx-detail"><Card>
               {line("ledger.reference", x.reference, "tx-ref")}
               {line("ledger.status", t("ledger.completed"))}
-              {line("common.status", label(`wallet.tx.${x.type}`, x.type))}
+              {line("ledger.type", label(`wallet.tx.${x.type}`, x.type))}
               {line("ledger.amount", <Txt variant="bold" style={{ color: x.amount < 0 ? C.danger : C.success }}>{x.amount > 0 ? "+" : ""}{fmtNum(x.amount, locale)}</Txt>)}
               {line("ledger.balanceAfter", fmtNum(x.balanceAfter, locale))}
               {line("ledger.date", fmtDate(x.createdAt, locale))}

@@ -30,7 +30,7 @@ export function TxDetail({ id, onClose }: { id: string; onClose: () => void }) {
           <dl className="kv">
             <dt>{t("ledger.reference")}</dt><dd dir="ltr" data-testid="tx-ref"><code>{x.reference}</code></dd>
             <dt>{t("ledger.status")}</dt><dd><span className="badge badge-success">{t("ledger.completed")}</span></dd>
-            <dt>{t("common.status")}</dt><dd>{label(t, `wallet.tx.${x.type}`, x.type)}</dd>
+            <dt>{t("ledger.type")}</dt><dd>{label(t, `wallet.tx.${x.type}`, x.type)}</dd>
             <dt>{t("ledger.amount")}</dt><dd dir="ltr" style={{ color: x.amount < 0 ? "var(--danger)" : "var(--success)", fontWeight: 700 }}>{x.amount > 0 ? "+" : ""}{fmtNum(x.amount, locale)}</dd>
             <dt>{t("ledger.balanceAfter")}</dt><dd>{fmtNum(x.balanceAfter, locale)}</dd>
             <dt>{t("ledger.date")}</dt><dd>{fmtDate(x.createdAt, locale)}</dd>
