@@ -1,5 +1,6 @@
-import { Link, useParams } from "react-router-dom";
-import { customerCanCancel, endpoints as E, formatMoney, StoreApiError, type ShopperOrder } from "@whsto/store-api";
+import { useEffect, useState } from "react";
+import { Link, useParams, useSearchParams } from "react-router-dom";
+import { awaitsPayment, customerCanCancel, endpoints as E, formatMoney, StoreApiError, type ShopperOrder } from "@whsto/store-api";
 import { dateTime } from "@whsto/store-shared";
 import { store } from "../lib/api";
 import { useT } from "../lib/i18n";
@@ -10,7 +11,7 @@ import { ErrorNote, Load, More, useTitle, useToast } from "../ui";
 
 export default function Orders() {
   const { t, lang } = useT(), l = usePages("orders", (cursor) => store.call(E.orders, { query: { cursor } })); useTitle(t("order.mine"));
-  return <div className="wrap narrow"><h1>{t("order.mine")}</h1><Load of={l}>{(d) => d.items.length ? <ul className="lines orders">{d.items.map((o) => <li key={o.id}><Link to={`/orders/${o.id}`}><span><b>{o.store.name}</b><StatusTag s={o.status} /><small><bdi>{o.number}</bdi> <span>{dateTime(o.createdAt, lang)}</span></small></span><Thumbs items={o.items} /><b>{formatMoney(o.total, lang)}</b></Link></li>)}</ul>
+  return <div className="wrap narrow"><h1>{t("order.mine")}</h1><Load of={l}>{(d) => d.items.length ? <ul className="lines orders">{d.items.map((o) => <li key={o.id}><Link to={`/orders/${o.id}`}><span><b>{o.store.name}</b>{awaitsPayment(o) ? <span className="tag">{t("pay.awaiting")}</span> : <StatusTag s={o.status} />}<small><bdi>{o.number}</bdi> <span>{dateTime(o.createdAt, lang)}</span></small></span><Thumbs items={o.items} /><b>{formatMoney(o.total, lang)}</b></Link></li>)}</ul>
     : <div className="empty"><p>{t("order.none")}</p><Link className="btn" to="/">{t("c.go_market")}</Link></div>}</Load><More of={l} /></div>;
 }
 export function OrderPage() {
@@ -24,11 +25,26 @@ function View({ o, set, reload }: { o: ShopperOrder; set(o: ShopperOrder): void;
   const cancel = useAction(async () => { if (!confirm(t("order.cancel_ask"))) return; set((await store.call(E.cancelOrder, { params }).catch(stale))!.order); toast(t("order.cancelled")); });
   const got = useAction(async () => { set((await store.call(E.receiveOrder, { params }).catch(stale))!.order); toast(t("order.received_done")); });
   return <div className="wrap narrow"><p><Link to="/orders">{t("order.mine")}</Link></p>
-    <header className="mhead"><h1>{t("order.one")} <bdi>{o.number}</bdi></h1><StatusTag s={o.status} /></header>
-    <p>{t(`order.say.${o.status}`, { store: o.store.name })}</p>
+    <header className="mhead"><h1>{t("order.one")} <bdi>{o.number}</bdi></h1>{awaitsPayment(o) ? <span className="tag">{t("pay.awaiting")}</span> : <StatusTag s={o.status} />}</header>
+    {awaitsPayment(o) ? <Pay o={o} set={set} /> : <p>{t(`order.say.${o.status}`, { store: o.store.name })}</p>}
+    {o.status === "cancelled" && o.paymentStatus === "paid" && <p className="note">{t("pay.refund_wait")}</p>}
     <ErrorNote error={cancel.error ?? got.error} />
     <div className="acts">{o.status === "shipped" && <button className="btn main" disabled={got.busy} onClick={() => void got.run()}>{t("order.received")}</button>}{customerCanCancel(o.status) && <button className="btn risk" disabled={cancel.busy} onClick={() => void cancel.run()}>{t("order.cancel")}</button>}</div>
     <OrderBody o={o} link={(i) => `/p/${i.productId}`} />
     <h2>{t("order.seller")}</h2><p>{o.slug ? <Link to={`/s/${o.slug}`}>{o.store.name}</Link> : o.store.name}{o.contact.phone && <> <a href={`tel:${o.contact.phone}`}><bdi dir="ltr">{o.contact.phone}</bdi></a></>}{o.contact.email && <> <a href={`mailto:${o.contact.email}`}><bdi>{o.contact.email}</bdi></a></>}</p>
     <Report label={t("report.order")} storeId={o.store.id} orderId={o.id} /></div>;
+}
+/** طلب بالبطاقة لم يتأكد دفعه. بعد العودة من صفحة المزود يُسأل تلقائياً بضع مرات */
+function Pay({ o, set }: { o: ShopperOrder; set(o: ShopperOrder): void }) {
+  const { t, lang } = useT(), toast = useToast(), [qs, setQs] = useSearchParams(), back = qs.has("paid"), [asked, setAsked] = useState(false), params = { id: o.id };
+  const ask = async () => { const { order } = await store.call(E.checkPayment, { params }); if (order.paymentStatus === "paid") { toast(t("pay.done")); setQs({}, { replace: true }); } setAsked(true); set(order); return order.paymentStatus === "paid" || !awaitsPayment(order); };
+  const go = useAction(async () => { const { url } = await store.call(E.payOrder, { params, body: { locale: lang } }); if (url) location.assign(url); else await ask(); }), check = useAction(ask);
+  useEffect(() => {
+    if (!back) return;
+    let n = 0, timer: ReturnType<typeof setTimeout>, off = false;
+    const next = async () => { const done = await ask().catch(() => false); if (!off && !done && ++n < 5) timer = setTimeout(() => void next(), 4000); };
+    void next(); return () => { off = true; clearTimeout(timer); };
+  }, [back, o.id]);
+  return <><p className="note" role="status">{t(back && asked ? "pay.not_yet" : "pay.waiting")}</p><ErrorNote error={go.error ?? check.error} />
+    <div className="acts"><button className="btn main" disabled={go.busy} onClick={() => void go.run()}>{t("pay.now")}</button><button className="btn" disabled={check.busy} onClick={() => void check.run()}>{t("pay.recheck")}</button></div></>;
 }

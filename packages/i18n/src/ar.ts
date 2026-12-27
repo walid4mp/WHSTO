@@ -210,7 +210,7 @@ const ar = {
     do: { case_accepted: "قبول وإغلاق", case_rejected: "رفض وإغلاق", approved: "قبول في السوق", rejected: "رفض من السوق", ok: "رفع القيود", restricted: "تقييد المتجر", suspended: "إيقاف المتجر", product_removed: "إزالة المنتج من العرض", product_ok: "إعادة المنتج إلى العرض" },
     set: { openRegistration: "السماح بفتح متاجر جديدة", openRegistrationHint: "عند الإيقاف تبقى المتاجر الحالية كما هي", marketplaceRequiresReview: "مراجعة المتاجر قبل ظهورها في السوق", marketplaceRequiresReviewHint: "عند الإيقاف تظهر المتاجر الجديدة في السوق دون موافقة", maxStoresPerOwner: "أقصى عدد متاجر لكل مالك", maxProductsPerStore: "أقصى عدد منتجات لكل متجر", maxVariantsPerProduct: "أقصى عدد أنواع لكل منتج", maxImagesPerProduct: "أقصى عدد صور لكل منتج", limitsHint: "خفض الحد لا يحذف شيئاً موجوداً، بل يمنع الإضافة فوقه" },
     order: { placed: "بانتظار البائع", confirmed: "قيد التجهيز", shipped: "في الطريق", delivered: "وصل", cancelled: "ملغى", returned: "مُرجع" },
-    pay: { unpaid: "عند الاستلام", paid: "قبضه البائع", refunded: "أعاده البائع" },
+    pay: { unpaid: "عند الاستلام", card: "بالبطاقة", awaiting: "بانتظار الدفع", paid: "قبضه البائع", refunded: "أعاده البائع" },
     case: { open: "بانتظار الرد", accepted: "مقبول", rejected: "مرفوض" },
     kind: { report: "بلاغ متسوق", appeal: "اعتراض بائع" },
     reasons: { counterfeit: "منتج مقلد", prohibited: "منتج ممنوع أو خطر", misleading: "وصف أو سعر مضلل", order_problem: "مشكلة في طلب", other: "شيء آخر" },

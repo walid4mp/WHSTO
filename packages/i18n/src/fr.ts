@@ -210,7 +210,7 @@ const fr: Dict = {
     do: { case_accepted: "Accepter et clore", case_rejected: "Refuser et clore", approved: "Accepter au marché", rejected: "Refuser du marché", ok: "Lever les restrictions", restricted: "Restreindre la boutique", suspended: "Suspendre la boutique", product_removed: "Retirer le produit", product_ok: "Rétablir le produit" },
     set: { openRegistration: "Autoriser les nouvelles boutiques", openRegistrationHint: "Si désactivé, les boutiques existantes ne changent pas", marketplaceRequiresReview: "Vérifier les boutiques avant le marché", marketplaceRequiresReviewHint: "Si désactivé, les nouvelles demandes sont acceptées automatiquement", maxStoresPerOwner: "Boutiques max. par propriétaire", maxProductsPerStore: "Produits max. par boutique", maxVariantsPerProduct: "Variantes max. par produit", maxImagesPerProduct: "Images max. par produit", limitsHint: "Baisser une limite ne supprime rien, mais bloque les ajouts" },
     order: { placed: "En attente du vendeur", confirmed: "En préparation", shipped: "En route", delivered: "Livrée", cancelled: "Annulée", returned: "Retournée" },
-    pay: { unpaid: "À la livraison", paid: "Reçu par le vendeur", refunded: "Remboursé par le vendeur" },
+    pay: { unpaid: "À la livraison", card: "Par carte", awaiting: "En attente", paid: "Reçu par le vendeur", refunded: "Remboursé par le vendeur" },
     case: { open: "En attente de réponse", accepted: "Accepté", rejected: "Refusé" },
     kind: { report: "Signalement client", appeal: "Recours vendeur" },
     reasons: { counterfeit: "Contrefaçon", prohibited: "Produit interdit ou dangereux", misleading: "Description ou prix trompeur", order_problem: "Problème de commande", other: "Autre chose" },

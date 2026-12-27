@@ -34,6 +34,7 @@ export async function eraseStoreAccount(tx: Tx, userId: string) {
   for (const o of await tx.select({ id: T.members.storeId }).from(T.members).where(eq(T.members.userId, userId))) {
     await enterStore(tx, o.id);
     await tx.update(T.stores).set({ status: "closed", contactEmail: null, contactPhone: null, commune: null, lat: null, lng: null, pinned: false, placeNote: null }).where(eq(T.stores.id, o.id));
+    await tx.delete(T.connections).where(eq(T.connections.storeId, o.id)); // ومفاتيح حساباته لدى المزودين
     await asUser(tx, userId);
   }
   await leaveRole(tx);

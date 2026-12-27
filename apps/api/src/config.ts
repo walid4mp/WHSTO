@@ -13,6 +13,8 @@ const schema = z.object({
   STORE_ENABLED: z.enum(["true", "false"]).default("false"),
   /** عنوان موقع المتجر كما يفتحه الناس: لروابط المعاينة وخريطة الموقع */
   STORE_WEB_URL: z.url().default("https://store.whsto.com"),
+  /** عناوين مزودي الدفع والتوصيل للمتاجر. لا تُغيَّر إلا في الاختبار */
+  CHARGILY_BASE: z.url().default("https://pay.chargily.net"), YALIDINE_BASE: z.url().default("https://api.yalidine.app"), ZREXPRESS_BASE: z.url().default("https://procolis.com/api_v1"),
   /** العنوان العام لموقع WHSTO SOCIAL (روابط المشاركة والدعوات والمحفظة) */
   PUBLIC_WEB_URL: z.string().default("https://www.whsto.com/WHSTO.SOCIAL"),
   WEB_ORIGINS: z.string().default("http://localhost:5173,http://localhost:5174,http://localhost:5175"),
