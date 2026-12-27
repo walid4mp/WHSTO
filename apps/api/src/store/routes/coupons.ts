@@ -5,6 +5,7 @@ import { badRequest, conflict, notFound } from "../../lib/errors.js";
 import { enterStore, log, withPublic, withStore, withUser } from "../context.js";
 import { couponTerms, liveCoupon, type CouponRow } from "../coupons.js";
 import { pgCode, publicProducts, route } from "../lib.js";
+import { requireFeature } from "../plans.js";
 import * as T from "../schema.js";
 import { storeCols } from "./public.js";
 import { customer } from "./shopper.js";
@@ -30,6 +31,7 @@ export default async function couponRoutes(app: FastifyInstance) {
     if (body.endsAt && Date.parse(body.endsAt) <= Date.now()) throw badRequest("coupon_past");
     try {
       return await withStore(userId, params.storeId, "store.update", async (s) => {
+        await requireFeature(s.tx, s.store.id, "coupons");
         if ((await s.tx.select({ n: count() }).from(C).where(eq(C.storeId, s.store.id)))[0].n >= MAX_COUPONS) throw conflict("coupon_limit");
         const [c] = await s.tx.insert(C).values({ storeId: s.store.id, code: body.code, percent: body.percent, amountMinor: body.amount, minMinor: body.min, maxUses: body.maxUses, endsAt: body.endsAt ? new Date(body.endsAt) : null }).returning();
         await log(s, s.store.id, "coupon.created", c.id, { code: c.code });
@@ -38,6 +40,7 @@ export default async function couponRoutes(app: FastifyInstance) {
     } catch (e) { if (pgCode(e) === "23505") throw conflict("coupon_exists"); throw e; }
   });
   route(app, E.setCoupon, async ({ userId, params, body }) => withStore(userId, params.storeId, "store.update", async (s) => {
+    if (body.active) await requireFeature(s.tx, s.store.id, "coupons");
     const [c] = await s.tx.update(C).set({ active: body.active }).where(and(eq(C.id, params.couponId), eq(C.storeId, s.store.id))).returning();
     if (!c) throw notFound("coupon_not_found");
     await log(s, s.store.id, body.active ? "coupon.on" : "coupon.off", c.id, { code: c.code });

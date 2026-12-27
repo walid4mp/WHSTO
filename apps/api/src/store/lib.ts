@@ -91,7 +91,7 @@ export function pagedByNumber<R>(rows: Array<{ id: string; m: number }>, limit: 
 }
 
 // ── الإعدادات التي تتحكم بها الإدارة ──
-export const SETTINGS_DEFAULTS: StoreSettings = { openRegistration: true, maxStoresPerOwner: 3, maxProductsPerStore: 1000, maxVariantsPerProduct: 100, maxImagesPerProduct: 10, marketplaceRequiresReview: true };
+export const SETTINGS_DEFAULTS: StoreSettings = { openRegistration: true, maxStoresPerOwner: 3, maxProductsPerStore: 1000, maxVariantsPerProduct: 100, maxImagesPerProduct: 10, marketplaceRequiresReview: true, subscriptions: false, payInfo: "" };
 export async function getSettings(tx: Tx): Promise<StoreSettings> {
   const [r] = await tx.select().from(T.settings).where(eq(T.settings.key, "platform"));
   return { ...SETTINGS_DEFAULTS, ...(r?.value ?? {}) };
@@ -123,7 +123,7 @@ export const publicStore = (s: StoreRow) => ({
 });
 export const adminStore = (s: StoreRow) => ({
   ...publicStore(s), ownerId: s.ownerId, status: s.status, moderation: s.moderation, moderationReason: s.moderationReason, marketplaceVisible: s.marketplaceVisible,
-  marketplaceStatus: s.marketplaceStatus, contactEmail: s.contactEmail, contactPhone: s.contactPhone, updatedAt: s.updatedAt.toISOString(),
+  marketplaceStatus: s.marketplaceStatus, contactEmail: s.contactEmail, contactPhone: s.contactPhone, updatedAt: s.updatedAt.toISOString(), planLocked: s.planLocked, planUntil: s.planUntil?.toISOString() ?? null,
 });
 export const merchantStore = (s: StoreRow, role: StoreRole) => ({ ...adminStore(s), role, permissions: [...ROLE_PERMISSIONS[role]] });
 

@@ -74,7 +74,7 @@ export default function Admin() {
   // ما ينتظر قراراً في المتجر. يُحدَّث عند كل تنقل، وغيابه لا يعطل اللوحة
   const { pathname } = useLocation(), storeOn = !!me.data?.permissions.includes("store.view");
   const [waiting, setWaiting] = useState(0);
-  useEffect(() => { let on = true; if (storeOn) api<{ pendingStores: number; openCases: number }>("/store/admin/overview").then((r) => on && setWaiting(r.pendingStores + r.openCases), () => {}); return () => { on = false; }; }, [storeOn, pathname]);
+  useEffect(() => { let on = true; if (storeOn) api<{ pendingStores: number; openCases: number; planRequests?: number }>("/store/admin/overview").then((r) => on && setWaiting(r.pendingStores + r.openCases + (r.planRequests ?? 0)), () => {}); return () => { on = false; }; }, [storeOn, pathname]);
   if (!user?.adminRole) return <main className="page"><AccountState state="access_denied" /></main>;
   if (me.loading && !me.data) return <main className="page"><Loading /></main>;
   if (me.error) return <main className="page"><ErrorState error={me.error} onRetry={me.reload} /></main>;

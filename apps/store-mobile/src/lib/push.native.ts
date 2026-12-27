@@ -41,7 +41,7 @@ const opened = new Set<string>();
 function open(r: Notifications.NotificationResponse) {
   const id = r.notification.request.identifier; if (opened.has(id)) return; opened.add(id);
   const d = (r.notification.request.content.data ?? {}) as Record<string, string>;
-  router.push((noticeLink({ type: d.type ?? "", storeId: d.storeId || null, data: { orderId: d.orderId || undefined, chatId: d.chatId || undefined } }) ?? "/notifications") as Href);
+  router.push((noticeLink({ type: d.type ?? "", storeId: d.storeId || null, data: { orderId: d.orderId || undefined, chatId: d.chatId || undefined, productId: d.productId || undefined } }) ?? "/notifications") as Href);
 }
 export function usePush(userId: string | undefined, lang: Lang) {
   // من فعّلها سابقاً يُجدَّد رمزه ولغته عند كل فتح، بلا سؤال

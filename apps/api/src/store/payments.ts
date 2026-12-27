@@ -7,6 +7,7 @@ import { AppError, conflict, notFound } from "../lib/errors.js";
 import { enterStore, log, notifyStoreUser, withStoreSystem, withSystem, withUser } from "./context.js";
 import { Chargily, ProviderError, type Checkout, type Cred } from "./providers.js";
 import { move, notifyTeam } from "./orders.js";
+import { hasFeature } from "./plans.js";
 import * as T from "./schema.js";
 
 /**
@@ -26,7 +27,7 @@ export const providerFailed = (e: unknown): never => {
 export async function onlineFor(tx: Tx, store: { id: string; currency: string }, userId: string): Promise<"live" | "test" | null> {
   if (store.currency !== "DZD") return null;
   const c = await connection(tx, store.id, "chargily");
-  if (!c?.active) return null;
+  if (!c?.active || !await hasFeature(tx, store.id, "onlinePay")) return null;
   if (c.live) return "live";
   return (await tx.select({ id: T.members.userId }).from(T.members).where(and(eq(T.members.storeId, store.id), eq(T.members.userId, userId), eq(T.members.status, "active")))).length ? "test" : null;
 }

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { endpoints as E } from "@whsto/store-api";
 import { store } from "./lib/api";
@@ -6,7 +6,7 @@ import { useAuth } from "./lib/auth";
 import { useCart } from "./lib/cart";
 import { LANGS, useT, type Lang } from "./lib/i18n";
 import { PlaceButton } from "./Places";
-import { Icon, useTitle } from "./ui";
+import { Icon, useTitle, useToast } from "./ui";
 import Market from "./pages/Market";
 import StorePage from "./pages/StorePage";
 import ProductPage from "./pages/ProductPage";
@@ -31,16 +31,18 @@ function Language() {
 }
 function Header() {
   const { t } = useT(), { me, loading } = useAuth(), { count, keys } = useCart(), bag = <NavLink to="/cart" title={t("cart.title")} aria-label={count ? `${t("cart.title")} (${count})` : t("cart.title")}><Icon name="cart" />{count > 0 && <i>{count}</i>}</NavLink>, nav = useNavigate(), loc = useLocation(), [sp] = useSearchParams();
-  const [q, setQ] = useState(""), [unread, setUnread] = useState(0), [chats, setChats] = useState(0);
+  const [q, setQ] = useState(""), [unread, setUnread] = useState(0), [chats, setChats] = useState(0), toast = useToast(), say = useRef(t); say.current = t;
   const current = loc.pathname === "/" ? sp.get("q") ?? "" : "";
   useEffect(() => setQ(current), [current]);
   useEffect(() => {
     if (!me) { setUnread(0); setChats(0); return; }
     let on = true; const count = () => void store.call(E.chatUnread, {}).then((r) => on && setChats(r.count), () => {}); count();
-    store.call(E.notifications, { query: { limit: 1 } }).then((r) => on && setUnread(r.unread), () => {});
-    const read = () => setUnread(0); window.addEventListener("store:read", read); window.addEventListener("store:chat-read", count);
-    return () => { on = false; window.removeEventListener("store:read", read); window.removeEventListener("store:chat-read", count); };
-  }, [me?.id]);
+    let last = -1;
+    const bell = () => void store.call(E.notifications, { query: { limit: 1 } }).then((r) => { if (!on) return; setUnread(r.unread); if (last >= 0 && r.unread > last) toast(say.current("notif.fresh")); last = r.unread; }, () => {}); bell();
+    const poll = setInterval(() => { if (!document.hidden) { bell(); count(); } }, 60_000);
+    const read = () => { last = 0; setUnread(0); }; window.addEventListener("store:read", read); window.addEventListener("store:chat-read", count);
+    return () => { on = false; clearInterval(poll); window.removeEventListener("store:read", read); window.removeEventListener("store:chat-read", count); };
+  }, [me?.id, toast]);
   const next = encodeURIComponent(loc.pathname + loc.search);
   return <header className="top">
     <Link to="/" className="brand" aria-label="WHSTO STORE"><img src="/brand/whsto-icon-64.png" alt="" width="32" height="32" /><b>WHSTO <span>STORE</span></b></Link>

@@ -10,6 +10,7 @@ import { route } from "../lib.js";
 import { addressOf, fullOrder, lockOrder, move, shopperOrder, type OrderRow } from "../orders.js";
 import { checkPayment, connection, credOf, hasPending, openPayment, providerFailed, webhook } from "../payments.js";
 import { CARRIER, Chargily, chargilyMode, ProviderError } from "../providers.js";
+import { requireFeature } from "../plans.js";
 import * as T from "../schema.js";
 
 const C = T.connections, K = T.parcels;
@@ -37,11 +38,12 @@ export default async function connectRoutes(app: FastifyInstance) {
     const cred = body.key ? { key: body.key, id: body.id ?? "" } : null;
     let live = true;
     if (cred) {
-      await withStore(userId, storeId, perm, async (s) => { if (pay && s.store.currency !== "DZD") throw conflict("dzd_only"); if (pay && await hasPending(s.tx, storeId)) throw conflict("payments_pending"); });
+      await withStore(userId, storeId, perm, async (s) => { await requireFeature(s.tx, storeId, pay ? "onlinePay" : "carriers"); if (pay && s.store.currency !== "DZD") throw conflict("dzd_only"); if (pay && await hasPending(s.tx, storeId)) throw conflict("payments_pending"); });
       // لا يُحفظ مفتاح لم يقبله المزود
       if (p === "chargily") live = await Chargily.check(cred.key).catch(providerFailed); else await CARRIER[p].check(cred).catch(providerFailed);
     }
     return withStore(userId, storeId, perm, async (s) => {
+      if (body.active) await requireFeature(s.tx, storeId, pay ? "onlinePay" : "carriers");
       if (cred && pay && await hasPending(s.tx, storeId)) throw conflict("payments_pending");
       const set = { active: body.active, wilaya, updatedAt: new Date(), ...(cred ? { secret: encrypt(JSON.stringify(cred)), hint: cred.key.slice(-4), live } : {}) };
       const [c] = cred ? await s.tx.insert(C).values({ storeId, provider: p, ...set, secret: set.secret!, hint: set.hint! }).onConflictDoUpdate({ target: [C.storeId, C.provider], set }).returning()
@@ -78,6 +80,7 @@ export default async function connectRoutes(app: FastifyInstance) {
     const x = await withStore(userId, storeId, "orders.write", async (s) => {
       const o = await lockOrder(s.tx, orderId, storeId);
       if (o.status !== "confirmed" || !nextSteps(o).includes("shipped")) throw conflict("order_status_changed", undefined, { status: o.status });
+      await requireFeature(s.tx, storeId, "carriers");
       const conn = await connection(s.tx, storeId, body.provider);
       if (!conn?.active || !conn.wilaya) throw notFound("connection_not_found");
       const p = await parcelOf(s.tx, o);

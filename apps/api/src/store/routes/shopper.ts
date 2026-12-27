@@ -17,12 +17,12 @@ export async function customer(s: Scope, userId: string) {
   await s.tx.insert(C).values({ userId }).onConflictDoNothing();
   return (await s.tx.select().from(C).where(eq(C.userId, userId)).for("update"))[0];
 }
-const shopper = (c: { userId: string; country: string | null; currency: string | null; marketingOptIn: boolean }) => ({ shopper: { userId: c.userId, country: c.country, currency: c.currency, marketingOptIn: c.marketingOptIn } });
+const shopper = (c: { userId: string; country: string | null; currency: string | null; marketingOptIn: boolean; reminders: boolean; favAlerts: boolean }) => ({ shopper: { userId: c.userId, country: c.country, currency: c.currency, marketingOptIn: c.marketingOptIn, reminders: c.reminders, favAlerts: c.favAlerts } });
 
 export default async function shopperRoutes(app: FastifyInstance) {
   route(app, E.shopper, async ({ userId }) => withUser(userId, async ({ tx }) => {
     const [c] = await tx.select().from(C).where(eq(C.userId, userId));
-    return shopper(c ?? { userId, country: null, currency: null, marketingOptIn: false });
+    return shopper(c ?? { userId, country: null, currency: null, marketingOptIn: false, reminders: true, favAlerts: true });
   }));
   route(app, E.updateShopper, async ({ userId, body }) => {
     assertCountry(body.country); assertCurrency(body.currency);

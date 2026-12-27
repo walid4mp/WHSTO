@@ -22,11 +22,11 @@ export const enterRole = (tx: Tx) => tx.execute(sql`SELECT set_config('role', ${
 export const leaveRole = (tx: Tx) => tx.execute(sql`SELECT set_config('role', 'none', true)`);
 /** بلا أي سياق: يُثبت أن السياسات تخفي كل شيء */
 export const withoutContext = <R>(fn: (tx: Tx) => Promise<R>) => db.transaction(async (tx) => { await enterRole(tx); return fn(tx); });
-async function run<R>(ctx: { user?: string; guest?: string; platform?: boolean }, fn: (s: Scope) => Promise<R>): Promise<R> {
+async function run<R>(ctx: { user?: string; guest?: string; platform?: boolean; system?: boolean }, fn: (s: Scope) => Promise<R>): Promise<R> {
   const after: Array<() => void> = [];
   const r = await db.transaction(async (tx) => {
     await enterRole(tx);
-    await tx.execute(sql`SELECT set_config('store.user_id', ${ctx.user ?? ""}, true), set_config('store.store_id', '', true), set_config('store.platform', ${ctx.platform ? "on" : ""}, true), set_config('store.guest_key', ${ctx.guest ?? ""}, true)`);
+    await tx.execute(sql`SELECT set_config('store.user_id', ${ctx.user ?? ""}, true), set_config('store.store_id', '', true), set_config('store.platform', ${ctx.platform ? "on" : ""}, true), set_config('store.guest_key', ${ctx.guest ?? ""}, true), set_config('store.system', ${ctx.system ? "on" : ""}, true)`);
     return fn({ tx, userId: ctx.user ?? null, after });
   });
   for (const f of after) f(); // بعد الحفظ فقط: لا إشعار لحظي لعملية أُلغيت
@@ -42,7 +42,7 @@ export const withPlatform = <R>(user: string, fn: (s: Scope) => Promise<R>) => r
 /** عمل النظام في متجر واحد بلا مستخدم (تأكيد دفعة من المزود) */
 export const withStoreSystem = <R>(storeId: string, fn: (s: Scope) => Promise<R>) => run({}, async (s) => { await enterStore(s.tx, storeId); return fn(s); });
 /** قراءة النظام عبر المتاجر (المهام الدورية) */
-export const withSystem = <R>(fn: (s: Scope) => Promise<R>) => run({ platform: true }, fn);
+export const withSystem = <R>(fn: (s: Scope) => Promise<R>) => run({ platform: true, system: true }, fn);
 
 export type StoreScope = Scope & { store: typeof T.stores.$inferSelect; role: StoreRole; userId: string };
 export const enterStore = (tx: Tx, storeId: string) => tx.execute(sql`SELECT set_config('store.store_id', ${storeId}, true)`);

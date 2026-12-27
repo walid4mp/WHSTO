@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
-import { can, type Order, type OrderStatus } from "@whsto/store-api";
+import { can, type Order, type OrderStatus, type StorePermission } from "@whsto/store-api";
 import type { Tx } from "../db/index.js";
 import { notFound } from "../lib/errors.js";
 import { enterStore, notifyStoreUser, type Scope } from "./context.js";
@@ -66,10 +66,12 @@ export async function move(s: Scope, o: OrderRow, to: OrderStatus, by: "customer
   if (to === "cancelled" && o.couponId) await s.tx.update(T.coupons).set({ used: sql`greatest(0, ${T.coupons.used} - 1)` }).where(eq(T.coupons.id, o.couponId));
   if (to === "returned" && x.restock) await restock(s, o, "return");
 }
+export async function notifyMembers(s: Scope, storeId: string, perm: StorePermission, type: string, data: Record<string, unknown>) {
+  for (const m of await s.tx.select().from(T.members).where(and(eq(T.members.storeId, storeId), eq(T.members.status, "active")))) if (can(m.role, perm)) await notifyStoreUser(s, { userId: m.userId, storeId, type, data });
+}
 /** من يتابع الطلبات في المتجر */
 export async function notifyTeam(s: Scope, o: { id: string; number: string; storeId: string }, type: string) {
-  for (const m of await s.tx.select().from(T.members).where(and(eq(T.members.storeId, o.storeId), eq(T.members.status, "active"))))
-    if (can(m.role, "orders.write")) await notifyStoreUser(s, { userId: m.userId, storeId: o.storeId, type, data: { orderId: o.id, number: o.number } });
+  await notifyMembers(s, o.storeId, "orders.write", type, { orderId: o.id, number: o.number });
 }
 export async function lockOrder(tx: Tx, id: string, storeId: string) {
   const [o] = await tx.select().from(O).where(and(eq(O.id, id), eq(O.storeId, storeId))).for("update");
