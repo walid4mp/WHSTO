@@ -27,6 +27,7 @@ import { AnimatedAvatar, ProfileBackground } from "./ProfileDecor";
 import type { Post } from "./Post";
 import { isPureRepost } from "./PostMenu";
 import { C, FONT, G, R, S, glow } from "../lib/theme";
+import { PlanBadge } from "./PlanBadge";
 
 type P = Record<string, any>;
 type Tab = "all" | "media" | "reel" | "text" | "reposts";
@@ -141,7 +142,7 @@ export function ProfileView({ username, header, tabRoute }: { username: string; 
         <Appear index={1} style={{ gap: 4 }}>
           <Row gap={0.75} style={{ flexWrap: "wrap" }}>
             <Txt variant="h2" style={{ fontSize: 22 }}>{p.displayName}</Txt>
-            {!!p.verifiedType && <Pressy onPress={() => setVInfo(true)} accessibilityRole="button" accessibilityLabel={t("verif.details")} testID="verified-open"><Verified type={p.verifiedType} size={20} /></Pressy>}
+            {!!p.verifiedType && <Pressy onPress={() => setVInfo(true)} accessibilityRole="button" accessibilityLabel={t("verif.details")} testID="verified-open"><Verified type={p.verifiedType} size={20} /></Pressy>}<PlanBadge plan={p.plan} size={20} />
             {p.isVip && <VipBadge />}
           </Row>
           <Txt variant="muted"><Txt variant="muted">{"⁨@"}{p.username}{"⁩"}</Txt> · {t("profile.level")} {p.level}</Txt>

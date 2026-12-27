@@ -50,7 +50,7 @@ describe("الاتصال بالقاعدة", () => {
     await pool.query("DROP SCHEMA IF EXISTS store CASCADE; DROP TABLE IF EXISTS public.__store_migrations"); // ما تركته اختبارات المتجر في القاعدة نفسها
     await Promise.all([runMigrations(), runMigrations()]);
     const h = await dbHealth();
-    expect(h).toMatchObject({ ok: true, migrations: 36, tables: 137 });
+    expect(h).toMatchObject({ ok: true, migrations: 37, tables: 141 });
     const u = new URL(config.DATABASE_URL);
     expect(JSON.stringify(h)).not.toContain(u.password);
     expect(JSON.stringify(h)).not.toContain(u.hostname + ":");

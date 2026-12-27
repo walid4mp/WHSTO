@@ -67,7 +67,7 @@ async function profileView(u: typeof U.$inferSelect, viewerId: string | null) {
     avatarAnimUrl: decor.avatarAnimUrl, profileBg: decor.profileBg, location: u.location,
     profileViews: own || u.showProfileViews ? u.profileViews : null,
     ...(own ? { showProfileViews: u.showProfileViews, perks: perkSum } : {}),
-    website: u.website, verifiedType: u.verifiedType, verifiedAt: u.verifiedType ? u.verifiedAt : null, verifiedUntil: u.verifiedType ? u.verifiedUntil : null, isVip: u.isVip, isPrivate: u.isPrivate, ...shownStats(u), statsAdjusted: policy.discloseAdjusted && hasBoost(u) ? true : undefined, createdAt: u.createdAt,
+    website: u.website, plan: u.planKey && u.planUntil && u.planUntil > new Date() ? u.planKey : null, verifiedType: u.verifiedType, verifiedAt: u.verifiedType ? u.verifiedAt : null, verifiedUntil: u.verifiedType ? u.verifiedUntil : null, isVip: u.isVip, isPrivate: u.isPrivate, ...shownStats(u), statsAdjusted: policy.discloseAdjusted && hasBoost(u) ? true : undefined, createdAt: u.createdAt,
     online: pres ? pres.online : settings?.showOnline !== false ? isPresent(u.id) : null,
     lastSeenAt: pres ? pres.lastSeenAt : settings?.showLastSeen !== false ? u.lastSeenAt : null,
     relationship: partner ? { partner, since: love!.since } : null,
@@ -159,7 +159,8 @@ export default async function userRoutes(app: FastifyInstance) {
     // آخر زيارة لكل زائر، بلا المحظورين في أي اتجاه وبلا من أوقف سجل زياراته
     const rows = (await db.execute(sql`
       SELECT DISTINCT ON (v.viewer_id) v.viewer_id AS "id", v.seen_at AS "seenAt",
-        u.username, u.display_name AS "displayName", u.avatar_url AS "avatarUrl", u.verified_type AS "verifiedType", u.is_vip AS "isVip", u.level
+        u.username, u.display_name AS "displayName", u.avatar_url AS "avatarUrl", u.verified_type AS "verifiedType", u.is_vip AS "isVip", u.level,
+        CASE WHEN u.plan_until > now() THEN u.plan_key END AS "planKey"
       FROM profile_view_log v JOIN users u ON u.id = v.viewer_id
       LEFT JOIN user_settings vs ON vs.user_id = v.viewer_id
       WHERE v.user_id = ${uid} AND v.hidden = false AND coalesce(vs.profile_visits, true) AND u.status = 'active'

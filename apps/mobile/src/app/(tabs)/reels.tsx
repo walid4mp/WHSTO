@@ -27,6 +27,7 @@ import { useReelStickers } from "../../components/reels/Interactive";
 import type { ReelEdit } from "../../components/reels/model";
 import { pauseAllVideos, registerPlayer } from "../../lib/playback";
 import { useTabRefresh } from "../../lib/tabRefresh";
+import { PlanBadge } from "../../components/PlanBadge";
 
 type Media = { id: string; kind: string; status: string; urls: Record<string, string>; durationMs?: number | null };
 const WHITE = "#FFFFFF";
@@ -207,6 +208,7 @@ const Reel = memo(function Reel({ post, h, active, near, muted, topInset, onTogg
               <Avatar uri={a.avatarUrl} name={a.displayName} size={38} userId={a.id} />
               <Text style={[styles.name, shadow]} numberOfLines={1}>{a.displayName}</Text>
               <Verified type={a.verifiedType} size={15} />
+              <PlanBadge plan={a.planKey} size={15} />
             </Pressable>
             {!mine && a.id && !followState && (
               <Pressy onPress={follow} accessibilityRole="button" accessibilityLabel={`${t("common.follow")} ${a.displayName ?? ""}`} scaleTo={0.9} style={styles.follow}>

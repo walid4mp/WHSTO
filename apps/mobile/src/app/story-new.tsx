@@ -52,6 +52,9 @@ export default function NewStory() {
   const [videoVolume, setVideoVolume] = useState(1);
   const [trim, setTrim] = useState<[number, number] | null>(null);
   const [durationSec, setDurationSec] = useState(5);
+  // حدود القصة حسب باقة الاشتراك (الخادم يتحقق منها أيضاً)
+  const [lim, setLim] = useState({ storyDurationSec: 15, storyStickers: LIMITS.stickers as number });
+  useEffect(() => { let on = true; api<{ limits: { storyDurationSec: number; storyStickers: number } }>("/me/subscription").then((r) => { if (on) setLim(r.limits); }).catch(() => {}); return () => { on = false; }; }, []);
   const [privacy, setPrivacy] = useState<Privacy>({ audience: "followers", customAudience: [], hiddenFrom: [], allowReplies: true, allowShare: true });
   const [tool, setTool] = useState<Tool>(null);
   const [step, setStep] = useState<"edit" | "publish">("edit");
@@ -140,7 +143,7 @@ export default function NewStory() {
     setSel({ kind: "o", i: n });
   };
   const addSticker = (s: Sticker) => {
-    if (stickers.length >= LIMITS.stickers) return;
+    if (stickers.length >= lim.storyStickers) return;
     setStickers((l) => [...l, s]);
     setSel({ kind: "s", i: stickers.length });
     setStickerForm(null);
@@ -293,7 +296,7 @@ export default function NewStory() {
             )}
             {tool === "stickers" && (
               <Row gap={1} style={{ flexWrap: "wrap" }}>
-                {(["poll", "question", "mention", "hashtag", "link"] as const).map((k) => <Chip key={k} label={t(`stories.sticker_${k}`)} onPress={() => stickers.length < LIMITS.stickers && setStickerForm(k)} />)}
+                {(["poll", "question", "mention", "hashtag", "link"] as const).map((k) => <Chip key={k} label={t(`stories.sticker_${k}`)} onPress={() => stickers.length < lim.storyStickers && setStickerForm(k)} />)}
               </Row>
             )}
             {tool === "music" && (
@@ -324,7 +327,7 @@ export default function NewStory() {
             )}
             <Button full icon="eye" title={t("stories.preview")} disabled={!hasContent} onPress={() => { setSel(null); setTool(null); setStep("publish"); }} testID="composer-next" />
           </>) : (<>
-            {type !== "video" && <Slider label={t("stories.duration")} value={durationSec} min={3} max={15} step={1} onChange={setDurationSec} format={(n) => t("stories.seconds", { n })} testID="story-duration" />}
+            {type !== "video" && <Slider label={t("stories.duration")} value={durationSec} min={3} max={lim.storyDurationSec} step={1} onChange={setDurationSec} format={(n) => t("stories.seconds", { n })} testID="story-duration" />}
             <PrivacyFields value={privacy} onChange={setPrivacy} />
             <Button full icon="send" title={!mediaReady ? upLabel ?? t("upload.processing") : !musicReady ? t("upload.processing") : t("stories.publish")} loading={busy} disabled={!mediaReady || !musicReady || !privacyOk} onPress={publish} testID="story-publish" />
           </>)}

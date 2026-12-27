@@ -6,7 +6,8 @@ const FOLLOW_TYPES = ["follow", "follow_request", "friend_request", "friend_acce
 /** وجهة الإشعار داخل التطبيق (نفس منطق صفحة الإشعارات في الويب) — تُستخدم للقائمة ولنقر إشعار الهاتف */
 export function notificationHref(n: NotifLike): Href | null {
   const id = n.entityId;
-  if (["gift_received", "recharge", "payout"].includes(n.type)) return "/wallet";
+  if (["gift_received", "recharge", "payout", "wallet_dispute"].includes(n.type)) return "/wallet";
+  if (n.type === "plan_sub") return { pathname: "/subscriptions", params: { tab: "mine" } };
   if (n.type === "moderation" || n.type === "moderation_appeal") return "/account-status";
   if (n.type === "report_update") return "/safety";
   if (n.entityType === "relationship") return "/love";

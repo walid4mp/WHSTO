@@ -253,6 +253,13 @@
       "when": 1798378146115,
       "tag": "0035_quiz_bank",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1798395898242,
+      "tag": "0036_subscription_plans",
+      "breakpoints": true
     }
   ]
 }

@@ -24,6 +24,8 @@ export async function areFriends(a: string, b: string) {
 export const userCard = {
   id: schema.users.id, username: schema.users.username, displayName: schema.users.displayName,
   avatarUrl: schema.users.avatarUrl, verifiedType: schema.users.verifiedType, isVip: schema.users.isVip, level: schema.users.level,
+  // شارة باقة الاشتراك (منفصلة عن التوثيق)، فقط ما دامت فعّالة
+  planKey: sql<string | null>`CASE WHEN ${schema.users.planUntil} > now() THEN ${schema.users.planKey} END`,
 };
 
 /** شرط SQL: هل يستطيع viewer رؤية منشور visibility/author؟ */

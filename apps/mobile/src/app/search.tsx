@@ -9,6 +9,7 @@ import { Feed } from "../components/Feed";
 import type { UserLite } from "../components/UserSearch";
 import { PeopleYouMayKnow } from "../components/Identity";
 import { Avatar, Chip, Empty, ErrorState, Field, Header, Loading, Row, Screen, Tabs, Txt, Verified } from "../components/ui";
+import { PlanBadge } from "../components/PlanBadge";
 
 function UserRow({ u, sub }: { u: UserLite; sub?: string }) {
   return (
@@ -17,7 +18,7 @@ function UserRow({ u, sub }: { u: UserLite; sub?: string }) {
       <Row gap={1.5}>
         <Avatar uri={u.avatarUrl} name={u.displayName} size={44} userId={u.id} />
         <View style={{ flex: 1 }}>
-          <Row gap={0.5}><Txt variant="bold" numberOfLines={1} style={{ flexShrink: 1 }}>{u.displayName}</Txt><Verified type={u.verifiedType} /></Row>
+          <Row gap={0.5}><Txt variant="bold" numberOfLines={1} style={{ flexShrink: 1 }}>{u.displayName}</Txt><Verified type={u.verifiedType} /><PlanBadge plan={u.planKey} /></Row>
           <Txt variant="muted" numberOfLines={1}>{sub ?? `@${u.username}`}</Txt>
         </View>
       </Row>

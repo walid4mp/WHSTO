@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AppState, Linking, Platform, RefreshControl, ScrollView, View } from "react-native";
+import { AppState, Linking, Platform, Pressable, RefreshControl, ScrollView, View } from "react-native";
 import { router } from "expo-router";
 import { api } from "../lib/api";
 import { useI18n } from "../lib/i18n";
@@ -8,9 +8,10 @@ import { useAsync } from "../lib/useAsync";
 import { PLAY_BUILD, WEB_URL } from "../lib/config";
 import { buy, connectStore, disconnectStore, iapSupported, loadProducts, onPurchase, retryPending, type StoreProduct } from "../lib/iap";
 import { fmtDate, fmtNum } from "@whsto/i18n";
-import { Button, Card, Empty, ErrorState, Header, Loading, Notice, Row, Screen, Txt, useToast } from "../components/ui";
+import { Button, Card, Chip, Empty, ErrorState, Header, Loading, Notice, Row, Screen, Txt, useToast } from "../components/ui";
 import { C, S } from "../lib/theme";
 import { GiftHistory } from "../components/GiftHistory";
+import { DisputeList, TX_CATS, type TxCat } from "../components/WalletLedger";
 
 /** وضع الشحن في التطبيق تحدده الإدارة: web_link = رابط الموقع الرسمي، iap = متجر التطبيقات، view_only = عرض فقط */
 type WalletCfg = { mobileMode: "web_link" | "iap" | "view_only"; webRechargeUrl: string | null };
@@ -24,7 +25,8 @@ export default function WalletScreen() {
   const toast = useToast();
   const w = useAsync(() => api<{ wallet: Wallet }>("/wallet"), []);
   const pk = useAsync(() => api<{ items: Pkg[] }>("/wallet/packages"), []);
-  const tx = useAsync(() => api<{ items: Tx[] }>("/wallet/transactions", { query: { limit: 30 } }), []);
+  const [cat, setCat] = useState<TxCat | "all">("all");
+  const tx = useAsync(() => api<{ items: Tx[] }>("/wallet/transactions", { query: cat === "all" ? { limit: 30 } : { limit: 30, category: cat } }), [cat]);
   const cfg = useAsync(() => api<WalletCfg>("/wallet/config").catch(() => null), []);
   // إن تعذّر جلب الإعداد نبقي السلوك السابق (المتجر حيث يتوفر)
   const wanted: WalletCfg["mobileMode"] = cfg.data?.mobileMode ?? (iapSupported ? "iap" : "web_link");
@@ -74,14 +76,15 @@ export default function WalletScreen() {
         {w.loading && !wallet ? <Loading /> : w.error && !wallet ? <ErrorState error={w.error} onRetry={w.reload} /> : wallet && <>
           {wallet.frozen && <Notice text={t("wallet.frozen")} />}
           <Row gap={1}>
-            {([["coins", wallet.coins], ["promo", wallet.promoCoins], ["diamonds", wallet.diamonds]] as const).map(([k, v]) => (
+            {([["wallet.coins", wallet.coins], ["ledger.points", wallet.promoCoins], ["wallet.diamonds", wallet.diamonds]] as const).map(([k, v]) => (
               <Card key={k} style={{ flex: 1, alignItems: "center", gap: 4, padding: S(1.5) }}>
                 <Txt variant="title" style={{ textAlign: "center" }}>{fmtNum(v, locale)}</Txt>
-                <Txt variant="faint" style={{ textAlign: "center" }}>{t(`wallet.${k}`)}</Txt>
+                <Txt variant="faint" style={{ textAlign: "center" }}>{t(k)}</Txt>
               </Card>
             ))}
           </Row>
-          <Txt variant="faint">{t("wallet.notes")}</Txt>
+          <Txt variant="faint">{t("wallet.notes")} {t("ledger.pointsHint")}</Txt>
+          <Button kind="ghost" small icon="star" title={t("subs.title")} onPress={() => router.push("/subscriptions")} testID="wallet-subs" />
         </>}
 
         <Txt variant="title">{t("wallet.recharge")}</Txt>
@@ -117,16 +120,22 @@ export default function WalletScreen() {
         <GiftHistory />
 
         <Txt variant="title">{t("wallet.history")}</Txt>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: S(1) }} testID="tx-cats">
+          {(["all", ...TX_CATS] as const).map((c) => <Chip key={c} label={c === "all" ? t("ledger.all") : t(`ledger.cats.${c}`)} active={cat === c} onPress={() => setCat(c)} />)}
+        </ScrollView>
         {tx.loading && !tx.data ? <Loading /> : tx.error ? <ErrorState error={tx.error} onRetry={tx.reload} /> : !tx.data?.items.length ? <Empty icon="inbox" title={t("wallet.noTx")} /> : (
           <Card style={{ padding: 0 }}>
             {tx.data.items.map((x, i) => (
-              <Row key={x.id} style={{ padding: S(1.5), borderTopWidth: i ? 1 : 0, borderTopColor: C.border, justifyContent: "space-between" }}>
+              <Pressable key={x.id} accessibilityRole="button" testID="tx-row" onPress={() => router.push({ pathname: "/wallet-tx", params: { id: x.id } })}><Row style={{ padding: S(1.5), borderTopWidth: i ? 1 : 0, borderTopColor: C.border, justifyContent: "space-between" }}>
                 <View style={{ flex: 1 }}><Txt>{t(`wallet.tx.${x.type}`)}</Txt><Txt variant="faint">{fmtDate(x.createdAt, locale)}</Txt></View>
                 <Txt variant="bold" style={{ color: x.amount > 0 ? C.success : C.text }}>{x.amount > 0 ? "+" : ""}{fmtNum(x.amount, locale)} {x.currency === "diamonds" ? "💎" : ""}</Txt>
-              </Row>
+              </Row></Pressable>
             ))}
           </Card>
         )}
+
+        <Txt variant="title">{t("ledger.disputes")}</Txt>
+        <DisputeList />
       </ScrollView>
     </Screen>
   );

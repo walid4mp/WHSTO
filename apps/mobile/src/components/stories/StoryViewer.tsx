@@ -98,7 +98,7 @@ export function StoryViewer({ groups: initial, start, startStory, onClose, onCha
   // مؤقت الصور والنصوص حسب المدة التي اختارها صاحب القصة (3–15 ثانية)
   useEffect(() => {
     if (!s || s.type === "video" || paused) return;
-    const total = Math.max(3, Math.min(15, s.durationSec ?? 5)) * 1000;
+    const total = Math.max(3, Math.min(60, s.durationSec ?? 5)) * 1000;
     let last = Date.now();
     const iv = setInterval(() => {
       const now = Date.now();

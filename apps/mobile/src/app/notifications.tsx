@@ -61,6 +61,8 @@ export default function Notifications() {
   };
   const label = (n: N) => {
     if (n.type === "follow" && n.data?.accepted) return t("notifications.followAccepted");
+    if (n.type === "plan_sub" && n.data?.action) { const k = `subs.notif.${n.data.action}`; const v = t(k); if (v !== k) return v; }
+    if (n.type === "wallet_dispute" && n.data?.status) return `${t("notifications.types.wallet_dispute")}: ${t(`ledger.dstatus.${n.data.status}`)}`;
     const k = `notifications.types.${n.type}`; const v = t(k); return v === k ? t("notifications.types.other") : v;
   };
   const preview = (n: N): string | null => {

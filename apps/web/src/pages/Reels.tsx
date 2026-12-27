@@ -20,6 +20,7 @@ import { ReelStage } from "../components/reels/ReelStage";
 import { ReelEditor } from "../components/reels/ReelEditor";
 import { useReelStickers } from "../components/reels/Interactive";
 import type { ReelEdit, ReelMusicView } from "../components/reels/model";
+import { PlanBadge } from "../components/PlanBadge";
 
 type Media = { id: string; kind: string; status: string; urls: Record<string, string>; durationMs?: number | null; width?: number | null; height?: number | null };
 /** المقطع العمودي يملأ الإطار، والأفقي يظهر كاملاً بحواف سوداء بدل قصّ أطرافه */
@@ -213,6 +214,7 @@ const Reel = memo(function Reel({ post, index, active, near, muted, visible, onT
                 <Avatar src={a.avatarUrl} name={a.displayName} size={38} userId={a.id} />
                 <span className="reel-name ellipsis">{a.displayName}</span>
                 <Verified type={a.verifiedType} />
+                <PlanBadge plan={a.planKey} />
               </Link>
               {!mine && a.id && !followState && <button type="button" className="reel-follow" onClick={follow} aria-label={`${t("common.follow")} ${a.displayName ?? ""}`}>{t("common.follow")}</button>}
               {!mine && followState === "pending" && <span className="reel-small">{t("common.requested")}</span>}

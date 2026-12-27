@@ -16,6 +16,7 @@ export default function Hub() {
     { href: "/rooms", label: t("nav.rooms"), icon: "mic", colors: G.primary },
     { href: "/games", label: t("nav.games"), icon: "game", colors: G.brand },
     { href: "/wallet", label: t("nav.wallet"), icon: "wallet", colors: G.gold },
+    { href: "/subscriptions", label: t("subs.title"), icon: "crown", colors: ["#A855F7", "#E9A317"] },
     { href: "/communities", label: t("communities.title"), icon: "users", colors: ["#4285E8", "#2BB39A"] },
     { href: "/search", label: t("nav.explore"), icon: "search", colors: ["#2BB39A", "#4285E8"] },
     { href: "/saved", label: t("saved.title"), icon: "bookmark", colors: ["#7652D6", "#E9A317"] },

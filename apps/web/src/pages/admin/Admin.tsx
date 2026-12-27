@@ -28,6 +28,9 @@ const EmailsAdmin = lazy(() => import("./EmailsAdmin"));
 const ModerationAdmin = lazy(() => import("./ModerationAdmin"));
 const UserAdminPage = lazy(() => import("./UserAdmin"));
 const ContentAdmin = lazy(() => import("./ContentAdmin"));
+const SubscriptionsAdmin = lazy(() => import("./SubscriptionsAdmin"));
+const FinanceLedger = lazy(() => import("./FinanceLedger").then((m) => ({ default: m.AdminTransactions })));
+const FinanceDisputes = lazy(() => import("./FinanceLedger").then((m) => ({ default: m.AdminDisputes })));
 
 
 const SECTIONS: Array<{ path: string; key: string; icon: string; perm: Perm }> = [
@@ -44,6 +47,7 @@ const SECTIONS: Array<{ path: string; key: string; icon: string; perm: Perm }> =
   { path: "quiz", key: "quiz", icon: "help", perm: "quiz.manage" },
   { path: "gifts", key: "gifts", icon: "gift", perm: "gifts.manage" },
   { path: "finance", key: "finance", icon: "wallet", perm: "finance.view" },
+  { path: "subscriptions", key: "subscriptions", icon: "crown", perm: "subscriptions.manage" },
   { path: "payouts", key: "payouts", icon: "diamond", perm: "payouts.manage" },
   { path: "verification", key: "verification", icon: "verified", perm: "verification.view" },
   { path: "verification-types", key: "verificationTypes", icon: "verified", perm: "verification.view" },
@@ -103,6 +107,7 @@ export default function Admin() {
           <Route path="creators" element={guard("creators.manage", <CreatorsAdmin />)} />
           <Route path="gifts" element={guard("gifts.manage", <GiftsAdmin />)} />
           <Route path="finance" element={guard("finance.view", <Finance can={can} />)} />
+          <Route path="subscriptions" element={guard("subscriptions.manage", <Suspense fallback={<Loading />}><SubscriptionsAdmin can={can} /></Suspense>)} />
           <Route path="payouts" element={guard("payouts.manage", <Payouts />)} />
           <Route path="support" element={guard("reports.handle", <SupportAdmin />)} />
           <Route path="verification" element={guard("verification.view", <Verifications can={can} />)} />
@@ -258,7 +263,7 @@ function Finance({ can }: { can: (p: Perm) => boolean }) {
   const { t, locale } = useI18n();
   const toast = useToast();
   const { ask, el } = useReason();
-  const [tab, setTab] = useState<"payments" | "reconciliation" | "packages" | "mobile">("payments");
+  const [tab, setTab] = useState<"payments" | "transactions" | "disputes" | "reconciliation" | "packages" | "mobile">("payments");
   const pays = useAsync(() => tab === "payments" ? api<{ items: Array<{ id: string; userId: string; provider: string; status: string; amountCents: number; currency: string; coinsCredited: number | null; createdAt: string }> }>("/admin/finance/payments") : Promise.resolve(null), [tab]);
   const rec = useAsync(() => tab === "reconciliation" ? api<{ ok: boolean; walletMismatches: unknown[]; paymentsWithoutCredit: unknown[]; totals: Record<string, unknown> }>("/admin/finance/reconciliation") : Promise.resolve(null), [tab]);
   const pk = useAsync(() => tab === "packages" ? api<{ items: Array<{ id: string; sku: string; coins: number; bonusCoins: number; priceCents: number; currency: string; active: boolean }> }>("/admin/finance/packages") : Promise.resolve(null), [tab]);
@@ -267,7 +272,7 @@ function Finance({ can }: { can: (p: Perm) => boolean }) {
   return (
     <>
       <Head title={t("admin.finance")} />
-      <Tabs value={tab} onChange={setTab} items={[["payments", t("wallet.payments")], ["reconciliation", t("admin.reconciliation")], ["packages", t("admin.packages")], ["mobile", t("idn.admin.walletMode")]]} />
+      <Tabs value={tab} onChange={setTab} items={[["payments", t("wallet.payments")], ["transactions", t("subs.admin.transactions")], ["disputes", t("subs.admin.disputes")], ["reconciliation", t("admin.reconciliation")], ["packages", t("admin.packages")], ["mobile", t("idn.admin.walletMode")]]} />
       {tab === "payments" && <Async s={pays}>{(d) => !d || d.items.length === 0 ? <Empty icon="wallet" title={t("common.empty")} /> : (
         <div className="table-wrap"><table className="table"><thead><tr><th>{t("common.date")}</th><th>Provider</th><th>{t("common.status")}</th><th>{t("common.total")}</th><th>{t("wallet.coins")}</th><th /></tr></thead>
           <tbody>{d.items.map((p) => <tr key={p.id}><td className="small">{fmtDate(p.createdAt, locale)}</td><td className="small">{p.provider}</td><td><span className="badge">{p.status}</span></td><td>{fmtMoney(p.amountCents, p.currency, locale)}</td><td>{p.coinsCredited ?? "—"}</td>
@@ -283,6 +288,8 @@ function Finance({ can }: { can: (p: Perm) => boolean }) {
         <div className="stack-1">{d.items.map((p) => <div key={p.id} className="card row between"><div><b>{fmtNum(p.coins, locale)}</b> +{p.bonusCoins} <span className="xs faint" dir="ltr">{p.sku}</span></div><span>{fmtMoney(p.priceCents, p.currency, locale)}</span>
           {can("finance.manage") ? <input type="checkbox" className="switch" checked={p.active} onChange={(e) => togglePkg(p.id, e.target.checked)} aria-label="active" /> : <span className="badge">{p.active ? "on" : "off"}</span>}</div>)}</div>
       )}</Async>}
+      {tab === "transactions" && <Suspense fallback={<Loading />}><FinanceLedger /></Suspense>}
+      {tab === "disputes" && <Suspense fallback={<Loading />}><FinanceDisputes can={can} /></Suspense>}
       {tab === "mobile" && <WalletMobileMode canEdit={can("finance.manage")} />}
       {el}
     </>

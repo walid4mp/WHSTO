@@ -13,6 +13,7 @@ import { Burst, stagger, useAppearOnce, useDoubleTap } from "./motion";
 import { isReduced } from "../lib/motion";
 import { isPureRepost, usePostMenu } from "./PostMenu";
 import GiftPicker from "./Gifts";
+import { PlanBadge } from "./PlanBadge";
 
 export type Post = Record<string, any>;
 type MediaItem = { id: string; kind: string; status: string; urls: Record<string, string>; width?: number | null; height?: number | null; alt?: string | null };
@@ -264,6 +265,7 @@ function PostBody({ post: initial, onRemoved, onAuthorHidden, showPinned, onRepo
           <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
             <Link to={`/u/${a.username}`} className="bold ellipsis">{a.displayName ?? post.advertiser}</Link>
             <Verified type={a.verifiedType} />
+            <PlanBadge plan={a.planKey} />
             {post.featured && !sp && <span className="post-badge gold"><Icon name="star" size={11} fill />{t("postMenu.featured")}</span>}
           </div>
           <div className="faint xs">{sp ? <span className="sponsored">{t("feed.sponsored")}</span> : <Link to={`/post/${realId}`}>{a.username && <><bdi dir="ltr">@{a.username}</bdi> · </>}{timeAgo(post.publishedAt ?? post.createdAt, t)}</Link>}</div>

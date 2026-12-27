@@ -4,12 +4,14 @@ import { initRealtime } from "./lib/realtime.js";
 import { runMigrations } from "./db/migrate.js";
 import { seedCatalog, seedMusic } from "./db/catalog.js";
 import { seedQuiz } from "./lib/quiz-seed/index.js";
+import { seedPlans } from "./lib/plans.js";
 import { startJobs } from "./jobs.js";
 
 await runMigrations();
 // بيانات الكتالوج الأساسية (هدايا، باقات، صفحات، ألعاب...) تُضاف إن كانت ناقصة فقط
 await seedCatalog().catch((e) => console.error("catalog seed failed", e));
 await seedMusic().catch((e) => console.error("music seed failed", e));
+await seedPlans().catch((e) => console.error("plan seed failed", e));
 await seedQuiz().then((r) => r.inserted && console.log(`quiz seed: +${r.inserted} questions`)).catch((e) => console.error("quiz seed failed", e));
 // صور WHSTO المضمنة (البروفايل وحالات الحساب) تُسجل في المكتبة إن كانت ناقصة
 await import("./lib/identity.js").then(({ syncBuiltinAssets }) => syncBuiltinAssets()).catch((e) => console.error("avatar assets sync failed", e));

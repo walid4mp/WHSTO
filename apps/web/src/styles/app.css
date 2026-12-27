@@ -1150,3 +1150,13 @@ ul.plain { list-style: none; margin: 0; padding: 0; } ul.plain > li { padding: 1
 .music-wave { display: flex; align-items: center; gap: 1px; height: 44px; padding: 4px 0; direction: ltr; }
 .music-wave span { flex: 1; min-width: 1px; border-radius: 2px; background: var(--border-strong); transition: background .15s; }
 .music-wave span.on { background: var(--violet); }
+/* المرحلة 8: الاشتراكات وسجل المحفظة */
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px var(--s2); margin: 0; }
+.kv dt { color: var(--text-2); font-size: var(--fs-sm); }
+.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+tr.clickable { cursor: pointer; }
+tr.clickable:hover, tr.clickable:focus-visible { background: var(--surface-2); outline: none; }
+.plan-card { position: relative; }
+.plan-benefits li { margin-block: 2px; }
+.plan-badge { vertical-align: middle; }
+.plans-grid { display: grid; gap: var(--s2); grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); align-items: start; }
