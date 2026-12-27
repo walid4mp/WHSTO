@@ -1944,3 +1944,75 @@ export const conversationNoteRevisions = pgTable("conversation_note_revisions", 
   editedBy: uuid("edited_by").references(() => users.id, { onDelete: "set null" }),
   createdAt: createdAt(),
 }, (t) => [uniqueIndex("cnrev_note_ver_uq").on(t.noteId, t.version)]);
+
+// ───────────────────────── بنك أسئلة لعبة الاختبار ─────────────────────────
+type QLoc = { ar?: string; en?: string; fr?: string };
+/** تصنيفات الأسئلة (الاسم بثلاث لغات) */
+export const quizCategories = pgTable("quiz_categories", {
+  id: id(),
+  slug: varchar("slug", { length: 40 }).notNull().unique(),
+  name: jsonb("name").$type<QLoc>().notNull(),
+  icon: varchar("icon", { length: 16 }),
+  sort: integer("sort").notNull().default(0),
+  active: boolean("active").notNull().default(true),
+  createdAt: createdAt(),
+});
+
+/**
+ * سؤال: نصه وخياراته بلغة أو أكثر (ar/en/fr)، ونوعه (اختيار من متعدد 4 خيارات، صح وخطأ خياران، لغز 4 خيارات)،
+ * والإجابة الصحيحة رقم الخيار ولا تصل للعميل قبل كشفها. الحالة تمر بالمراجعة قبل الظهور في اللعب (approved فقط).
+ * hash يمنع تكرار السؤال نفسه في البنك.
+ */
+export const quizQuestions = pgTable("quiz_questions", {
+  id: id(),
+  categoryId: uuid("category_id").notNull().references(() => quizCategories.id, { onDelete: "restrict" }),
+  type: varchar("type", { length: 12 }).notNull().default("mcq"),
+  difficulty: varchar("difficulty", { length: 8 }).notNull().default("medium"),
+  question: jsonb("question").$type<QLoc>().notNull(),
+  answers: jsonb("answers").$type<QLoc[]>().notNull(),
+  correct: smallint("correct").notNull(),
+  explanation: jsonb("explanation").$type<QLoc>(),
+  /** اللغات المكتملة (السؤال وكل الخيارات) لتصفية اللعب حسب لغة الغرفة */
+  langs: varchar("langs", { length: 12 }).notNull().default("ar"),
+  status: varchar("status", { length: 12 }).notNull().default("pending"),
+  source: varchar("source", { length: 12 }).notNull().default("admin"),
+  hash: varchar("hash", { length: 64 }).notNull().unique(),
+  /** مفتاح ثابت لأسئلة البنك المدمج: يبقى بعد تعديل السؤال فلا يعيد البذر إدخاله، ولا يعيد اعتماد ما رفضته الإدارة */
+  seedKey: varchar("seed_key", { length: 80 }).unique(),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  reviewedBy: uuid("reviewed_by").references(() => users.id, { onDelete: "set null" }),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+  reviewNote: varchar("review_note", { length: 300 }),
+  shownCount: integer("shown_count").notNull().default(0),
+  correctCount: integer("correct_count").notNull().default(0),
+  answeredCount: integer("answered_count").notNull().default(0),
+  openReports: integer("open_reports").notNull().default(0),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("quizq_pick_idx").on(t.status, t.categoryId, t.difficulty),
+  index("quizq_review_idx").on(t.status, t.createdAt),
+  check("quizq_type_chk", sql`${t.type} in ('mcq','tf','riddle')`),
+  check("quizq_diff_chk", sql`${t.difficulty} in ('easy','medium','hard')`),
+  check("quizq_status_chk", sql`${t.status} in ('pending','approved','rejected','archived')`),
+]);
+
+/** ما شاهده كل لاعب من أسئلة: لا يتكرر السؤال على اللاعب قبل أن يستنفد ما لم يره */
+export const quizSeen = pgTable("quiz_seen", {
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  questionId: uuid("question_id").notNull().references(() => quizQuestions.id, { onDelete: "cascade" }),
+  seenAt: timestamp("seen_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.userId, t.questionId] }), index("quizseen_user_idx").on(t.userId, t.seenAt)]);
+
+/** بلاغ لاعب عن سؤال (إجابة خاطئة، صياغة، ترجمة...) يذهب إلى مراجعة الإدارة */
+export const quizReports = pgTable("quiz_reports", {
+  id: id(),
+  questionId: uuid("question_id").notNull().references(() => quizQuestions.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  reason: varchar("reason", { length: 20 }).notNull(),
+  note: varchar("note", { length: 300 }),
+  status: varchar("status", { length: 12 }).notNull().default("open"),
+  resolvedBy: uuid("resolved_by").references(() => users.id, { onDelete: "set null" }),
+  resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("quizrep_user_q_uq").on(t.questionId, t.userId), index("quizrep_status_idx").on(t.status, t.createdAt)]);

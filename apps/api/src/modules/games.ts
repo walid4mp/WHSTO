@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { QUIZ_DIFFICULTIES, QUIZ_LANGS, type QuizOptions } from "../lib/quiz.js";
 import { TIME_CONTROLS, type TimeControl } from "../lib/chess.js";
 import { z } from "zod";
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
@@ -33,7 +34,10 @@ export async function assertNotGameBanned(uid: string) {
  * ينشئ مباراة مع أصدقاء ويدعوهم (كل لعبة بقواعدها: ثنائي، فريقان 2 ضد 2 في الدومينو، أو جماعي في الاختبار وردّة الفعل).
  * voiceRoomId يربطها بغرفة صوتية ليتابعها الحاضرون كمشاهدين.
  */
-export async function createTurnSession(uid: string, slug: string, opponentId: string | string[], voiceRoomId: string | null = null, o: { mode?: GameMode; partnerId?: string; timeControl?: TimeControl } = {}) {
+/** خيارات الاختبار: تصنيف (slug) وصعوبة ولغة؛ كلها اختيارية */
+const quizOpts = z.object({ category: z.string().regex(/^[a-z0-9_-]{1,40}$/).optional(), difficulty: z.enum(QUIZ_DIFFICULTIES).optional(), lang: z.enum(QUIZ_LANGS).optional() }).optional();
+
+export async function createTurnSession(uid: string, slug: string, opponentId: string | string[], voiceRoomId: string | null = null, o: { mode?: GameMode; partnerId?: string; timeControl?: TimeControl; quiz?: QuizOptions } = {}) {
   if (!hasEngine(slug)) throw badRequest("not_multiplayer");
   const opponents = Array.isArray(opponentId) ? opponentId : [opponentId];
   const mode = o.mode ?? defaultMode(slug);
@@ -47,7 +51,7 @@ export async function createTurnSession(uid: string, slug: string, opponentId: s
   if (others.includes(uid)) throw forbidden();
   for (const other of others) if (await isBlockedEither(uid, other)) throw forbidden();
   await assertNotGameBanned(uid);
-  const s = await createMatch({ slug, hostId: uid, kind: voiceRoomId ? "voice" : "friend", mode, seats, voiceRoomId, start: false, timeControl: o.timeControl });
+  const s = await createMatch({ slug, hostId: uid, kind: voiceRoomId ? "voice" : "friend", mode, seats, voiceRoomId, start: false, timeControl: o.timeControl, quiz: o.quiz });
   for (const other of others) {
     await notify({ userId: other, type: "game_invite", actorId: uid, entityType: "game_session", entityId: s.id, data: { game: slug, voiceRoomId, mode } });
     emitToUser(other, "game:invite", { sessionId: s.id, game: slug, from: uid, voiceRoomId, mode });
@@ -166,14 +170,14 @@ export default async function gameRoutes(app: FastifyInstance) {
     const { slug } = parse(z.object({ slug: z.string().max(48) }), req.params);
     const b = parse(z.object({
       opponentId: z.string().uuid().optional(), opponentIds: z.array(z.string().uuid()).min(1).max(7).optional(),
-      partnerId: z.string().uuid().optional(), mode: z.enum(["1v1", "2v2", "ffa"]).optional(), timeControl: z.enum(TIME_CONTROLS).optional(),
+      partnerId: z.string().uuid().optional(), mode: z.enum(["1v1", "2v2", "ffa"]).optional(), timeControl: z.enum(TIME_CONTROLS).optional(), quiz: quizOpts,
     }).refine((v) => v.opponentId || v.opponentIds, "opponent_required"), req.body);
-    return { session: await createTurnSession(me(req).id, slug, b.opponentIds ?? [b.opponentId!], null, { mode: b.mode, partnerId: b.partnerId, timeControl: b.timeControl }) };
+    return { session: await createTurnSession(me(req).id, slug, b.opponentIds ?? [b.opponentId!], null, { mode: b.mode, partnerId: b.partnerId, timeControl: b.timeControl, quiz: b.quiz }) };
   });
   /** اللعب ضد الذكاء الاصطناعي (4 مستويات). النتيجة تُحفظ منفصلة عن التصنيف */
   app.post("/games/:slug/ai", { preHandler: requireVerified, config: { rateLimit: { max: 60, timeWindow: "10 minutes" } } }, async (req) => {
     const { slug } = parse(z.object({ slug: z.string().max(48) }), req.params);
-    const b = parse(z.object({ level: z.enum(AI_LEVELS).default("medium"), mode: z.enum(["1v1", "2v2", "ffa"]).optional(), aiCount: z.number().int().min(1).max(7).default(1), timeControl: z.enum(TIME_CONTROLS).optional() }), req.body ?? {});
+    const b = parse(z.object({ level: z.enum(AI_LEVELS).default("medium"), mode: z.enum(["1v1", "2v2", "ffa"]).optional(), aiCount: z.number().int().min(1).max(7).default(1), timeControl: z.enum(TIME_CONTROLS).optional(), quiz: quizOpts }), req.body ?? {});
     const meta = metaFor(slug);
     if (!meta?.ai) throw notFound("game_not_found");
     const [gRow] = await db.select({ settings: G.settings }).from(G).where(eq(G.slug, slug));
@@ -186,7 +190,7 @@ export default async function gameRoutes(app: FastifyInstance) {
     if (!range) throw badRequest("invalid_mode");
     const n = mode === "ffa" ? Math.min(range[1], 1 + b.aiCount) : range[0];
     const seats: SeatSpec[] = [...Array(n).keys()].map((seat) => (seat === 0 ? { seat, userId: me(req).id } : { seat, ai: b.level }));
-    const s = await createMatch({ slug, hostId: me(req).id, kind: "ai", mode, seats, start: true, timeControl: b.timeControl });
+    const s = await createMatch({ slug, hostId: me(req).id, kind: "ai", mode, seats, start: true, timeControl: b.timeControl, quiz: b.quiz });
     const x = await loadMatch(s.id);
     return { session: matchView(x, 0) };
   });
@@ -194,8 +198,9 @@ export default async function gameRoutes(app: FastifyInstance) {
   app.post("/games/:slug/solo", { preHandler: requireVerified, config: { rateLimit: { max: 60, timeWindow: "1 hour" } } }, async (req) => {
     const { slug } = parse(z.object({ slug: z.string().max(48) }), req.params);
     if (!metaFor(slug)?.solo) throw notFound("game_not_found");
+    const b = parse(z.object({ quiz: quizOpts }), req.body ?? {});
     await assertNotGameBanned(me(req).id);
-    const s = await createMatch({ slug, hostId: me(req).id, kind: "solo", mode: "ffa", seats: [{ seat: 0, userId: me(req).id }], start: true });
+    const s = await createMatch({ slug, hostId: me(req).id, kind: "solo", mode: "ffa", seats: [{ seat: 0, userId: me(req).id }], start: true, quiz: b.quiz });
     return { session: matchView(await loadMatch(s.id), 0) };
   });
   app.get("/game-sessions/:id", { preHandler: requireAuth }, async (req) => {

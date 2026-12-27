@@ -19,6 +19,7 @@ import { DominoTable, type DominoView } from "./DominoTable";
 import { LudoBoard, type LudoView } from "./LudoBoard";
 import { LUDO_COLORS } from "../../lib/ludo-geom";
 import { Pill } from "./Pill";
+import { ReportQuestion } from "./Quiz";
 
 /** الألعاب المتزامنة: كل اللاعبين يتحركون معاً، فلا يُرسل رقم الحالة مع الحركة */
 export const PARTY = new Set(["quiz", "reflex"]);
@@ -345,11 +346,12 @@ function QuizBoard({ m }: { m: MatchHandle }) {
       </View>
     );
   }
-  const q = st.question as { q: Loc; a: Loc[]; c: number | null } | null;
+  const q = st.question as { id?: string | null; type?: "mcq" | "tf" | "riddle"; difficulty?: string | null; q: Loc; a: Loc[]; c: number | null } | null;
   const open = st.phase === "question";
   // قبل بداية السؤال مهلة قراءة قصيرة: الإجابة تُفتح عند qStart بتوقيت الخادم
   const ready = open && now >= (st.qStart ?? 0);
   const left = ready ? Math.max(0, st.deadline - now) : 0;
+  const tf = q?.a.length === 2;
   const pct = ready ? Math.min(100, (left / st.timeMs) * 100) : 0;
   const mine = st.mine as { c: number; pts: number | null } | null;
   const player = v.mySeat !== null && !st.out?.includes(v.mySeat);
@@ -361,9 +363,17 @@ function QuizBoard({ m }: { m: MatchHandle }) {
           : <Pill text={`${t("gr.getReady")} ${Math.max(1, Math.ceil(((st.qStart ?? now) - now) / 1000))}`} />)}
       </Row>
       {ready && <View style={{ height: 6, borderRadius: 3, backgroundColor: C.surface2, overflow: "hidden" }}><View style={{ width: `${pct}%`, height: "100%", backgroundColor: C.violet }} /></View>}
-      {q && <Card><Txt variant="title">{L(q.q)}</Txt></Card>}
       {q && (
-        <View style={{ gap: S(1) }}>
+        <Card style={{ gap: S(1) }}>
+          {(q.type && q.type !== "mcq") || q.difficulty ? <Row gap={0.75}>
+            {q.type && q.type !== "mcq" && <Pill tone="gold" text={t(`quiz.types.${q.type}`)} />}
+            {q.difficulty && <Pill text={t(`quiz.d.${q.difficulty}`)} />}
+          </Row> : null}
+          <Txt variant="title">{L(q.q)}</Txt>
+        </Card>
+      )}
+      {q && (
+        <View style={tf ? { flexDirection: "row", gap: S(1) } : { gap: S(1) }}>
           {q.a.map((a, i) => {
             const picked = mine?.c === i;
             const correct = !open && q.c === i;
@@ -372,7 +382,7 @@ function QuizBoard({ m }: { m: MatchHandle }) {
             const off = !ready || !player || !!mine || m.busy;
             return (
               <Pressable key={i} accessibilityRole="button" accessibilityState={{ disabled: off, selected: picked }} disabled={off} onPress={() => void m.move({ action: "answer", choice: i })}
-                style={({ pressed }) => ({ minHeight: 52, justifyContent: "center", paddingHorizontal: S(2), paddingVertical: S(1.25), borderRadius: R.md, borderWidth: 1.5, borderColor: tone ?? C.border, backgroundColor: tone ? hexA(tone, 0.14) : pressed ? C.surface3 : C.surface2 })}>
+                style={({ pressed }) => ({ minHeight: tf ? 72 : 52, flex: tf ? 1 : undefined, alignItems: tf ? "center" : undefined, justifyContent: "center", paddingHorizontal: S(2), paddingVertical: S(1.25), borderRadius: R.md, borderWidth: 1.5, borderColor: tone ?? C.border, backgroundColor: tone ? hexA(tone, 0.14) : pressed ? C.surface3 : C.surface2 })}>
                 <Txt variant="bold">{L(a)}</Txt>
               </Pressable>
             );
@@ -381,6 +391,7 @@ function QuizBoard({ m }: { m: MatchHandle }) {
       )}
       {open ? <Txt variant="muted" style={{ textAlign: "center" }}>{mine ? `${t("gr.waitAnswers")} ` : ""}{t("gr.answered", { n: st.answered?.length ?? 0, total: active })}</Txt>
         : player ? <Notice kind={mine?.pts ? "success" : "error"} text={mine ? (mine.pts ? t("gr.correct", { n: mine.pts }) : t("gr.wrong")) : t("gr.noAnswer")} /> : null}
+      {!open && player && q?.id ? <ReportQuestion key={q.id} id={q.id} /> : null}
       <Ranking rows={ranking.map((s) => ({ key: s.seat, name: `${nameAt(s.seat)}${st.answered?.includes(s.seat) && open ? " ✓" : ""}`, value: String(st.scores?.[s.seat] ?? 0) }))} />
     </View>
   );

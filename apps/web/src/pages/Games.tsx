@@ -10,6 +10,7 @@ import { loadGames, maxSeats, useNow, type AiLevel, type GameInfo, type GameMode
 import { Async, Empty, ErrorState, Field, Modal, Tabs, UserLine, useAsync, useToast } from "../components/ui";
 import { Icon } from "../components/Icon";
 import { MatchBoard, useMatch } from "../components/games/MatchBoard";
+import { QuizPicker, QuizSoloModal, SuggestQuestionModal, quizBody, type QuizChoice } from "../components/games/Quiz";
 import { CreateRoomModal, JoinByCode, RoomCard, TimeControlPicker, UserSearch, type RoomListItem } from "../components/games/RoomBits";
 
 type UserCard = { id: string; username: string; displayName: string; avatarUrl: string | null; verifiedType?: string | null };
@@ -78,9 +79,12 @@ function GameList() {
   const s = useAsync(loadGames, []);
   const [modal, setModal] = useState<null | { kind: "ai" | "quick" | "challenge" | "room"; game: GameInfo }>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const solo = async (g: GameInfo) => {
+  const [quizSolo, setQuizSolo] = useState(false);
+  const d0 = () => s.data?.items.find((g) => g.slug === "quiz") ?? null;
+  const [suggest, setSuggest] = useState(false);
+  const solo = async (g: GameInfo, quiz?: QuizChoice) => {
     setBusy(g.slug);
-    try { const r = await api<{ session: MatchView }>(`/games/${g.slug}/solo`, { body: {} }); nav(`/games/session/${r.session.id}`); }
+    try { const r = await api<{ session: MatchView }>(`/games/${g.slug}/solo`, { body: quiz ? { quiz: quizBody(quiz) } : {} }); nav(`/games/session/${r.session.id}`); }
     catch (e) { toast(errorText(e, t)); }
     finally { setBusy(null); }
   };
@@ -99,7 +103,8 @@ function GameList() {
                   {f?.matchmaking && <button className="btn btn-sm" onClick={() => setModal({ kind: "quick", game: g })}><Icon name="search" size={16} /> {t("gr.quickMatch")}</button>}
                   {maxSeats(g) > 1 && <button className="btn btn-sm" onClick={() => setModal({ kind: "challenge", game: g })}><Icon name="users" size={16} /> {t("games.challenge")}</button>}
                   {f?.rooms && <button className="btn btn-sm" onClick={() => setModal({ kind: "room", game: g })}><Icon name="plus" size={16} /> {t("gr.createRoom")}</button>}
-                  {f?.solo && g.slug !== "reflex" && <button className="btn btn-ghost btn-sm" disabled={busy === g.slug} onClick={() => solo(g)}>{t("gr.solo")}</button>}
+                  {f?.solo && g.slug !== "reflex" && <button className="btn btn-ghost btn-sm" disabled={busy === g.slug} onClick={() => (g.slug === "quiz" ? setQuizSolo(true) : solo(g))}>{t("gr.solo")}</button>}
+                  {g.slug === "quiz" && <button className="btn btn-ghost btn-sm" onClick={() => setSuggest(true)}><Icon name="edit" size={16} /> {t("quiz.suggest")}</button>}
                   {g.slug === "reflex" && <Link className="btn btn-ghost btn-sm" to="/games/play/reflex">{t("gr.solo")}</Link>}
                 </div>
               )}
@@ -111,6 +116,8 @@ function GameList() {
       {modal?.kind === "quick" && <QuickMatchModal game={modal.game} onClose={() => setModal(null)} />}
       {modal?.kind === "challenge" && <Challenge game={modal.game} onClose={() => setModal(null)} onCreated={(id) => nav(`/games/session/${id}`)} />}
       {modal?.kind === "room" && <CreateRoomModal game={modal.game.slug} onClose={() => setModal(null)} />}
+      {quizSolo && <QuizSoloModal busy={busy === "quiz"} onClose={() => setQuizSolo(false)} onStart={(v) => { const g = d0(); if (g) void solo(g, v); }} />}
+      {suggest && <SuggestQuestionModal onClose={() => setSuggest(false)} />}
     </>
   );
 }
@@ -127,11 +134,12 @@ function AiModal({ game, onClose }: { game: GameInfo; onClose: () => void }) {
   const max = (game.meta?.seats[mode]?.[1] ?? 2) - 1;
   const [count, setCount] = useState(1);
   const [tc, setTc] = useState<TimeControl>("none");
+  const [quiz, setQuiz] = useState<QuizChoice>({ category: null, difficulty: null });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const start = async () => {
     setBusy(true); setErr(null);
-    try { const r = await api<{ session: MatchView }>(`/games/${game.slug}/ai`, { body: { level, mode, aiCount: mode === "ffa" ? Math.min(count, max) : undefined, timeControl: game.slug === "chess" ? tc : undefined } }); nav(`/games/session/${r.session.id}`); }
+    try { const r = await api<{ session: MatchView }>(`/games/${game.slug}/ai`, { body: { level, mode, aiCount: mode === "ffa" ? Math.min(count, max) : undefined, timeControl: game.slug === "chess" ? tc : undefined, quiz: game.slug === "quiz" ? quizBody(quiz) : undefined } }); nav(`/games/session/${r.session.id}`); }
     catch (e) { setErr(errorText(e, t)); setBusy(false); }
   };
   return (
@@ -141,6 +149,7 @@ function AiModal({ game, onClose }: { game: GameInfo; onClose: () => void }) {
         {modes.length > 1 && <Field label={t("gr.mode")}><div className="row" style={{ flexWrap: "wrap" }}>{modes.map((x) => <button key={x} className={`chip ${mode === x ? "active" : ""}`} aria-pressed={mode === x} onClick={() => setMode(x)}>{t(`gr.modes.${x}`)}</button>)}</div></Field>}
         {mode === "ffa" && max > 1 && <Field label={t("gr.aiCount")}><input className="input" type="number" min={1} max={max} value={count} onChange={(e) => setCount(Math.max(1, Math.min(max, Number(e.target.value) || 1)))} /></Field>}
         {game.slug === "chess" && <TimeControlPicker value={tc} onChange={setTc} />}
+        {game.slug === "quiz" && <QuizPicker value={quiz} onChange={setQuiz} />}
         {mode === "2v2" && <p className="small muted">{t("gr.modes.2v2")}: {t("gr.aiPlayer", { level: t(`gr.levels.${level}`) })} ×3</p>}
         <p className="xs muted">{t("gr.aiNote")}</p>
         {err && <div className="alert alert-error">{err}</div>}
@@ -227,11 +236,12 @@ function Challenge({ game, onClose, onCreated }: { game: GameInfo; onClose: () =
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [tc, setTc] = useState<TimeControl>("10+0");
+  const [quiz, setQuiz] = useState<QuizChoice>({ category: null, difficulty: null });
   const need = mode === "1v1" ? 1 : mode === "2v2" ? 2 : Math.max(1, (game.meta?.seats.ffa?.[1] ?? 2) - 1);
   const send = async (list: UserCard[]) => {
     setErr(null); setBusy(true);
     try {
-      const r = await api<{ session: { id: string } }>(`/games/${game.slug}/sessions`, { body: { opponentIds: list.map((u) => u.id), mode, partnerId: mode === "2v2" ? partner?.id : undefined, timeControl: game.slug === "chess" ? tc : undefined } });
+      const r = await api<{ session: { id: string } }>(`/games/${game.slug}/sessions`, { body: { opponentIds: list.map((u) => u.id), mode, partnerId: mode === "2v2" ? partner?.id : undefined, timeControl: game.slug === "chess" ? tc : undefined, quiz: game.slug === "quiz" ? quizBody(quiz) : undefined } });
       onCreated(r.session.id);
     } catch (x) { setErr(errorText(x, t)); setBusy(false); }
   };
@@ -249,6 +259,7 @@ function Challenge({ game, onClose, onCreated }: { game: GameInfo; onClose: () =
         {mode === "2v2" && partner && <div className="row between card"><span className="small">{t("gr.partner")}</span><UserLine u={partner} size={28} /><button className="icon-btn" aria-label={t("common.cancel")} onClick={() => setPartner(null)}><Icon name="x" size={18} /></button></div>}
         {opps.map((u) => <div key={u.id} className="row between card"><span className="small">{t("games.opponent")}</span><UserLine u={u} size={28} /><button className="icon-btn" aria-label={t("common.cancel")} onClick={() => setOpps((x) => x.filter((y) => y.id !== u.id))}><Icon name="x" size={18} /></button></div>)}
         {game.slug === "chess" && <TimeControlPicker value={tc} onChange={setTc} />}
+        {game.slug === "quiz" && <QuizPicker value={quiz} onChange={setQuiz} />}
         {(mode === "1v1" || (mode === "2v2" ? !partner || opps.length < 2 : opps.length < need)) && (
           <UserSearch label={mode === "2v2" && !partner ? t("gr.partner") : t("games.opponent")} onPick={pick} exclude={[...chosen, user?.id ?? ""]} />
         )}

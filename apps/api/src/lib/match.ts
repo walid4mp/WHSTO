@@ -4,6 +4,8 @@
  * أدوار الذكاء الاصطناعي، الانقطاع والعودة، الإيقاف المؤقت، اللاعب البديل، والإنهاء.
  * الحالة كلها في قاعدة البيانات؛ لا يُعتمد على بيانات الجهاز.
  */
+import { markSeen, pickQuestions, recordAnswerStats, type QuizOptions } from "./quiz.js";
+import { QUIZ_QUESTIONS } from "./party-games.js";
 import { and, asc, eq, gte, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { db, schema, type DBOrTx } from "../db/index.js";
 import { badRequest, conflict, forbidden, notFound } from "./errors.js";
@@ -29,7 +31,7 @@ export async function logEvent(o: { roomId?: string | null; sessionId?: string |
 // ───────────────────────── الإنشاء والقراءة ─────────────────────────
 export async function createMatch(o: {
   slug: string; hostId: string; kind: MatchKind; mode?: GameMode; seats: SeatSpec[];
-  roomId?: string | null; voiceRoomId?: string | null; start: boolean; timeControl?: string | null;
+  roomId?: string | null; voiceRoomId?: string | null; start: boolean; timeControl?: string | null; quiz?: QuizOptions | null;
 }, tx?: DBOrTx) {
   if (!hasEngine(o.slug)) throw badRequest("not_multiplayer");
   const [g] = await (tx ?? db).select().from(G).where(and(eq(G.slug, o.slug), eq(G.active, true)));
@@ -47,16 +49,22 @@ export async function createMatch(o: {
   }
   // التصنيف للمباريات بين البشر فقط؛ مباريات الذكاء الاصطناعي والفردية تُحفظ منفصلة
   const rated = !Object.keys(aiSeats).length && humans.length >= 2 && o.kind !== "solo";
+  // الاختبار: أسئلة معتمدة من البنك لم يرها أي لاعب بعد (تُحفظ نسخة منها في حالة المباراة)
+  const humanIds = humans.map((h) => h.userId!);
+  let questions = o.slug === "quiz" ? await pickQuestions(humanIds, QUIZ_QUESTIONS, o.quiz ?? {}) : undefined;
+  // تصنيف/صعوبة بلا أسئلة معتمدة كافية (أُرشفت مثلاً بعد ضبط الغرفة): نكمل من البنك كله بدل تعطيل اللعب
+  if (questions && questions.length < 3) questions = [...questions, ...(await pickQuestions(humanIds, QUIZ_QUESTIONS - questions.length, {})).filter((q) => !questions!.some((x) => x.id && x.id === q.id))];
   const run = async (t: DBOrTx) => {
     const [s] = await t.insert(GS).values({
       gameId: g.id, hostId: o.hostId, voiceRoomId: o.voiceRoomId ?? null, roomId: o.roomId ?? null, mode, kind: o.kind, aiSeats, rated,
-      state: initState(o.slug, seats.length, mode, { timeControl: o.timeControl, start: o.start }) as unknown as Record<string, unknown>, status: o.start ? "playing" : "waiting", startedAt: o.start ? new Date() : null,
+      state: initState(o.slug, seats.length, mode, { timeControl: o.timeControl, start: o.start, questions }) as unknown as Record<string, unknown>, status: o.start ? "playing" : "waiting", startedAt: o.start ? new Date() : null,
     }).returning();
     await t.insert(GP).values(humans.map((h) => ({ sessionId: s.id, userId: h.userId!, seat: h.seat, state: h.state ?? "joined", team: teamOf(mode, h.seat) })));
     await logEvent({ roomId: o.roomId, sessionId: s.id, actorId: o.hostId, type: "match_created", data: { game: o.slug, mode, kind: o.kind, seats: seats.length, ai: aiSeats } }, t);
     return s;
   };
   const s = tx ? await run(tx) : await db.transaction(run);
+  if (questions) void markSeen(humanIds, questions).catch((e) => console.error("quiz seen failed", e));
   if (o.start && !tx) schedule(s.id, 0);
   return s;
 }
@@ -135,6 +143,7 @@ async function afterFinish(id: string) {
   const { recordResults } = await import("./game-stats.js");
   await recordResults(id).catch((e) => console.error("game stats failed", e));
   const x = await loadMatch(id);
+  if (x.slug === "quiz") await recordAnswerStats(x.s.state as never, x.players.map((p) => p.p.seat)).catch((e) => console.error("quiz stats failed", e));
   for (const h of finishHandlers) await h(x).catch((e) => console.error("match finish hook failed", e));
 }
 

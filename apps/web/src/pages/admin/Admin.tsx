@@ -13,6 +13,7 @@ import { Icon } from "../../components/Icon";
 import { Brand } from "../../components/Layout";
 import { Head, useReason, type Perm, type UC } from "./shared";
 import GamesAdmin from "./GamesAdmin";
+const QuizAdmin = lazy(() => import("./QuizAdmin"));
 import PerksAdmin from "./PerksAdmin";
 import GiftsAdmin from "./GiftsAdmin";
 import BoostsAdmin from "./BoostsAdmin";
@@ -40,6 +41,7 @@ const SECTIONS: Array<{ path: string; key: string; icon: string; perm: Perm }> =
   { path: "live", key: "live", icon: "live", perm: "live.monitor" },
   { path: "rtc", key: "rtc", icon: "mic", perm: "live.monitor" },
   { path: "games", key: "games", icon: "game", perm: "games.monitor" },
+  { path: "quiz", key: "quiz", icon: "help", perm: "quiz.manage" },
   { path: "gifts", key: "gifts", icon: "gift", perm: "gifts.manage" },
   { path: "finance", key: "finance", icon: "wallet", perm: "finance.view" },
   { path: "payouts", key: "payouts", icon: "diamond", perm: "payouts.manage" },
@@ -96,6 +98,7 @@ export default function Admin() {
           <Route path="live" element={guard("live.monitor", <LiveAdmin can={can} />)} />
           <Route path="rtc" element={guard("live.monitor", <RtcAdmin can={can} />)} />
           <Route path="games" element={guard("games.monitor", <GamesAdmin can={can} />)} />
+          <Route path="quiz" element={guard("quiz.manage", <Suspense fallback={<Loading />}><QuizAdmin /></Suspense>)} />
           <Route path="identity" element={can("country.review") || can("identity.manage") || can("reco.manage") ? <IdentityAdmin can={can} /> : <AccountState state="access_denied" />} />
           <Route path="creators" element={guard("creators.manage", <CreatorsAdmin />)} />
           <Route path="gifts" element={guard("gifts.manage", <GiftsAdmin />)} />

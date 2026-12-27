@@ -9,6 +9,7 @@ import { useI18n, useLocalized } from "../../lib/i18n";
 import { AI_LEVELS, ROTATIONS, TIME_CONTROLS, loadGames, secondsLeft, useNow, type Card, type GameInfo, type GameMode, type Loc, type RoomFor, type RoomSettings, type TimeControl } from "../../lib/games";
 import { Async, Avatar, Field, Modal, UserLine, useAsync } from "../ui";
 import { Icon } from "../Icon";
+import { QuizPicker } from "./Quiz";
 
 export type RoomListItem = {
   id: string; title: string; game: string; gameName: Loc; isPublic: boolean; status: string; mode: GameMode; seats: number; joinPolicy: string;
@@ -128,6 +129,7 @@ export function RoomSettingsFields({ game, value, onChange, lockShape, owner, me
       <Choice label={t("gr.rotation")} value={value.rotation} options={ROTATIONS.map((k) => [k, t(`gr.rotations.${k}`)])} onChange={(v) => set("rotation", v)} />
       <Toggle label={t("gr.autoStart")} value={value.autoStart} onChange={(v) => set("autoStart", v)} />
       {game.slug === "chess" && <TimeControlPicker value={value.timeControl ?? "10+0"} onChange={(v) => set("timeControl", v)} />}
+      {game.slug === "quiz" && <QuizPicker value={{ category: value.quizCategory ?? null, difficulty: value.quizDifficulty ?? null }} onChange={(v) => onChange({ ...value, quizCategory: v.category, quizDifficulty: v.difficulty })} />}
       <button type="button" className="btn btn-ghost btn-sm" style={{ justifySelf: "start" }} aria-expanded={adv} onClick={() => setAdv(!adv)}><Icon name="sliders" size={16} /> {t("gr.advanced")}</button>
       {adv && (
         <div className="stack">

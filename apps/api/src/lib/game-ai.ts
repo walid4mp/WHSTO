@@ -8,8 +8,7 @@ import { createHash } from "node:crypto";
 import { apply as chessApply, attacked, kingSq, legalMoves, type ChessState, type Mv } from "./chess.js";
 import { domino, type DominoState, type Tile } from "./domino.js";
 import { LUDO_HOME, LUDO_LAST_MAIN, LUDO_SAFE, LUDO_TRACK, ludoAbs, ludoLegal, type LudoState } from "./ludo.js";
-import { QUIZ_BANK } from "./quiz-bank.js";
-import { QUIZ_TIME_MS, REFLEX_MIN_WAIT_MS, REFLEX_ROUNDS, type QuizState, type ReflexState } from "./party-games.js";
+import { QUIZ_TIME_MS, REFLEX_MIN_WAIT_MS, REFLEX_ROUNDS, quizItem, type QuizState, type ReflexState } from "./party-games.js";
 import type { MoveInput } from "./game-engines.js";
 
 export const AI_LEVELS = ["easy", "medium", "hard", "expert"] as const;
@@ -348,9 +347,10 @@ export function aiDecide(slug: string, state: unknown, seat: number, level: AiLe
     case "quiz": {
       const s = state as QuizState;
       if (s.phase !== "question" || s.out.includes(seat) || s.answers[s.idx]?.[seat]) return null;
-      const correct = QUIZ_BANK[s.qids[s.idx]].c;
+      const item = quizItem(s, s.idx);
+      const correct = item.c;
       const right = r() < QUIZ_ACC[level];
-      const wrong = [0, 1, 2, 3].filter((x) => x !== correct);
+      const wrong = item.a.map((_, i) => i).filter((x) => x !== correct);
       const [a, b] = QUIZ_DELAY[level];
       const at = Math.min(s.qStart + a + Math.floor(r() * (b - a)), s.qStart + QUIZ_TIME_MS - 300);
       return { move: { action: "answer", choice: right ? correct : pick(r, wrong) }, at: Math.max(at, s.qStart + 200) };
