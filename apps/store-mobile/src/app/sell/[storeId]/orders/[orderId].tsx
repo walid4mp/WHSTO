@@ -1,10 +1,11 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
-import { can, endpoints as E, formatMoney, ORDER_NEXT, StoreApiError, type MerchantStore, type Order, type OrderStatus } from "@whsto/store-api";
+import { awaitsPayment, can, endpoints as E, formatMoney, moneyStep, nextSteps, StoreApiError, type MerchantStore, type Order, type OrderStatus } from "@whsto/store-api";
 import { CARRIERS, isGone } from "@whsto/store-shared";
-import { Gate, OrderBody, StatusTag } from "../../../../components/shop";
-import { Btn, Check, Empty, ErrorNote, Field, Load, Row, Screen, Sheet, Txt, useToast } from "../../../../components/ui";
+import { Parcel } from "../../../../components/parcel";
+import { Gate, OrderBody, OrderTag } from "../../../../components/shop";
+import { Btn, Check, Empty, ErrorNote, Field, Load, Note, Row, Screen, Sheet, Txt, useToast } from "../../../../components/ui";
 import { store } from "../../../../lib/api";
 import { useAuth } from "../../../../lib/auth";
 import { confirm } from "../../../../lib/confirm";
@@ -27,9 +28,9 @@ function View_({ s, o, set, reload }: { s: MerchantStore; o: Order; set(o: Order
     catch (e) { if (e instanceof StoreApiError && e.code === "order_status_changed") { setAsk(undefined); await reload(); } throw e; } // غيّره الزبون أو زميل
   });
   const pay = useAction(async (status: "paid" | "refunded") => { if (!await confirm(t(status === "paid" ? "so.paid_ask" : "so.refunded_ask", { total: formatMoney(o.total, lang) }), t(`so.do.${status}`), t("c.back"))) return; set((await store.call(E.recordPayment, { params, body: { status } })).order); toast(t(`order.event.${status}`)); });
-  const money = o.status === "delivered" && o.paymentStatus === "unpaid" ? "paid" : o.status === "returned" && o.paymentStatus === "paid" ? "refunded" : null;
-  return <><StatusTag s={o.status} />{!ask && <ErrorNote error={move.error ?? pay.error} />}{can(s.role, "orders.write") && <View style={{ gap: 10 }}>{money && <Btn kind="main" title={t(`so.do.${money}`)} busy={pay.busy} onPress={() => void pay.run(money)} />}
-      {ORDER_NEXT[o.status].map((n, i) => <Btn key={n} kind={n === "cancelled" || n === "returned" ? "risk" : i === 0 && !money ? "main" : "plain"} title={t(`so.do.${n as Next}`)} busy={move.busy} onPress={() => (n === "confirmed" || n === "delivered" ? void move.run(n) : setAsk(n as Next))} />)}</View>}
+  const money = moneyStep(o), write = can(s.role, "orders.write");
+  return <><OrderTag o={o} />{awaitsPayment(o) && <Note>{t("so.await_pay")}</Note>}{money === "refunded" && o.paymentMethod === "online" && <Note>{t("so.refund_online")}</Note>}<Parcel s={s} o={o} set={set} reload={reload} write={write} />{!ask && <ErrorNote error={move.error ?? pay.error} />}{write && <View style={{ gap: 10 }}>{money && <Btn kind="main" title={t(`so.do.${money}`)} busy={pay.busy} onPress={() => void pay.run(money)} />}
+      {nextSteps(o).map((n, i) => <Btn key={n} kind={n === "cancelled" || n === "returned" ? "risk" : i === 0 && !money ? "main" : "plain"} title={t(`so.do.${n as Next}`)} busy={move.busy} onPress={() => (n === "confirmed" || n === "delivered" ? void move.run(n) : setAsk(n as Next))} />)}</View>}
     <OrderBody o={o} open={(i) => router.push(`/sell/${s.id}/products/${i.productId}`)} />{ask && <Ask to={ask} busy={move.busy} error={move.error} close={() => { setAsk(undefined); move.setError(undefined); }} go={(x) => void move.run(ask, x)} />}</>;
 }
 function Ask({ to, busy, error, close, go }: { to: Next; busy: boolean; error: unknown; close(): void; go(x: Extra): void }) {

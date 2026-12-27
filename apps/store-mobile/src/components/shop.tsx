@@ -1,8 +1,8 @@
 import { router, usePathname } from "expo-router";
 import { useState, type ReactNode } from "react";
 import { Linking, Pressable, View } from "react-native";
-import { endpoints as E, formatMoney, MAX_QTY, REPORT_REASONS, type Address, type Order, type OrderStatus, type PublicProduct } from "@whsto/store-api";
-import { dateTime, days, distanceText, join, kmBetween, options, orderTone, phoneOf, pick } from "@whsto/store-shared";
+import { awaitsPayment, endpoints as E, formatMoney, MAX_QTY, REPORT_REASONS, type Address, type Order, type OrderStatus, type PublicProduct } from "@whsto/store-api";
+import { dateTime, days, distanceText, eventText, join, kmBetween, options, orderTone, payText, phoneOf, pick } from "@whsto/store-shared";
 import { store } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useAction } from "../lib/hooks";
@@ -64,21 +64,23 @@ export function AddressForm({ a, close, done }: { a?: Address; close(): void; do
     {!a?.isDefault && <Check label={t("account.make_default")} checked={def} onChange={setDef} />}<ErrorNote error={go.error} /><Btn kind="main" title={t(a ? "c.save" : "account.add_address")} busy={go.busy} disabled={!ok} onPress={() => void go.run()} /></Sheet>;
 }
 
+/** حالة الطلب، أو «بانتظار الدفع» */
+export const OrderTag = ({ o }: { o: Pick<Order, "status" | "paymentMethod" | "paymentStatus"> }) => { const { t } = useT(); return awaitsPayment(o) ? <Tag>{t("pay.awaiting")}</Tag> : <StatusTag s={o.status} />; };
 export const StatusTag = ({ s }: { s: OrderStatus }) => { const { t } = useT(); return <Tag tone={orderTone(s)}>{t(`order.status.${s}`)}</Tag>; };
-type Head = { id: string; number: string; status: OrderStatus; total: Order["total"]; createdAt: string; items: Order["items"] };
+type Head = Pick<Order, "paymentMethod" | "paymentStatus"> & { id: string; number: string; status: OrderStatus; total: Order["total"]; createdAt: string; items: Order["items"] };
 export function OrderRow({ o, name, extra, onPress }: { o: Head; name: string; extra?: string | null; onPress(): void }) {
   const { lang } = useT(), c = useC();
   return <Pressable accessibilityRole="link" onPress={onPress} style={({ pressed }) => ({ borderBottomWidth: 1, borderColor: c.line, paddingVertical: 14, gap: 6, opacity: pressed ? 0.7 : 1 })}>
-    <Row><Txt w={700} style={{ flexShrink: 1 }}>{name}</Txt><StatusTag s={o.status} /></Row><Txt size={14} dim>{join([o.number, extra, dateTime(o.createdAt, lang)], lang)}</Txt>
+    <Row><Txt w={700} style={{ flexShrink: 1 }}>{name}</Txt><OrderTag o={o} /></Row><Txt size={14} dim>{join([o.number, extra, dateTime(o.createdAt, lang)], lang)}</Txt>
     <Row style={{ justifyContent: "space-between" }}><Row style={{ gap: 6 }}>{o.items.slice(0, 4).map((i) => <Img key={i.id} url={i.image} size={36} />)}</Row><Txt w={700}>{formatMoney(o.total, lang)}</Txt></Row></Pressable>;
 }
 export function OrderBody({ o, open }: { o: Order; open(i: Order["items"][number]): void }) {
   const { t, lang } = useT(), c = useC(), m = (x: Order["total"]) => formatMoney(x, lang), a = o.address;
   return <><View>{o.items.map((i) => <Line key={i.id} style={{ flexDirection: "row" }}><Img url={i.image} size={56} /><View style={{ flex: 1 }}><LinkTxt style={{ minHeight: 28 }} onPress={() => open(i)}>{pick(i.title, lang)}</LinkTxt><Txt size={14} dim>{join([options(i.options), t("cart.qty_n", { n: i.qty })], lang)}</Txt><Txt w={700}>{m({ ...i.price, amount: i.price.amount * i.qty })}</Txt></View></Line>)}</View>
-    <View style={{ gap: 6 }}><Sum k={t("cart.subtotal")} v={m(o.subtotal)} /><Sum k={days(t, o.shipping) ? `${o.shipping.name} (${days(t, o.shipping)})` : o.shipping.name} v={o.shippingPrice.amount ? m(o.shippingPrice) : t("cart.free")} /><Sum bold k={t("cart.total")} v={m(o.total)} /><Sum k={t("order.payment")} v={t(`order.pay.${o.paymentStatus}`)} /></View>
+    <View style={{ gap: 6 }}><Sum k={t("cart.subtotal")} v={m(o.subtotal)} /><Sum k={days(t, o.shipping) ? `${o.shipping.name} (${days(t, o.shipping)})` : o.shipping.name} v={o.shippingPrice.amount ? m(o.shippingPrice) : t("cart.free")} /><Sum bold k={t("cart.total")} v={m(o.total)} /><Sum k={t("order.payment")} v={payText(t, o)} /></View>
     <View style={{ gap: 4 }}><H size={18}>{t("order.deliver_to")}</H>{a ? <><Txt w={700}>{a.recipient}</Txt><Txt>{join([a.line1, a.line2], lang)}</Txt><Txt>{join([a.city, a.region, a.postalCode, countryName(a.country, lang)], lang)}</Txt><LinkTxt onPress={() => void Linking.openURL(`tel:${a.phone}`)}>{`\u2066${a.phone}\u2069`}</LinkTxt></> : <Txt dim>{t("order.erased")}</Txt>}
       {o.note && <Note>{o.note}</Note>}{o.tracking && <><Txt>{t("order.tracking")}: {join([o.tracking.carrier, o.tracking.number], lang)}</Txt>{o.tracking.url && <LinkTxt onPress={() => void Linking.openURL(o.tracking!.url!)}>{t("so.track_url")}</LinkTxt>}</>}</View>
-    <View><H size={18}>{t("order.history")}</H>{o.events.map((e, i) => <View key={e.id} style={{ flexDirection: "row", gap: 12 }}><View style={{ alignItems: "center", width: 14 }}><View style={{ width: 12, height: 12, borderRadius: 6, marginTop: 8, backgroundColor: e.type === "cancelled" || e.type === "returned" ? c.bad : c.main }} />{i < o.events.length - 1 && <View style={{ flex: 1, width: 2, backgroundColor: c.line }} />}</View><View style={{ flex: 1, paddingBottom: 12 }}><Txt w={700}>{t(`order.event.${e.type}`)}</Txt><Txt size={14} dim>{dateTime(e.createdAt, lang)}</Txt>{e.note && <Txt>{e.note}</Txt>}</View></View>)}</View></>;
+    <View><H size={18}>{t("order.history")}</H>{o.events.map((e, i) => <View key={e.id} style={{ flexDirection: "row", gap: 12 }}><View style={{ alignItems: "center", width: 14 }}><View style={{ width: 12, height: 12, borderRadius: 6, marginTop: 8, backgroundColor: e.type === "cancelled" || e.type === "returned" ? c.bad : c.main }} />{i < o.events.length - 1 && <View style={{ flex: 1, width: 2, backgroundColor: c.line }} />}</View><View style={{ flex: 1, paddingBottom: 12 }}><Txt w={700}>{eventText(t, e)}</Txt><Txt size={14} dim>{dateTime(e.createdAt, lang)}</Txt>{e.note && <Txt>{e.note}</Txt>}</View></View>)}</View></>;
 }
 /** الشراء والبيع والبلاغات تحتاج بريداً أو هاتفاً مؤكداً */
 export function Unverified() { const { t } = useT(), { me } = useAuth(); return me && !me.emailVerified && !me.phoneVerified ? <Note><Txt>{t("err.contact_not_verified")}</Txt><LinkTxt onPress={() => router.push("/verify")}>{t("auth.verify")}</LinkTxt></Note> : null; }

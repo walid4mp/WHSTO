@@ -53,13 +53,13 @@ const zReason = z.string().trim().min(5).max(500).regex(NO_NUL);
 export const STORE_ROLES = ["owner", "manager", "catalog", "orders", "analyst"] as const;
 export type StoreRole = (typeof STORE_ROLES)[number];
 export const STORE_PERMISSIONS = [
-  "store.read", "store.update", "store.publish", "store.close", "members.read", "members.manage",
+  "store.read", "store.update", "store.publish", "store.close", "store.money", "members.read", "members.manage",
   "products.read", "products.write", "inventory.write", "activity.read", "orders.read", "orders.write",
 ] as const;
 export type StorePermission = (typeof STORE_PERMISSIONS)[number];
 export const ROLE_PERMISSIONS: Record<StoreRole, readonly StorePermission[]> = {
   owner: STORE_PERMISSIONS,
-  manager: STORE_PERMISSIONS.filter((p) => p !== "store.close"),
+  manager: STORE_PERMISSIONS.filter((p) => p !== "store.close" && p !== "store.money"),
   catalog: ["store.read", "products.read", "products.write", "inventory.write"],
   orders: ["store.read", "products.read", "inventory.write", "orders.read", "orders.write"],
   analyst: ["store.read", "products.read"],
@@ -150,6 +150,17 @@ export const ORDER_NEXT: Record<OrderStatus, readonly OrderStatus[]> = {
   placed: ["confirmed", "cancelled"], confirmed: ["shipped", "delivered", "cancelled"], shipped: ["delivered", "returned"], delivered: ["returned"], cancelled: [], returned: [],
 };
 export const isOpenOrder = (s: OrderStatus) => s === "placed" || s === "confirmed" || s === "shipped";
+/** cod: نقداً عند الاستلام. online: إلى حساب البائع مباشرة لدى مزود الدفع */
+export const PAYMENT_METHODS = ["cod", "online"] as const;
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+export type PaymentStatus = "unpaid" | "paid" | "refunded";
+type OrderState = { status: OrderStatus; paymentMethod: PaymentMethod; paymentStatus: PaymentStatus };
+/** طلب إلكتروني لم يُدفع بعد: لا يُجهَّز، ويلغيه النظام إن طال */
+export const awaitsPayment = (o: OrderState) => o.paymentMethod === "online" && o.paymentStatus === "unpaid" && o.status === "placed";
+export const nextSteps = (o: OrderState): readonly OrderStatus[] => (awaitsPayment(o) ? ["cancelled"] : ORDER_NEXT[o.status]);
+/** ما يسجله البائع عن المال الآن. دفع الطلب الإلكتروني يؤكده المزود وحده */
+export const moneyStep = (o: OrderState): "paid" | "refunded" | null =>
+  o.paymentStatus === "paid" ? (o.status === "returned" || (o.status === "cancelled" && o.paymentMethod === "online") ? "refunded" : null) : o.paymentStatus === "unpaid" && o.paymentMethod === "cod" && o.status === "delivered" ? "paid" : null;
 /** الزبون يلغي ما لم يُشحن */
 export const customerCanCancel = (s: OrderStatus) => s === "placed" || s === "confirmed";
 export const MAX_QTY = 99, MAX_CART_LINES = 50;
@@ -186,12 +197,14 @@ const zCart = z.object({
     subtotal: zTotal,
     /** طرق التوصيل إلى الدولة المطلوبة مع سعرها النهائي. null: لم تُحدَّد دولة */
     rates: z.array(z.object({ id: zId, name: z.string(), kind: zKind, price: zMoney, minDays: zDays, maxDays: zDays })).nullable(),
+    /** test: حساب البائع التجريبي، ولا يظهر إلا لفريق المتجر */
+    online: z.enum(["live", "test"]).nullable(),
   })),
 });
 export type Cart = z.infer<typeof zCart>;
 const zOrderLine = z.object({ id: zId, productId: zId, title: i18nText(200), options: z.record(z.string(), z.string()), image: z.string().nullable(), price: zMoney, qty: z.number().int() });
 const zOrderHead = z.object({
-  id: zId, number: z.string(), status: z.enum(ORDER_STATUSES), paymentStatus: z.enum(["unpaid", "paid", "refunded"]), total: zTotal, count: z.number().int(), createdAt: zDate, updatedAt: zDate,
+  id: zId, number: z.string(), status: z.enum(ORDER_STATUSES), paymentMethod: z.enum(PAYMENT_METHODS), paymentStatus: z.enum(["unpaid", "paid", "refunded"]), total: zTotal, count: z.number().int(), createdAt: zDate, updatedAt: zDate,
   store: z.object({ id: zId, name: z.string() }), items: z.array(zOrderLine),
 });
 export const zOrder = zOrderHead.extend({
@@ -199,12 +212,30 @@ export const zOrder = zOrderHead.extend({
   /** null بعد حذف الزبون حسابه */
   address: z.object({ recipient: z.string(), phone: z.string(), country: zCountry, region: z.string().nullable(), city: z.string(), postalCode: z.string().nullable(), line1: z.string(), line2: z.string().nullable(), commune: z.number().int().nullable().default(null) }).nullable(),
   note: z.string().nullable(), tracking: z.object({ carrier: z.string(), number: z.string(), url: z.string().nullable() }).nullable(),
-  events: z.array(z.object({ id: zId, type: z.enum([...ORDER_STATUSES, "paid", "refunded"]), by: z.enum(["customer", "seller"]), note: z.string().nullable(), createdAt: zDate })),
+  events: z.array(z.object({ id: zId, type: z.enum([...ORDER_STATUSES, "paid", "refunded"]), by: z.enum(["customer", "seller", "system"]), note: z.string().nullable(), createdAt: zDate })),
+  /** آخر محاولة دفع إلكتروني كانت في الوضع التجريبي: لم يُدفع مال حقيقي */
+  testPayment: z.boolean(),
+  /** للبائع فقط: الطرد لدى شركة التوصيل. unknown: انقطع الرد فلا نعرف هل أُنشئ */
+  parcel: z.object({ provider: z.enum(["yalidine", "zrexpress"]), status: z.enum(["sending", "created", "unknown"]), label: z.string().nullable(), state: z.string().nullable(), checkedAt: zDate }).nullable(),
 });
 export type Order = z.infer<typeof zOrder>;
 const zShopperOrder = zOrder.extend({ contact: z.object({ email: z.string().nullable(), phone: z.string().nullable() }), slug: z.string().nullable() });
 export type ShopperOrder = z.infer<typeof zShopperOrder>;
 const zMerchantHead = zOrderHead.extend({ recipient: z.string().nullable(), city: z.string().nullable() });
+
+// ── حسابات البائع لدى مزودي الدفع والتوصيل ──
+export const CARRIER_IDS = ["yalidine", "zrexpress"] as const;
+export type CarrierId = (typeof CARRIER_IDS)[number];
+export const PROVIDERS = ["chargily", ...CARRIER_IDS] as const;
+export type ProviderId = (typeof PROVIDERS)[number];
+const zConnection = z.object({ provider: z.enum(PROVIDERS), /** آخر أحرف المفتاح، ليعرفه البائع. المفتاح نفسه لا يعود أبداً */ hint: z.string(), live: z.boolean(), active: z.boolean(), wilaya: z.number().int().nullable(), updatedAt: zDate });
+export type Connection = z.infer<typeof zConnection>;
+const zKey = z.string().trim().min(8).max(300).regex(/^[\x21-\x7e]+$/, "key_format");
+export const zConnectionInput = z.object({
+  /** key: المفتاح السري. id: رقم الحساب المرافق له (Yalidine: API ID، وZR Express: Clé). بلا key تُعدَّل الإعدادات وحدها */
+  key: zKey.optional(), id: z.string().trim().min(1).max(300).regex(/^[\x21-\x7e]+$/, "key_format").optional(), active: z.boolean().default(true),
+  /** ولاية الإرسال، لشركات التوصيل */ wilaya: z.number().int().min(1).max(69).nullable().default(null),
+}).strict();
 
 export const REPORT_REASONS = ["counterfeit", "prohibited", "misleading", "order_problem", "other"] as const;
 const zCase = z.object({
@@ -321,11 +352,15 @@ export const endpoints = {
   setCartItem: ep({ method: "PUT", path: "/me/cart/items/:variantId", access: "user", params: z.object({ variantId: zId }), body: z.object({ qty: z.number().int().min(0).max(MAX_QTY) }).strict(), response: z.object({ count: z.number().int() }) }),
   /** checkoutId يولّده العميل مرة لكل شراء: إعادة الإرسال تعيد الطلبات نفسها. total ما رآه الزبون، فإن تغيّر لا يُنشأ شيء */
   checkout: ep({ method: "POST", path: "/me/checkout", access: "verified", body: z.object({
-    checkoutId: zId, addressId: zId, stores: z.array(z.object({ storeId: zId, rateId: zId, total: z.number().int().min(0), note: zNote }).strict()).min(1).max(MAX_CART_LINES),
+    checkoutId: zId, addressId: zId, stores: z.array(z.object({ storeId: zId, rateId: zId, total: z.number().int().min(0), note: zNote, payment: z.enum(PAYMENT_METHODS).default("cod") }).strict()).min(1).max(MAX_CART_LINES),
   }).strict(), response: z.object({ orders: z.array(z.object({ id: zId, number: z.string(), storeName: z.string() })) }) }),
   orders: ep({ method: "GET", path: "/me/orders", access: "user", query: z.object(page), response: list(zOrderHead) }),
   order: ep({ method: "GET", path: "/me/orders/:id", access: "user", params: ID, response: mineOrder }),
   cancelOrder: ep({ method: "POST", path: "/me/orders/:id/cancel", access: "user", params: ID, response: mineOrder }),
+  /** يفتح صفحة الدفع لدى المزود. url=null: تبيّن أن الطلب دُفع */
+  payOrder: ep({ method: "POST", path: "/me/orders/:id/pay", access: "user", params: ID, body: z.object({ locale: z.enum(LOCALES).default("ar") }).strict(), response: z.object({ url: z.string().nullable() }) }),
+  /** يسأل المزود عن الدفعة بعد العودة من صفحته */
+  checkPayment: ep({ method: "POST", path: "/me/orders/:id/pay/check", access: "user", params: ID, response: mineOrder }),
   receiveOrder: ep({ method: "POST", path: "/me/orders/:id/received", access: "user", params: ID, response: mineOrder }),
   report: ep({ method: "POST", path: "/me/reports", access: "verified", body: z.object({ storeId: zId, productId: zId.optional(), orderId: zId.optional(), reason: z.enum(REPORT_REASONS), details: zDetails }).strict(), response: zOk }),
 
@@ -366,6 +401,13 @@ export const endpoints = {
     status: z.enum(["confirmed", "shipped", "delivered", "cancelled", "returned"]), /** إلزامية عند الإلغاء */ note: zNote,
     tracking: z.object({ carrier: text(60), number: text(80), url: z.url({ protocol: /^https$/ }).max(500).nullable().default(null) }).strict().optional(), /** عند الإرجاع فقط */ restock: z.boolean().default(true),
   }).strict(), response: oneOrder }),
+  connections: ep({ method: "GET", path: "/merchant/:storeId/connections", access: "user", params: S, response: z.object({ items: z.array(zConnection) }) }),
+  saveConnection: ep({ method: "PUT", path: "/merchant/:storeId/connections/:provider", access: "verified", params: S.extend({ provider: z.enum(PROVIDERS) }), body: zConnectionInput, response: z.object({ connection: zConnection }) }),
+  deleteConnection: ep({ method: "DELETE", path: "/merchant/:storeId/connections/:provider", access: "verified", params: S.extend({ provider: z.enum(PROVIDERS) }), response: zOk }),
+  /** يسجّل الطرد لدى الشركة ويصير الطلب «في الطريق». again: بعد أن يتأكد البائع أن محاولة انقطعت لم تُنشئ طرداً */
+  sendParcel: ep({ method: "POST", path: "/merchant/:storeId/orders/:orderId/parcel", access: "verified", params: SO, body: z.object({ provider: z.enum(CARRIER_IDS), office: text(20).optional(), again: z.boolean().default(false) }).strict(), response: oneOrder }),
+  parcelOffices: ep({ method: "GET", path: "/merchant/:storeId/orders/:orderId/parcel/offices", access: "user", params: SO, response: z.object({ items: z.array(z.object({ id: z.string(), name: z.string() })) }) }),
+  refreshParcel: ep({ method: "POST", path: "/merchant/:storeId/orders/:orderId/parcel/refresh", access: "user", params: SO, response: oneOrder }),
   /** تسجيل ما حدث خارج WHSTO: قبض المبلغ عند التسليم، أو رده بعد الإرجاع. لا ينقل مالاً */
   recordPayment: ep({ method: "POST", path: "/merchant/:storeId/orders/:orderId/payment", access: "verified", params: SO, body: z.object({ status: z.enum(["paid", "refunded"]) }).strict(), response: oneOrder }),
   merchantChats: ep({ method: "GET", path: "/merchant/:storeId/chats", access: "user", params: S, query: z.object(page), response: list(zChat).extend({ unread: z.number().int() }) }),

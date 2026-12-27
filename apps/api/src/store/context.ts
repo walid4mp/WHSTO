@@ -35,6 +35,11 @@ export const withPublic = <R>(fn: (s: Scope) => Promise<R>) => run({}, fn);
 export const withUser = <R>(user: string, fn: (s: Scope) => Promise<R>) => run({ user }, fn);
 export const withPlatform = <R>(user: string, fn: (s: Scope) => Promise<R>) => run({ user, platform: true }, fn);
 
+/** عمل النظام في متجر واحد بلا مستخدم (تأكيد دفعة من المزود) */
+export const withStoreSystem = <R>(storeId: string, fn: (s: Scope) => Promise<R>) => run({}, async (s) => { await enterStore(s.tx, storeId); return fn(s); });
+/** قراءة النظام عبر المتاجر (المهام الدورية) */
+export const withSystem = <R>(fn: (s: Scope) => Promise<R>) => run({ platform: true }, fn);
+
 export type StoreScope = Scope & { store: typeof T.stores.$inferSelect; role: StoreRole; userId: string };
 export const enterStore = (tx: Tx, storeId: string) => tx.execute(sql`SELECT set_config('store.store_id', ${storeId}, true)`);
 

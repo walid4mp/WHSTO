@@ -210,7 +210,7 @@ const en: Dict = {
     do: { case_accepted: "Accept and close", case_rejected: "Reject and close", approved: "Approve for the market", rejected: "Reject from the market", ok: "Lift restrictions", restricted: "Restrict store", suspended: "Suspend store", product_removed: "Remove product from view", product_ok: "Restore product" },
     set: { openRegistration: "Allow new stores", openRegistrationHint: "When off, existing stores stay as they are", marketplaceRequiresReview: "Review stores before they appear in the market", marketplaceRequiresReviewHint: "When off, new requests are approved automatically", maxStoresPerOwner: "Most stores per owner", maxProductsPerStore: "Most products per store", maxVariantsPerProduct: "Most variants per product", maxImagesPerProduct: "Most images per product", limitsHint: "Lowering a limit deletes nothing. It only blocks new additions" },
     order: { placed: "Waiting for seller", confirmed: "Being prepared", shipped: "On its way", delivered: "Delivered", cancelled: "Cancelled", returned: "Returned" },
-    pay: { unpaid: "On delivery", paid: "Received by seller", refunded: "Returned by seller" },
+    pay: { unpaid: "On delivery", card: "By card", awaiting: "Awaiting payment", paid: "Received by seller", refunded: "Returned by seller" },
     case: { open: "Waiting for a reply", accepted: "Accepted", rejected: "Rejected" },
     kind: { report: "Shopper report", appeal: "Seller appeal" },
     reasons: { counterfeit: "Counterfeit product", prohibited: "Prohibited or dangerous", misleading: "Misleading description or price", order_problem: "Problem with an order", other: "Something else" },

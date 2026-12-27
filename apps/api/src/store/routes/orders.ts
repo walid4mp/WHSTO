@@ -1,17 +1,18 @@
 import { randomInt } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
-import { can, customerCanCancel, endpoints as E, MAX_CART_LINES, MAX_QTY, ORDER_NEXT, ratesFor, type Cart, type Order, type OrderStatus, type RateKind } from "@whsto/store-api";
+import { can, customerCanCancel, endpoints as E, MAX_CART_LINES, MAX_QTY, moneyStep, nextSteps, ratesFor, type Cart, type RateKind } from "@whsto/store-api";
 import { schema, type Tx } from "../../db/index.js";
 import { badRequest, conflict, forbidden, notFound } from "../../lib/errors.js";
 import { enterStore, leaveStore, log, notifyStoreUser, withStore, withUser, type Scope, type StoreScope } from "../context.js";
 import { assertClean, assertCountry, before, cleanZones, destination, imageUrl, matches, normalize, paged, pgCode, publicRate, route } from "../lib.js";
+import { addressOf, fullOrder, lockOrder, money, move, notifyTeam, orderHeads, shopperOrder, type OrderRow } from "../orders.js";
+import { closePayment, onlineFor } from "../payments.js";
 import * as T from "../schema.js";
 import { customer } from "./shopper.js";
 
 const S = T.stores, P = T.products, V = T.variants, K = T.cartItems, R = T.rates, O = T.orders, L = T.orderItems;
-type StoreRow = typeof S.$inferSelect; type Rate = typeof R.$inferSelect; type OrderRow = typeof O.$inferSelect;
-const money = (amount: number, currency: string) => ({ amount, currency });
+type StoreRow = typeof S.$inferSelect; type Rate = typeof R.$inferSelect;
 const ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"; // بلا أحرف متشابهة عند الإملاء
 const newNumber = () => `WS-${Array.from({ length: 8 }, () => ALPHABET[randomInt(ALPHABET.length)]).join("")}`;
 const cartCount = async (tx: Tx, userId: string) => (await tx.select({ n: count() }).from(K).where(eq(K.userId, userId)))[0].n;
@@ -41,59 +42,6 @@ async function cartStore(tx: Tx, userId: string, storeId: string, lock = false) 
   return { store, lines, rates, subtotal: lines.reduce((n, l) => n + (l.state === "gone" ? 0 : l.v.priceMinor * l.qty), 0) };
 }
 
-// ── عرض الطلب ──
-async function orderHeads(tx: Tx, rows: OrderRow[]) {
-  const items = rows.length ? await tx.select().from(L).where(inArray(L.orderId, rows.map((r) => r.id))).orderBy(asc(L.position)) : [];
-  return rows.map((o) => {
-    const mine = items.filter((i) => i.orderId === o.id);
-    return {
-      id: o.id, number: o.number, status: o.status, paymentStatus: o.paymentStatus, total: money(o.totalMinor, o.currency), count: mine.reduce((n, i) => n + i.qty, 0),
-      createdAt: o.createdAt.toISOString(), updatedAt: o.updatedAt.toISOString(), store: { id: o.storeId, name: o.storeName },
-      items: mine.map((i) => ({ id: i.id, productId: i.productId, title: i.title, options: i.options, image: imageUrl(i.mediaId), price: money(i.priceMinor, o.currency), qty: i.qty })),
-    };
-  });
-}
-export { orderHeads };
-const addressOf = (o: OrderRow) => { if (!("recipient" in o.address)) return null; const a = o.address as T.OrderAddress; return { ...a, commune: a.commune ?? null }; };
-async function fullOrder(tx: Tx, id: string): Promise<Order> {
-  const [o] = await tx.select().from(O).where(eq(O.id, id)), EV = T.orderEvents;
-  const events = await tx.select().from(EV).where(eq(EV.orderId, id)).orderBy(asc(EV.createdAt), asc(EV.id));
-  return {
-    ...(await orderHeads(tx, [o]))[0], subtotal: money(o.subtotalMinor, o.currency), shippingPrice: money(o.shippingMinor, o.currency), shipping: { ...o.shipping, kind: o.shipping.kind ?? "home" }, address: addressOf(o), note: o.note, tracking: o.tracking,
-    events: events.map((e) => ({ id: e.id, type: e.type, by: e.by, note: e.note, createdAt: e.createdAt.toISOString() })),
-  };
-}
-/** طلب الزبون نفسه، مع تواصل البائع. يدخل سياق المتجر لأن المتجر قد يكون مخفياً عن العموم */
-async function shopperOrder(tx: Tx, userId: string, id: string) {
-  const [o] = await tx.select({ storeId: O.storeId }).from(O).where(and(eq(O.id, id), eq(O.userId, userId)));
-  if (!o) throw notFound("order_not_found");
-  await enterStore(tx, o.storeId);
-  const [s] = await tx.select().from(S).where(eq(S.id, o.storeId));
-  return { order: { ...(await fullOrder(tx, id)), contact: { email: s.contactEmail, phone: s.contactPhone }, slug: s.status === "active" && s.moderation !== "suspended" ? s.slug : null } };
-}
-
-// ── تغيير الطلب (داخل سياق المتجر) ──
-async function restock(s: Scope, o: OrderRow, reason: "cancel" | "return") {
-  const items = (await s.tx.select().from(L).where(and(eq(L.orderId, o.id), eq(L.stockTaken, true)))).sort((a, b) => (a.variantId < b.variantId ? -1 : 1));
-  if (items.length) await s.tx.insert(T.movements).values(items.map((i) => ({ storeId: o.storeId, variantId: i.variantId, delta: i.qty, reason, note: o.number, actorId: s.userId })));
-}
-async function move(s: Scope, o: OrderRow, to: OrderStatus, by: "customer" | "seller", x: { note?: string; tracking?: OrderRow["tracking"]; restock?: boolean } = {}) {
-  await s.tx.update(O).set({ status: to, updatedAt: new Date(), ...(x.tracking ? { tracking: x.tracking } : {}) }).where(eq(O.id, o.id));
-  await s.tx.insert(T.orderEvents).values({ storeId: o.storeId, orderId: o.id, type: to, by, actorId: s.userId, note: x.note || null });
-  if (to === "cancelled") await restock(s, o, "cancel");
-  if (to === "returned" && x.restock) await restock(s, o, "return");
-}
-/** من يتابع الطلبات في المتجر */
-async function notifyTeam(s: Scope, o: { id: string; number: string; storeId: string }, type: string) {
-  for (const m of await s.tx.select().from(T.members).where(and(eq(T.members.storeId, o.storeId), eq(T.members.status, "active"))))
-    if (can(m.role, "orders.write")) await notifyStoreUser(s, { userId: m.userId, storeId: o.storeId, type, data: { orderId: o.id, number: o.number } });
-}
-async function lockOrder(tx: Tx, id: string, storeId: string) {
-  const [o] = await tx.select().from(O).where(and(eq(O.id, id), eq(O.storeId, storeId))).for("update");
-  if (!o) throw notFound("order_not_found");
-  return o;
-}
-
 export default async function orderRoutes(app: FastifyInstance) {
   // ───── الزبون ─────
   route(app, E.cart, async ({ userId, query: q }) => withUser(userId, async ({ tx }) => {
@@ -108,6 +56,7 @@ export default async function orderRoutes(app: FastifyInstance) {
         store: { id, slug: c.store.slug, name: c.store.name }, subtotal: money(c.subtotal, cur),
         items: c.lines.map((l) => ({ variantId: l.v.id, productId: l.p.id, title: l.p.title, options: l.v.options, image: imageUrl(l.mediaId), price: money(l.v.priceMinor, cur), qty: l.qty, state: l.state, available: l.state === "short" ? l.left : null })),
         rates: to ? ratesFor(c.rates, to).map((r) => ({ id: r.id, name: r.name, kind: r.kind, price: money(ratePrice(r, c.subtotal), cur), minDays: r.minDays, maxDays: r.maxDays })) : null,
+        online: await onlineFor(tx, c.store, userId),
       });
     }
     return { cart: { count: n, stores } };
@@ -148,10 +97,12 @@ export default async function orderRoutes(app: FastifyInstance) {
         if (!c || !rate || c.lines.some((l) => l.state !== "ok")) throw changed();
         const shipping = ratePrice(rate, c.subtotal), total = c.subtotal + shipping;
         if (total !== x.total) throw changed(); // تغيّر سعر: يراه الزبون ويؤكد من جديد
+        const online = x.payment === "online";
+        if (online && (total < 100 || total % 100 || !await onlineFor(tx, c.store, userId))) throw conflict("online_payment_off", undefined, { storeId: x.storeId });
         const number = newNumber();
         const [o] = await tx.insert(O).values({
           number, checkoutId: body.checkoutId, userId, storeId: x.storeId, storeName: c.store.name, currency: c.store.currency, subtotalMinor: c.subtotal, shippingMinor: shipping, totalMinor: total,
-          shipping: { name: rate.name, kind: rate.kind, minDays: rate.minDays, maxDays: rate.maxDays }, address, note: x.note || null, searchText: normalize([number, a.recipient, a.phone, a.city, a.region ?? ""].join(" ")),
+          shipping: { name: rate.name, kind: rate.kind, minDays: rate.minDays, maxDays: rate.maxDays }, address, note: x.note || null, paymentMethod: x.payment, searchText: normalize([number, a.recipient, a.phone, a.city, a.region ?? ""].join(" ")),
         }).returning({ id: O.id });
         await tx.insert(L).values(c.lines.map((l, position) => ({
           storeId: x.storeId, orderId: o.id, productId: l.p.id, variantId: l.v.id, title: l.p.title, options: l.v.options, sku: l.v.sku, mediaId: l.mediaId, priceMinor: l.v.priceMinor, qty: l.qty, stockTaken: l.v.trackStock, position,
@@ -160,7 +111,7 @@ export default async function orderRoutes(app: FastifyInstance) {
         if (take.length) await tx.insert(T.movements).values(take.map((l) => ({ storeId: x.storeId, variantId: l.v.id, delta: -l.qty, reason: "order" as const, note: number })));
         await tx.insert(T.orderEvents).values({ storeId: x.storeId, orderId: o.id, type: "placed", by: "customer", actorId: userId });
         await tx.delete(K).where(and(eq(K.userId, userId), eq(K.storeId, x.storeId)));
-        await notifyTeam(s, { id: o.id, number, storeId: x.storeId }, "order_new");
+        if (!online) await notifyTeam(s, { id: o.id, number, storeId: x.storeId }, "order_new"); // الإلكتروني يُبلَّغ به البائع بعد الدفع
         out.push({ id: o.id, number, storeName: c.store.name });
       }
       return { orders: out };
@@ -184,9 +135,10 @@ export default async function orderRoutes(app: FastifyInstance) {
   });
   route(app, E.cancelOrder, async ({ userId, params }) => act(userId, params.id, async (s, o) => {
     if (o.status === "cancelled") return;
-    if (!customerCanCancel(o.status)) throw conflict("order_status_changed");
+    if (!customerCanCancel(o.status) || (await s.tx.select({ id: T.parcels.orderId }).from(T.parcels).where(eq(T.parcels.orderId, o.id))).length) throw conflict("order_status_changed"); // أو سُلّم لشركة التوصيل
     await move(s, o, "cancelled", "customer");
-    await notifyTeam(s, o, "order_cancelled");
+    if (o.paymentMethod === "online" && o.paymentStatus === "unpaid") s.after.push(() => void closePayment(o.storeId, o.id, app.log).catch(() => {}));
+    else await notifyTeam(s, o, "order_cancelled");
   }));
   route(app, E.receiveOrder, async ({ userId, params }) => act(userId, params.id, async (s, o) => {
     if (o.status === "delivered") return;
@@ -245,13 +197,13 @@ export default async function orderRoutes(app: FastifyInstance) {
   route(app, E.merchantOrders, async ({ userId, params, query: q }) => withStore(userId, params.storeId, "orders.read", async ({ tx, store }) => {
     const mine = eq(O.storeId, store.id);
     const rows = await tx.select().from(O).where(and(mine, q.status ? eq(O.status, q.status) : undefined, matches(O.searchText, q.q), before(q.cursor, O.createdAt, O.id))).orderBy(desc(O.createdAt), desc(O.id)).limit(q.limit + 1);
-    const [{ n }] = await tx.select({ n: count() }).from(O).where(and(mine, eq(O.status, "placed")));
+    const [{ n }] = await tx.select({ n: count() }).from(O).where(and(mine, eq(O.status, "placed"), sql`NOT (${O.paymentMethod} = 'online' AND ${O.paymentStatus} = 'unpaid')`));
     const heads = await orderHeads(tx, rows);
     return { ...paged(rows, q.limit, heads.map((h, i) => ({ ...h, recipient: addressOf(rows[i])?.recipient ?? null, city: addressOf(rows[i])?.city ?? null }))), waiting: n };
   }));
   route(app, E.merchantOrder, async ({ userId, params }) => withStore(userId, params.storeId, "orders.read", async ({ tx, store }) => {
     if (!(await tx.select({ id: O.id }).from(O).where(and(eq(O.id, params.orderId), eq(O.storeId, store.id)))).length) throw notFound("order_not_found");
-    return { order: await fullOrder(tx, params.orderId) };
+    return { order: await fullOrder(tx, params.orderId, true) };
   }));
   const tell = (s: StoreScope, o: OrderRow, status: string, note?: string) => notifyStoreUser(s, { userId: o.userId, storeId: s.store.id, type: "order_update", data: { orderId: o.id, number: o.number, storeName: o.storeName, status, ...(note ? { reason: note } : {}) } });
   route(app, E.moveOrder, async ({ userId, params, body }) => {
@@ -259,22 +211,22 @@ export default async function orderRoutes(app: FastifyInstance) {
     await assertClean(body.note, body.tracking?.carrier);
     return withStore(userId, params.storeId, "orders.write", async (s) => {
       const o = await lockOrder(s.tx, params.orderId, s.store.id);
-      if (!ORDER_NEXT[o.status].includes(body.status)) throw conflict("order_status_changed", undefined, { status: o.status });
+      if (!nextSteps(o).includes(body.status)) throw conflict("order_status_changed", undefined, { status: o.status });
       await move(s, o, body.status, "seller", { note: body.note, tracking: body.status === "shipped" ? body.tracking : undefined, restock: body.restock });
       await log(s, s.store.id, `order.${body.status}`, o.id, { number: o.number });
       await tell(s, o, body.status, body.note);
-      return { order: await fullOrder(s.tx, o.id) };
+      if (body.status === "cancelled" && o.paymentMethod === "online" && o.paymentStatus === "unpaid") s.after.push(() => void closePayment(o.storeId, o.id, app.log).catch(() => {}));
+      return { order: await fullOrder(s.tx, o.id, true) };
     });
   });
   route(app, E.recordPayment, async ({ userId, params, body }) => withStore(userId, params.storeId, "orders.write", async (s) => {
     const o = await lockOrder(s.tx, params.orderId, s.store.id);
-    const ok = body.status === "paid" ? o.status === "delivered" && o.paymentStatus === "unpaid" : o.status === "returned" && o.paymentStatus === "paid";
-    if (!ok) throw conflict("order_status_changed", undefined, { status: o.status });
+    if (moneyStep(o) !== body.status) throw conflict("order_status_changed", undefined, { status: o.status });
     await s.tx.update(O).set({ paymentStatus: body.status, updatedAt: new Date() }).where(eq(O.id, o.id));
     await s.tx.insert(T.orderEvents).values({ storeId: s.store.id, orderId: o.id, type: body.status, by: "seller", actorId: userId });
     await log(s, s.store.id, `order.${body.status}`, o.id, { number: o.number });
     await tell(s, o, body.status);
-    return { order: await fullOrder(s.tx, o.id) };
+    return { order: await fullOrder(s.tx, o.id, true) };
   }));
   // يُسمح به والمتجر موقوف: هذا غرضه. للمالك والمدير فقط
   route(app, E.appeal, async ({ userId, params, body }) => withStore(userId, params.storeId, "store.read", async (s) => {

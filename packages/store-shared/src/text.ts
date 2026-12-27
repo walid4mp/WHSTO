@@ -1,4 +1,4 @@
-import { currencyExponent, StoreApiError, type endpoints, type Order, type Result } from "@whsto/store-api";
+import { awaitsPayment, currencyExponent, StoreApiError, type endpoints, type Order, type Result } from "@whsto/store-api";
 import { STRINGS, type Key } from "./strings";
 
 export const LANGS = { ar: "العربية", en: "English", fr: "Français" } as const;
@@ -11,7 +11,7 @@ export const translate = (lang: Lang, k: Key, v?: Vars) => {
 };
 export const hasKey = (k: string): k is Key => Object.hasOwn(STRINGS, k);
 /** رسالة خطأ من رمز الخادم، أو رمز نصي من فحص محلي */
-export const errorText = (lang: Lang, e: unknown) => { const k = `err.${e instanceof StoreApiError ? e.code : typeof e === "string" ? e : "generic"}`; return translate(lang, hasKey(k) ? k : "err.generic"); };
+export const errorText = (lang: Lang, e: unknown) => { const k = `err.${e instanceof StoreApiError ? e.code : typeof e === "string" ? e : "generic"}`; const why = (e instanceof StoreApiError ? (e.details as { message?: unknown } | undefined)?.message : null), s = translate(lang, hasKey(k) ? k : "err.generic"); return typeof why === "string" && why ? `${s} (\u2068${why}\u2069)` : s; };
 export const isGone = (e: unknown) => e instanceof StoreApiError && (e.status === 404 || e.status === 400);
 
 export type Text = { ar?: string; en?: string; fr?: string };
@@ -58,6 +58,11 @@ export const noticeLink = (n: N) => {
 };
 export const orderTone = (s: Order["status"]) => (s === "delivered" ? "good" : s === "cancelled" || s === "returned" ? "bad" : "plain") as "good" | "bad" | "plain";
 
+/** سطر الدفع في الطلب، بالمال الذي وصل فعلاً */
+export const payText = (t: Tr, o: Order) => o.paymentMethod === "cod" || o.paymentStatus === "refunded" ? t(`order.pay.${o.paymentStatus}`) : o.paymentStatus === "paid" ? t(o.testPayment ? "pay.test_paid" : "pay.online_paid") : t(awaitsPayment(o) ? "pay.awaiting" : "pay.never");
+export const eventText = (t: Tr, e: Order["events"][number]) => e.by === "system" && e.type === "paid" ? t("pay.event") : e.by === "system" && e.type === "cancelled" ? t("pay.auto_cancelled") : t(`order.event.${e.type}`);
+/** أسماء المزودين كما هي في كل لغة */
+export const PROVIDER_NAMES = { chargily: "Chargily Pay", yalidine: "Yalidine", zrexpress: "ZR Express" } as const;
 /** يقبل الرقم كما يكتبه الجزائريون (0555...) ويحوّله إلى الصيغة الدولية */
 export const phoneOf = (country: string, s: string) => {
   const p = s.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)).replace(/[\s().-]/g, "").replace(/^00/, "+");
@@ -75,5 +80,5 @@ export function kmBetween(a: { lat: number; lng: number }, b: { lat: number; lng
 /** مكان الزبون المحفوظ على جهازه، بالاسم كي يُعرض فوراً */
 export type Place = { commune: number; wilaya: number; ar: string; fr: string; lat: number; lng: number };
 export const placeLabel = (p: { ar: string; fr: string }, lang: string) => (lang === "ar" ? p.ar : p.fr);
-/** شركات توصيل معروفة في الجزائر، اقتراحاً لاسم الشركة في رقم التتبع. لا ربط آلياً مع أي منها */
+/** شركات توصيل معروفة في الجزائر، اقتراحاً لاسم الشركة عند كتابة رقم التتبع يدوياً */
 export const CARRIERS = ["Yalidine", "ZR Express", "Maystro Delivery", "EMS Champion Post", "Algérie Poste", "Ecotrack", "Noest Express", "Guepex"];

@@ -7,7 +7,7 @@ import { adminAudit } from "../../lib/audit.js";
 import { log, notifyStoreUser, withPlatform, type Scope } from "../context.js";
 import { adminStore, before, getSettings, matches, merchantProducts, paged, pgCode, route } from "../lib.js";
 import * as T from "../schema.js";
-import { orderHeads } from "./orders.js";
+import { orderHeads } from "../orders.js";
 
 const S = T.stores, C = T.categories;
 
