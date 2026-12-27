@@ -108,6 +108,9 @@ export const users = pgTable("users", {
   isPrivate: boolean("is_private").notNull().default(false),
   isVip: boolean("is_vip").notNull().default(false),
   vipUntil: ts("vip_until"),
+  // باقة الاشتراك الفعّالة (نسخة مختصرة من user_subscriptions لعرض الشارة بلا ربط إضافي)؛ تنظّفها مهمة الاشتراكات
+  planKey: varchar("plan_key", { length: 32 }),
+  planUntil: ts("plan_until"),
   emailVerifiedAt: ts("email_verified_at"),
   phoneVerifiedAt: ts("phone_verified_at"),
   totpSecretEnc: text("totp_secret_enc"),
@@ -2016,3 +2019,98 @@ export const quizReports = pgTable("quiz_reports", {
   resolvedAt: timestamp("resolved_at", { withTimezone: true }),
   createdAt: createdAt(),
 }, (t) => [uniqueIndex("quizrep_user_q_uq").on(t.questionId, t.userId), index("quizrep_status_idx").on(t.status, t.createdAt)]);
+
+// ───────────────────────── باقات الاشتراك (منفصلة عن التوثيق) ─────────────────────────
+/** مزايا الباقة: مفاتيح مزايا التوثيق نفسها (تُطبَّق في المكان نفسه) + مزايا خاصة بالاشتراك */
+export type PlanBenefits = VerificationBenefits & {
+  badge?: boolean; // شارة الاشتراك بجوار الاسم (منفصلة عن شارة التوثيق)
+  advancedAnalytics?: boolean; // لوحة إحصائيات متقدمة للحساب (30/90 يوماً)
+  custom?: I18nText[]; // مزايا وصفية إضافية يحددها المدير (تُعرض فقط)
+};
+/** حدود الاستخدام: كل قيمة لها سقف على الخادم مهما كتب المدير */
+export type PlanLimits = { storyDurationSec?: number; storyStickers?: number };
+export const subscriptionPlans = pgTable("subscription_plans", {
+  key: varchar("key", { length: 32 }).primaryKey(),
+  name: jsonb("name").$type<I18nText>().notNull().default({}),
+  description: jsonb("description").$type<I18nText>().notNull().default({}),
+  color: varchar("color", { length: 9 }).notNull().default("#7C3AED"),
+  icon: varchar("icon", { length: 16 }).notNull().default("star"),
+  // سعر المدة بالعملات؛ فارغ = غير قابلة للشراء (مثل Free أو باقة تمنحها الإدارة فقط)
+  priceCoins: integer("price_coins"),
+  periodDays: integer("period_days").notNull().default(30),
+  benefits: jsonb("benefits").$type<PlanBenefits>().notNull().default({}),
+  limits: jsonb("limits").$type<PlanLimits>().notNull().default({}),
+  // auto = يتجدد تلقائياً من الرصيد ما لم يلغِ المشترك؛ manual = ينتهي في آخر المدة ويجدده المشترك بنفسه
+  renewal: varchar("renewal", { length: 8 }).notNull().default("auto"),
+  graceDays: integer("grace_days").notNull().default(3),
+  notifyDaysBefore: integer("notify_days_before").notNull().default(3),
+  // معرّف منتج Google Play للاشتراك المباشر (لاحقاً؛ لا يُفعَّل دون تحقق الخادم)
+  googleProductId: varchar("google_product_id", { length: 100 }),
+  active: boolean("active").notNull().default(false),
+  sortOrder: integer("sort_order").notNull().default(0),
+  createdAt: createdAt(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+}, (t) => [check("plan_price_ck", sql`${t.priceCoins} IS NULL OR ${t.priceCoins} > 0`), check("plan_period_ck", sql`${t.periodDays} BETWEEN 1 AND 366`),
+  check("plan_renewal_ck", sql`${t.renewal} IN ('auto', 'manual')`), check("plan_grace_ck", sql`${t.graceDays} BETWEEN 0 AND 30`)]);
+
+/** اشتراك حساب في باقة. حالة واحدة فعّالة (active/grace) لكل حساب يفرضها فهرس جزئي فريد */
+export const userSubscriptions = pgTable("user_subscriptions", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  planKey: varchar("plan_key", { length: 32 }).notNull().references(() => subscriptionPlans.key),
+  provider: varchar("provider", { length: 16 }).notNull().default("coins"), // coins|admin|google_play
+  providerRef: varchar("provider_ref", { length: 255 }),
+  status: varchar("status", { length: 12 }).notNull().default("active"), // active|grace|expired|canceled
+  autoRenew: boolean("auto_renew").notNull().default(true),
+  startedAt: ts("started_at").notNull().defaultNow(),
+  currentPeriodEnd: ts("current_period_end").notNull(),
+  lastChargeCoins: integer("last_charge_coins").notNull().default(0),
+  notifiedAt: ts("notified_at"),
+  endedAt: ts("ended_at"),
+  createdAt: createdAt(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex("usub_live_uq").on(t.userId).where(sql`${t.status} IN ('active', 'grace')`),
+  index("usub_user_idx").on(t.userId, t.createdAt),
+  index("usub_due_idx").on(t.status, t.currentPeriodEnd),
+  check("usub_status_ck", sql`${t.status} IN ('active', 'grace', 'expired', 'canceled')`),
+]);
+
+/** سجل الاشتراك: كل شراء وتجديد وإلغاء وانتهاء ومنح وسحب، بلا تعديل ولا حذف */
+export const subscriptionEvents = pgTable("subscription_events", {
+  id: id(),
+  subscriptionId: uuid("subscription_id").references(() => userSubscriptions.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  planKey: varchar("plan_key", { length: 32 }).notNull(),
+  action: varchar("action", { length: 20 }).notNull(), // purchase|renew|change|cancel_renewal|resume|renew_failed|grace|expire|admin_grant|admin_extend|admin_revoke|refund|restore
+  coins: integer("coins").notNull().default(0),
+  walletTxId: uuid("wallet_tx_id").references(() => walletTransactions.id, { onDelete: "set null" }),
+  periodEnd: ts("period_end"),
+  actorId: uuid("actor_id").references(() => users.id, { onDelete: "set null" }),
+  reason: text("reason"),
+  createdAt: createdAt(),
+}, (t) => [index("subev_user_idx").on(t.userId, t.createdAt), index("subev_sub_idx").on(t.subscriptionId, t.createdAt)]);
+
+/** اعتراض المستخدم على عملية مالية (شحن أو حركة محفظة)؛ تسويته من الإدارة مسجّلة */
+export const walletDisputes = pgTable("wallet_disputes", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  paymentId: uuid("payment_id").references(() => payments.id, { onDelete: "set null" }),
+  walletTxId: uuid("wallet_tx_id").references(() => walletTransactions.id, { onDelete: "set null" }),
+  reason: varchar("reason", { length: 24 }).notNull(), // not_received|wrong_amount|unauthorized|duplicate|gift_issue|subscription_issue|other
+  details: varchar("details", { length: 2000 }).notNull(),
+  status: varchar("status", { length: 12 }).notNull().default("open"), // open|reviewing|resolved|rejected
+  resolution: varchar("resolution", { length: 2000 }),
+  adjustCoins: integer("adjust_coins"),
+  adjustTxId: uuid("adjust_tx_id").references(() => walletTransactions.id, { onDelete: "set null" }),
+  resolvedBy: uuid("resolved_by").references(() => users.id, { onDelete: "set null" }),
+  resolvedAt: ts("resolved_at"),
+  createdAt: createdAt(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+}, (t) => [
+  index("wdisp_user_idx").on(t.userId, t.createdAt), index("wdisp_status_idx").on(t.status, t.createdAt),
+  uniqueIndex("wdisp_open_pay_uq").on(t.paymentId).where(sql`${t.status} IN ('open', 'reviewing') AND ${t.paymentId} IS NOT NULL`),
+  uniqueIndex("wdisp_open_tx_uq").on(t.walletTxId).where(sql`${t.status} IN ('open', 'reviewing') AND ${t.walletTxId} IS NOT NULL`),
+  check("wdisp_target_ck", sql`${t.paymentId} IS NOT NULL OR ${t.walletTxId} IS NOT NULL`),
+  check("wdisp_status_ck", sql`${t.status} IN ('open', 'reviewing', 'resolved', 'rejected')`),
+]);

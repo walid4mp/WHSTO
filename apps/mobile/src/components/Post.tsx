@@ -17,6 +17,7 @@ import { Appear, Burst, DoubleTapLike, Pop, Pressy } from "./motion";
 import { haptic } from "../lib/motion";
 import { registerPlayer, useFeedPlay, usePlaybackHeld, usePostSlot, useVideoMuted } from "../lib/playback";
 import { hasSavableMedia, isPureRepost, usePostMenu } from "./PostMenu";
+import { PlanBadge } from "./PlanBadge";
 
 export type Post = Record<string, any>;
 type MediaItem = { id: string; kind: string; status: string; urls: Record<string, string>; width?: number | null; height?: number | null; alt?: string | null };
@@ -370,6 +371,7 @@ function PostBody({ post: initial, onRemoved, onAuthorHidden, showPinned, onRepo
           <Row gap={0.5}>
             <Txt variant="bold" numberOfLines={1} style={{ flexShrink: 1 }}>{a.displayName ?? post.advertiser}</Txt>
             <Verified type={a.verifiedType} />
+            <PlanBadge plan={a.planKey} />
             {post.featured && !sp && (
               <View style={{ flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 6, paddingVertical: 1, borderRadius: R.pill, borderWidth: 1, borderColor: C.gold }}>
                 <Icon name="star" size={11} color={C.gold} fill /><Text style={{ color: C.gold, fontSize: 11, fontFamily: FONT.semibold }}>{t("postMenu.featured")}</Text>

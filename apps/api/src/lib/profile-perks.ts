@@ -63,7 +63,16 @@ export async function perkSummary(userId: string) {
     activePerks(userId),
   ]);
   const live = u?.t && (!u.until || u.until > new Date()) ? u.t : null;
-  return summarize(rows, await benefitsOf(live), live ? u!.until : null);
+  const vb = await benefitsOf(live);
+  // مزايا باقة الاشتراك الفعّالة تُدمج مع مزايا التوثيق (الأوسع يغلب، والانتهاء الأبعد)
+  const { planBenefitsOf } = await import("./plans.js");
+  const pb = await planBenefitsOf(userId);
+  if (!pb) return summarize(rows, vb, live ? u!.until : null);
+  const merged = { ...(vb ?? {}), animatedAvatar: !!vb?.animatedAvatar || !!pb.benefits.animatedAvatar,
+    backgroundKinds: [...new Set([...(vb?.backgroundKinds ?? []), ...(pb.benefits.backgroundKinds ?? [])])] };
+  const vUntil = live ? u!.until : null;
+  const until = live && vUntil === null ? null : vUntil && vUntil > pb.until ? vUntil : pb.until;
+  return summarize(rows, merged, until);
 }
 
 /** ما يُعرض فعلاً: ما لم تعد صلاحيته فعّالة لا يُعرض حتى قبل أن تنظّفه المهمة الدورية */

@@ -1,3 +1,4 @@
+import { limitsFor } from "../lib/plans.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { overlaySchema, stickerSchema, strokeSchema } from "../lib/editor.js";
@@ -46,9 +47,9 @@ export default async function storyRoutes(app: FastifyInstance) {
       type: z.enum(["image", "video", "text"]), mediaId: z.string().uuid().optional(), text: z.string().max(500).optional(),
       background: z.string().max(64).optional(), musicTitle: z.string().max(120).optional(),
       audience: audienceEnum.default("followers"),
-      customAudience: peopleList.optional(), stickers: z.array(stickerSchema).max(10).default([]), allowReplies: z.boolean().default(true),
+      customAudience: peopleList.optional(), stickers: z.array(stickerSchema).max(20).default([]), allowReplies: z.boolean().default(true),
       allowShare: z.boolean().default(true), hiddenFrom: peopleList.default([]),
-      durationSec: z.number().int().min(3).max(15).default(5),
+      durationSec: z.number().int().min(3).max(60).default(5),
       overlays: z.array(overlaySchema).max(20).default([]), drawing: z.array(strokeSchema).max(60).default([]),
       videoMuted: z.boolean().default(false), videoVolume: z.number().min(0).max(1).default(1),
       musicMediaId: z.string().uuid().optional(), musicStart: z.number().min(0).max(3600).default(0), musicVolume: z.number().min(0).max(1).default(1),
@@ -56,6 +57,10 @@ export default async function storyRoutes(app: FastifyInstance) {
       clientKey: z.string().trim().min(8).max(64).regex(/^[A-Za-z0-9_-]+$/).optional(),
     }), req.body);
     const uid = me(req).id;
+    // مدة القصة وعدد الملصقات: الحد الافتراضي 15 ثانية و10 ملصقات، وباقة الاشتراك قد ترفعهما (حتى 60 و20)
+    const lim = await limitsFor(uid);
+    if (b.durationSec > lim.storyDurationSec) throw badRequest("story_duration_limit", undefined, { max: lim.storyDurationSec });
+    if (b.stickers.length > lim.storyStickers) throw badRequest("story_sticker_limit", undefined, { max: lim.storyStickers });
     // إعادة إرسال القصة نفسها (نقرتان أو انقطاع بعد الحفظ): نعيد القصة المحفوظة بدل نسخة ثانية
     const prior = async () => {
       if (b.clientKey) { const [d] = await db.select().from(S).where(and(eq(S.authorId, uid), eq(S.clientKey, b.clientKey))); if (d) return d; }
@@ -180,7 +185,7 @@ export default async function storyRoutes(app: FastifyInstance) {
   });
   app.post("/stories/:id/interact", { preHandler: requireVerified }, async (req) => {
     const { id } = parse(idParam, req.params);
-    const b = parse(z.object({ stickerIndex: z.number().int().min(0).max(9), value: z.string().trim().min(1).max(500) }), req.body);
+    const b = parse(z.object({ stickerIndex: z.number().int().min(0).max(19), value: z.string().trim().min(1).max(500) }), req.body);
     const s = await loadStory(id, me(req).id);
     const st = s.stickers?.[b.stickerIndex] as { type?: string; options?: string[] } | undefined;
     if (!st || (st.type !== "poll" && st.type !== "question")) throw badRequest("invalid_sticker");

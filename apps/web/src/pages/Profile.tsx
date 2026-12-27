@@ -19,6 +19,7 @@ import { Aurora, stagger, useParallaxFallback } from "../components/motion";
 import { AnimatedAvatar, ProfileBackground, type ProfileBg } from "../components/ProfileDecor";
 import { ProfileDecorEditor } from "../components/ProfileDecorEditor";
 import GiftPicker from "../components/Gifts";
+import { PlanBadge } from "../components/PlanBadge";
 
 type P = Record<string, any>;
 
@@ -159,7 +160,7 @@ export default function Profile() {
               </>)}
             </div>
           </div>
-          <h1 className="h2 row appear" style={{ marginTop: 12, ...stagger(2) }}>{p.displayName}{p.verifiedType && <button type="button" className="btn-reset" style={{ display: "inline-flex", background: "none", border: 0, padding: 0, cursor: "pointer" }} aria-label={t("verif.details")} data-testid="verified-open" onClick={() => setVInfo(true)}><Verified type={p.verifiedType} size={20} /></button>}{p.isVip && <span className="badge badge-purple">VIP</span>}</h1>
+          <h1 className="h2 row appear" style={{ marginTop: 12, ...stagger(2) }}>{p.displayName}{p.verifiedType && <button type="button" className="btn-reset" style={{ display: "inline-flex", background: "none", border: 0, padding: 0, cursor: "pointer" }} aria-label={t("verif.details")} data-testid="verified-open" onClick={() => setVInfo(true)}><Verified type={p.verifiedType} size={20} /></button>}<PlanBadge plan={p.plan} size={20} />{p.isVip && <span className="badge badge-purple">VIP</span>}</h1>
           <div className="muted">@{p.username} · {t("profile.level")} {p.level}{p.followsYou && <span className="badge" style={{ marginInlineStart: 8 }}>{t("common.following")}</span>}</div>
           {p.bio && <p dir="auto" style={{ whiteSpace: "pre-wrap" }}>{p.bio}</p>}
           {p.location && <div className="small muted row" data-testid="profile-location" style={{ gap: 4 }}>📍 <span dir="auto">{p.location}</span></div>}

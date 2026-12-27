@@ -48,9 +48,15 @@ export default async function economyRoutes(app: FastifyInstance) {
     };
   });
   app.get("/wallet/transactions", { preHandler: requireAuth }, async (req) => {
-    const q = parse(z.object({ type: z.string().max(24).optional(), limit: z.coerce.number().min(1).max(100).default(50), before: z.string().datetime().optional() }), req.query);
+    const q = parse(z.object({ type: z.string().max(24).optional(), category: z.enum(["recharge", "gifts", "rewards", "subscriptions", "adjustments"]).optional(),
+      limit: z.coerce.number().min(1).max(100).default(50), before: z.string().datetime().optional() }), req.query);
+    // فئات سجل المحفظة: الشحن، الهدايا، المكافآت، الاشتراكات، التعديلات والاستردادات
+    const CATS: Record<string, Array<(typeof schema.txType.enumValues)[number]>> = {
+      recharge: ["recharge", "refund"], gifts: ["gift_sent", "gift_received", "sticker_purchase"], rewards: ["reward", "promo_credit", "promotion_spend", "promotion_refund"],
+      subscriptions: ["subscription_spend", "subscription_earn"], adjustments: ["admin_adjust", "payout", "refund"],
+    };
     const rows = await db.select().from(schema.walletTransactions).where(and(eq(schema.walletTransactions.userId, me(req).id),
-      q.type ? eq(schema.walletTransactions.type, q.type as never) : undefined, q.before ? sql`${schema.walletTransactions.createdAt} < ${new Date(q.before)}` : undefined))
+      q.type ? eq(schema.walletTransactions.type, q.type as never) : undefined, q.category ? inArray(schema.walletTransactions.type, CATS[q.category]) : undefined, q.before ? sql`${schema.walletTransactions.createdAt} < ${new Date(q.before)}` : undefined))
       .orderBy(desc(schema.walletTransactions.createdAt)).limit(q.limit);
     return { items: rows.map(({ idempotencyKey, ...r }) => r) };
   });

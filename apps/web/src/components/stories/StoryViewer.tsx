@@ -91,7 +91,7 @@ export function StoryViewer({ groups: initial, start, startStory, onClose, viaTr
   // مؤقت الصور والنصوص
   useEffect(() => {
     if (!s || s.type === "video" || paused) return;
-    const total = Math.max(3, Math.min(15, s.durationSec ?? 5)) * 1000;
+    const total = Math.max(3, Math.min(60, s.durationSec ?? 5)) * 1000;
     let last = performance.now(), raf = 0;
     const tick = (now: number) => {
       elapsed.current += Math.max(0, now - last); last = Math.max(last, now);

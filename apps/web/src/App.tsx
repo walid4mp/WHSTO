@@ -20,6 +20,7 @@ const Profile = lazy(() => import("./pages/Profile"));
 const Notifications = lazy(() => import("./pages/Notifications"));
 const Messages = lazy(() => import("./pages/Messages"));
 const Wallet = lazy(() => import("./pages/Wallet"));
+const Subscriptions = lazy(() => import("./pages/Subscriptions"));
 const LiveList = lazy(() => import("./pages/Live"));
 const LiveWatch = lazy(() => import("./pages/Live").then((m) => ({ default: m.LiveWatch })));
 const RoomsList = lazy(() => import("./pages/Rooms"));
@@ -111,6 +112,7 @@ export default function App() {
                   <Route path="/messages" element={<Messages />} />
                   <Route path="/messages/:id" element={<Messages />} />
                   <Route path="/wallet" element={<Wallet />} />
+                  <Route path="/subscriptions" element={<Subscriptions />} />
                   <Route path="/live" element={<LiveList />} />
                   <Route path="/live/:id" element={<LiveWatch />} />
                   <Route path="/rooms" element={<RoomsList />} />

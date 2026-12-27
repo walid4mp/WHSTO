@@ -8,6 +8,7 @@ import { isTransientError, onReconnected } from "../lib/api";
 import { Icon } from "./Icon";
 import { useAvatarStatus, type AvatarStatus } from "../lib/avatarStatus";
 import { requestAvatarOpen } from "../lib/avatarOpen";
+import { PlanBadge } from "./PlanBadge";
 
 /**
  * الصورة الشخصية الموحّدة (WHSTOAvatar). مع userId تعرض الحالة الحقيقية من المخزن المشترك (lib/avatarStatus):
@@ -107,12 +108,12 @@ export function Verified({ type, size = 16 }: { type?: string | null; size?: num
   );
 }
 /** سطر مستخدم. link=false داخل الأزرار: الرابط داخل زر غير صالح، والضغط عليه ينقل إلى الملف بدل تنفيذ الزر */
-export function UserLine({ u, sub, size = 40, link = true }: { u: { id?: string; username: string; displayName: string; avatarUrl?: string | null; verifiedType?: string | null; online?: boolean }; sub?: ReactNode; size?: number; link?: boolean }) {
+export function UserLine({ u, sub, size = 40, link = true }: { u: { id?: string; username: string; displayName: string; avatarUrl?: string | null; verifiedType?: string | null; planKey?: string | null; online?: boolean }; sub?: ReactNode; size?: number; link?: boolean }) {
   const body = (
     <>
       <Avatar src={u.avatarUrl} name={u.displayName} size={size} online={u.online} userId={u.id} open={link} />
       <span className="grow">
-        <span className="row bold ellipsis">{u.displayName}<Verified type={u.verifiedType} /></span>
+        <span className="row bold ellipsis">{u.displayName}<Verified type={u.verifiedType} /><PlanBadge plan={u.planKey} /></span>
         <span className="muted small ellipsis" style={{ display: "block" }}>{sub ?? `@${u.username}`}</span>
       </span>
     </>

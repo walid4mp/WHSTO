@@ -20,6 +20,8 @@ const FOLLOW_TYPES = ["follow", "follow_request", "friend_request", "friend_acce
 /** وجهة الإشعار (نفس منطق تطبيق الجوال في lib/links.ts) */
 export const notifHref = (n: N) => {
   if (["gift_received", "recharge", "payout"].includes(n.type)) return "/wallet";
+  if (n.type === "plan_sub") return "/subscriptions?tab=mine";
+  if (n.type === "wallet_dispute") return "/wallet?tab=disputes";
   if (n.type === "moderation" || n.type === "moderation_appeal") return "/account-status";
   if (n.type === "report_update") return "/settings/safety";
   if (n.entityType === "relationship") return "/love";
@@ -72,6 +74,8 @@ export default function Notifications() {
   };
   const label = (n: N) => {
     if (n.type === "follow" && n.data?.accepted) return t("notifications.followAccepted");
+    if (n.type === "plan_sub" && n.data?.action) { const k = `subs.notif.${n.data.action}`; const v = t(k); if (v !== k) return v; }
+    if (n.type === "wallet_dispute" && n.data?.status) return `${t("notifications.types.wallet_dispute")}: ${t(`ledger.dstatus.${n.data.status}`)}`;
     const k = `notifications.types.${n.type}`; const v = t(k); return v === k ? t("notifications.types.other") : v;
   };
   const preview = (n: N): string | null => {

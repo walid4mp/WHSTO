@@ -35,4 +35,5 @@ import chatAi from "./chatAi.js";
 import avatars from "./avatars.js";
 import gifs from "./gifs.js";
 import quiz from "./quiz.js";
-export const modules = [auth, media, users, posts, notifications, stories, messages, love, calls, economy, live, verification, support, ai, communities, games, ads, creator, admin, site, rooms, gameRooms, matchmaking, discovery, adminIdentity, adminEmails, safety, adminModeration, adminUsers, social, locations, chatTools, chatPrivate, chatAi, avatars, gifs, quiz];
+import subscriptions from "./subscriptions.js";
+export const modules = [auth, media, users, posts, notifications, stories, messages, love, calls, economy, live, verification, support, ai, communities, games, ads, creator, admin, site, rooms, gameRooms, matchmaking, discovery, adminIdentity, adminEmails, safety, adminModeration, adminUsers, social, locations, chatTools, chatPrivate, chatAi, avatars, gifs, quiz, subscriptions];

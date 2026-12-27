@@ -74,6 +74,8 @@ export async function runJobsOnce(log?: FastifyBaseLogger, opts: { force?: boole
       await db.update(schema.verificationRequests).set({ status: "expired" }).where(and(eq(schema.verificationRequests.status, "approved"), lte(schema.verificationRequests.expiresAt, new Date())));
       return sweepExpiredVerifications();
     });
+    // 5b) باقات الاشتراك: إشعار قبل الانتهاء، تجديد تلقائي من الرصيد، فترة سماح، ثم انتهاء
+    await step("subscriptions", async () => (await import("./lib/plans.js")).sweepSubscriptions());
     // 6) رفع التعليق المؤقت وانتهاء VIP
     await step("suspensions", async () => (await db.update(schema.users).set({ status: "active", statusReason: null, suspendedUntil: null }).where(and(eq(schema.users.status, "suspended"), lte(schema.users.suspendedUntil, new Date()))).returning({ id: schema.users.id })).length);
     await step("vipExpiry", async () => (await db.update(schema.users).set({ isVip: false, vipUntil: null }).where(and(eq(schema.users.isVip, true), lte(schema.users.vipUntil, new Date()))).returning({ id: schema.users.id })).length);

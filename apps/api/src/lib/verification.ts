@@ -80,15 +80,18 @@ export async function sweepExpiredVerifications() {
   return rows.length;
 }
 
-/** شرط SQL: الحساب (عمود معرّف المستخدم) يملك ميزة توثيق مفعّلة الآن */
-export const hasBenefitSql = (userIdCol: unknown, benefit: keyof import("../db/schema.js").VerificationBenefits) => sql`EXISTS (SELECT 1 FROM users vu JOIN verification_types vt ON vt.key = vu.verified_type
-  WHERE vu.id = ${userIdCol} AND vt.active AND (vt.benefits->>${benefit})::boolean IS TRUE AND (vu.verified_until IS NULL OR vu.verified_until > now()))`;
+/** شرط SQL: الحساب (عمود معرّف المستخدم) يملك الميزة الآن من نوع توثيقه أو من باقة اشتراكه الفعّالة */
+export const hasBenefitSql = (userIdCol: unknown, benefit: keyof import("../db/schema.js").VerificationBenefits) => sql`(EXISTS (SELECT 1 FROM users vu JOIN verification_types vt ON vt.key = vu.verified_type
+  WHERE vu.id = ${userIdCol} AND vt.active AND (vt.benefits->>${benefit})::boolean IS TRUE AND (vu.verified_until IS NULL OR vu.verified_until > now()))
+  OR EXISTS (SELECT 1 FROM users pu JOIN subscription_plans sp ON sp.key = pu.plan_key
+  WHERE pu.id = ${userIdCol} AND pu.plan_until > now() AND (sp.benefits->>${benefit})::boolean IS TRUE))`;
 
-/** هل للحساب ميزة توثيق مفعّلة الآن */
+/** هل للحساب الميزة الآن: من نوع توثيقه أو من باقة اشتراكه الفعّالة */
 export async function userHasBenefit(userId: string, benefit: keyof import("../db/schema.js").VerificationBenefits) {
   const [u] = await db.select({ t: U.verifiedType, until: U.verifiedUntil }).from(U).where(eq(U.id, userId));
-  if (!u?.t || (u.until && u.until <= new Date())) return false;
-  return Boolean((await benefitsOf(u.t))?.[benefit]);
+  if (u?.t && !(u.until && u.until <= new Date()) && (await benefitsOf(u.t))?.[benefit]) return true;
+  const { userHasPlanBenefit } = await import("./plans.js");
+  return userHasPlanBenefit(userId, benefit);
 }
 
 export const PURCHASE_MONTHS = [1, 3, 12] as const;

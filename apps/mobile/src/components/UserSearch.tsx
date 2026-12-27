@@ -6,7 +6,7 @@ import { useAsync } from "../lib/useAsync";
 import { Avatar, Empty, Field, Loading, Row, Txt } from "./ui";
 import { C, S } from "../lib/theme";
 
-export type UserLite = { id: string; username: string; displayName: string; avatarUrl: string | null; verifiedType?: string | null };
+export type UserLite = { id: string; username: string; displayName: string; avatarUrl: string | null; verifiedType?: string | null; planKey?: string | null };
 
 export function UserSearch({ onPick, placeholder }: { onPick: (u: UserLite) => void; placeholder: string }) {
   const { t } = useI18n();

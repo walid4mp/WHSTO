@@ -65,7 +65,7 @@ export default function Layout() {
     ["/home", "home", t("nav.home")], ["/explore", "search", t("nav.explore")], ["/reels", "reels", t("nav.reels")],
     ["/messages", "chat", t("nav.messages"), unread.msg], ["/notifications", "bell", t("nav.notifications"), unread.notif],
     ["/saved", "bookmark", t("saved.title")], ["/communities", "users", t("nav.communities")], ["/live", "live", t("nav.live")], ["/rooms", "mic", t("nav.rooms")], ["/games", "game", t("nav.games")],
-    ["/wallet", "wallet", t("nav.wallet")], ["/love", "heart", t("nav.love")], ["/ai", "spark", t("nav.ai")],
+    ["/wallet", "wallet", t("nav.wallet")], ["/subscriptions", "crown", t("subs.title")], ["/love", "heart", t("nav.love")], ["/ai", "spark", t("nav.ai")],
     ["/creator", "chart", t("nav.creator")], ["/ads", "megaphone", t("nav.ads")], ["/settings", "settings", t("nav.settings")],
   ];
   if (user?.adminRole) links.push(["/admin", "shield", t("nav.admin")]);

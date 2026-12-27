@@ -9,7 +9,7 @@ export const NOTIF_CATEGORY: Record<string, string> = {
   perk_granted: "rewards", perk_revoked: "rewards",
   friend_suggestion: "suggestions", contact_joined: "suggestions", country_request: "account", creator_application: "account", username_change: "account",
   live_started: "live", gift_received: "gifts", competition: "competitions", reward: "rewards", verification: "verification", support_reply: "security",
-  recharge: "recharge", promotion: "promotions", campaign: "advertising", security: "security", announcement: "announcements",
+  recharge: "recharge", plan_sub: "account", wallet_dispute: "recharge", promotion: "promotions", campaign: "advertising", security: "security", announcement: "announcements",
   moderation: "security", moderation_appeal: "security", report_update: "security",
   relationship: "friends", call_missed: "messages", profile_visit: "visits", room_invite: "live", game_invite: "other",
   live_guest_invite: "live", live_invite: "live", live_battle: "live",

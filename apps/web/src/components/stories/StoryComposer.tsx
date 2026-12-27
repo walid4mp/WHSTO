@@ -17,7 +17,7 @@ type Src = { kind: "image" | "video"; url: string; file: File; duration: number 
 type Music = { file: File; url: string; title: string; start: number; volume: number; duration: number | null };
 
 const clamp = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v));
-const MAX_OVERLAYS = 20, MAX_STROKES = 60, MAX_STICKERS = 10, MAX_POINTS = 400;
+const MAX_OVERLAYS = 20, MAX_STROKES = 60, MAX_POINTS = 400;
 const audioOk = (f: File) => f.type.startsWith("audio/") || /\.(mp3|m4a|aac|ogg|oga|wav)$/i.test(f.name);
 
 function audioDuration(url: string): Promise<number | null> {
@@ -49,6 +49,10 @@ export function StoryComposer({ onClose, onPublished, initialFile }: { onClose: 
   const [videoVolume, setVideoVolume] = useState(1);
   const [trim, setTrim] = useState<[number, number] | null>(null);
   const [durationSec, setDurationSec] = useState(5);
+  // حدود القصة حسب باقة الاشتراك (الخادم يتحقق منها أيضاً): المجاني 15 ثانية و10 ملصقات
+  const [lim, setLim] = useState({ storyDurationSec: 15, storyStickers: 10 });
+  useEffect(() => { let on = true; api<{ limits: typeof lim }>("/me/subscription").then((r) => { if (on) setLim(r.limits); }).catch(() => {}); return () => { on = false; }; }, []);
+  const MAX_STICKERS = lim.storyStickers;
   const [privacy, setPrivacy] = useState<Privacy>({ audience: "followers", customAudience: [], hiddenFrom: [], allowReplies: true, allowShare: true });
   const [tool, setTool] = useState<Tool>(null);
   const [step, setStep] = useState<"edit" | "publish">("edit");
@@ -323,7 +327,7 @@ export function StoryComposer({ onClose, onPublished, initialFile }: { onClose: 
             <button className="btn btn-primary btn-block" disabled={!hasContent} onClick={() => { setSel(null); setTool(null); setStep("publish"); }} data-testid="composer-next"><Icon name="eye" size={18} />{t("stories.preview")}</button>
           </>) : (<>
             <div className="composer-box">
-              {type !== "video" && <label className="range-row"><span>{t("stories.duration")} · {t("stories.seconds", { n: durationSec })}</span><input type="range" min={3} max={15} step={1} value={durationSec} onChange={(e) => setDurationSec(Number(e.target.value))} data-testid="story-duration" /></label>}
+              {type !== "video" && <label className="range-row"><span>{t("stories.duration")} · {t("stories.seconds", { n: durationSec })}</span><input type="range" min={3} max={lim.storyDurationSec} step={1} value={durationSec} onChange={(e) => setDurationSec(Number(e.target.value))} data-testid="story-duration" /></label>}
               <PrivacyFields value={privacy} onChange={setPrivacy} />
             </div>
             <button className="btn btn-primary btn-block" disabled={busy || !mediaReady || !musicReady || !privacyOk} onClick={publish} data-testid="story-publish">
