@@ -15,7 +15,7 @@ export default function Account() {
   return <div className="wrap narrow">
     <div className="bar"><h1>{t("account.title")}</h1><button className="btn" onClick={signOut}>{t("nav.logout")}</button></div>
     <p>{me!.displayName} <span className="dim" dir="ltr">@{me!.username}</span></p>
-    <p><Link className="btn" to="/orders">{t("order.mine")}</Link></p>
+    <div className="acts"><Link className="btn" to="/orders"><Icon name="box" />{t("order.mine")}</Link><Link className="btn" to="/favorites"><Icon name="heart" />{t("fav.title")}</Link></div>
     <h2>{t("account.prefs")}</h2>
     <Load of={prefs}>{(d) => <Prefs init={d.shopper} />}</Load>
     <div className="bar"><h2>{t("account.addresses")}</h2><button className="btn" onClick={() => setEdit("new")}><Icon name="plus" />{t("account.add_address")}</button></div>

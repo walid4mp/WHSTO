@@ -30,7 +30,7 @@ export async function fullOrder(tx: Tx, id: string, seller = false): Promise<Ord
   const [k] = seller ? await tx.select().from(T.parcels).where(eq(T.parcels.orderId, id)) : [];
   return {
     guest: o.userId === null, testPayment: last?.live === false, parcel: k ? { provider: k.provider, status: k.status, label: k.label, state: k.state, checkedAt: k.checkedAt.toISOString() } : null,
-    ...(await orderHeads(tx, [o]))[0], subtotal: money(o.subtotalMinor, o.currency), shippingPrice: money(o.shippingMinor, o.currency), shipping: { ...o.shipping, kind: o.shipping.kind ?? "home" }, address: addressOf(o), note: o.note, tracking: o.tracking,
+    ...(await orderHeads(tx, [o]))[0], subtotal: money(o.subtotalMinor, o.currency), discount: money(o.discountMinor, o.currency), coupon: o.couponCode, shippingPrice: money(o.shippingMinor, o.currency), shipping: { ...o.shipping, kind: o.shipping.kind ?? "home" }, address: addressOf(o), note: o.note, tracking: o.tracking,
     events: events.map((e) => ({ id: e.id, type: e.type, by: e.by, note: e.note, createdAt: e.createdAt.toISOString() })),
   };
 }
@@ -62,6 +62,8 @@ export async function move(s: Scope, o: OrderRow, to: OrderStatus, by: "customer
   if (n) await s.tx.update(T.products).set({ sold: sql`greatest(0, ${T.products.sold} + ${n} * (SELECT sum(i.qty)::int FROM store.order_items i WHERE i.order_id = ${o.id} AND i.product_id = "products"."id"))` })
     .where(inArray(T.products.id, s.tx.select({ id: L.productId }).from(L).where(eq(L.orderId, o.id))));
   if (to === "cancelled") await restock(s, o, "cancel");
+  // طلب لم يتم لا يستهلك القسيمة
+  if (to === "cancelled" && o.couponId) await s.tx.update(T.coupons).set({ used: sql`greatest(0, ${T.coupons.used} - 1)` }).where(eq(T.coupons.id, o.couponId));
   if (to === "returned" && x.restock) await restock(s, o, "return");
 }
 /** من يتابع الطلبات في المتجر */

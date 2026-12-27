@@ -19,6 +19,7 @@
     "@whsto/store-api": "workspace:*",
     "@whsto/store-shared": "workspace:*",
     "expo": "~58.1.1",
+    "expo-clipboard": "~58.0.4",
     "expo-constants": "~58.0.16",
     "expo-crypto": "~58.0.9",
     "expo-dev-client": "~58.0.22",

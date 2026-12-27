@@ -14,6 +14,7 @@ const Login = lazy(() => import("./pages/Auth").then((m) => ({ default: m.Login 
 const Register = lazy(() => import("./pages/Auth").then((m) => ({ default: m.Register })));
 const Verify = lazy(() => import("./pages/Auth").then((m) => ({ default: m.Verify })));
 const Account = lazy(() => import("./pages/Account"));
+const Favorites = lazy(() => import("./pages/Favorites"));
 const Notifications = lazy(() => import("./pages/Notifications"));
 const Chats = lazy(() => import("./pages/Chats"));
 const Cart = lazy(() => import("./pages/Cart"));
@@ -89,6 +90,7 @@ export default function App() {
     <Route path="login" element={<Login />} /><Route path="register" element={<Register />} />
     <Route path="verify" element={<Private><Verify /></Private>} />
     <Route path="account" element={<Private><Account /></Private>} />
+    <Route path="favorites" element={<Private><Favorites /></Private>} />
     <Route path="cart" element={<Public><Cart /></Public>} />
     <Route path="checkout" element={<Public><Checkout /></Public>} />
     <Route path="orders" element={<Public><Orders /></Public>} />

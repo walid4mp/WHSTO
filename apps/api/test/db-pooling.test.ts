@@ -47,6 +47,7 @@ describe("الاتصال بالقاعدة", () => {
   });
 
   it("الترحيلات المتزامنة آمنة، والفحص لا يكشف المضيف أو الأسرار", async () => {
+    await pool.query("DROP SCHEMA IF EXISTS store CASCADE; DROP TABLE IF EXISTS public.__store_migrations"); // ما تركته اختبارات المتجر في القاعدة نفسها
     await Promise.all([runMigrations(), runMigrations()]);
     const h = await dbHealth();
     expect(h).toMatchObject({ ok: true, migrations: 37, tables: 141 });

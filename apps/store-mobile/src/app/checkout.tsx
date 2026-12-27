@@ -1,8 +1,9 @@
+import { CouponBox } from "../components/coupons";
 import { randomUUID } from "expo-crypto";
 import { router, useLocalSearchParams } from "expo-router";
 import { useState, type ReactNode } from "react";
 import { Linking, Pressable, View } from "react-native";
-import { endpoints as E, formatMoney, StoreApiError, type GuestContact, type PaymentMethod } from "@whsto/store-api";
+import { discountOf, endpoints as E, formatMoney, StoreApiError, type CouponTerms, type GuestContact, type PaymentMethod } from "@whsto/store-api";
 import { days, join, options, phoneOf, pick, type Contact } from "@whsto/store-shared";
 import { communeLabel } from "@whsto/store-shared/place";
 import { CommunePick } from "../components/places";
@@ -43,28 +44,33 @@ function Choice({ on, title, sub, end, press }: { on: boolean; title: string; su
 type To = { country: string; commune: number | null; city: string };
 /** المتاجر وتوصيلها والدفع. addressId لصاحب الحساب، وcontact لمن يشتري بلا حساب */
 function Steps({ to, ok, head, addressId, contact }: { to: To; /** اكتمل العنوان */ ok: boolean; head: ReactNode; addressId?: string; contact?: GuestContact }) {
-  const { t, lang } = useT(), toast = useToast(), cart = useCart(), { store: only } = useLocalSearchParams<{ store?: string }>(), [rate, setRate] = useState<Record<string, string>>({}), [note, setNote] = useState<Record<string, string>>({}), [how, setHow] = useState<Record<string, PaymentMethod>>({});
+  const { t, lang } = useT(), toast = useToast(), cart = useCart(), { store: only } = useLocalSearchParams<{ store?: string }>(), [rate, setRate] = useState<Record<string, string>>({}), [note, setNote] = useState<Record<string, string>>({}), [how, setHow] = useState<Record<string, PaymentMethod>>({}), [coupons, setCoupons] = useState<Record<string, CouponTerms | undefined>>({});
   const [checkoutId] = useState(() => randomUUID()), known = to.country !== "DZ" || !!to.commune; // لكل شراء: إعادة المحاولة بعد انقطاع لا تكرر الطلب
   const l = useLoad(`${to.country}${to.commune}`, () => cart.load(known ? { country: to.country, commune: to.commune ?? undefined } : {}), true);
-  const stores = l.data?.cart.stores.filter((s) => !only || s.store.id === only).map((s) => { const r = s.rates?.find((x) => x.id === rate[s.store.id]) ?? s.rates?.find((x) => x.kind !== "pickup") ?? s.rates?.[0]; return { ...s, rate: r, pay: s.online ? how[s.store.id] ?? "cod" as const : "cod" as const, ok: !!r && s.items.every((i) => i.state === "ok") }; }) ?? [], ready = stores.filter((s) => s.ok), sums = new Map<string, number>();
-  for (const s of ready) sums.set(s.subtotal.currency, (sums.get(s.subtotal.currency) ?? 0) + s.subtotal.amount + s.rate!.price.amount);
+  const stores = l.data?.cart.stores.filter((s) => !only || s.store.id === only).map((s) => { const r = s.rates?.find((x) => x.id === rate[s.store.id]) ?? s.rates?.find((x) => x.kind !== "pickup") ?? s.rates?.[0]; const c = coupons[s.store.id], off = c ? discountOf(c, s.subtotal.amount, s.subtotal.currency) : 0; return { ...s, rate: r, off, total: s.subtotal.amount - off + (r?.price.amount ?? 0), pay: s.online ? how[s.store.id] ?? "cod" as const : "cod" as const, ok: !!r && s.items.every((i) => i.state === "ok") }; }) ?? [], ready = stores.filter((s) => s.ok), sums = new Map<string, number>();
+  for (const s of ready) sums.set(s.subtotal.currency, (sums.get(s.subtotal.currency) ?? 0) + s.total);
   const go = useAction(async () => {
     try {
       if (contact) {
         // المفتاح يُحفظ قبل الإرسال: لو انقطع الاتصال بعد وصول الطلب يبقى الطلب ظاهراً لصاحبه
         await cart.keepKey(checkoutId);
-        const r = await store.call(E.guestCheckout, { body: { key: checkoutId, contact, items: ready.flatMap((s) => s.items.map((i) => ({ variantId: i.variantId, qty: i.qty }))), stores: ready.map((s) => ({ storeId: s.store.id, rateId: s.rate!.id, total: s.subtotal.amount + s.rate!.price.amount, note: note[s.store.id]?.trim() || undefined })) } }).catch((e: unknown) => { if (e instanceof StoreApiError && e.status >= 400 && e.status < 500) cart.dropKey(checkoutId); throw e; });
+        const r = await store.call(E.guestCheckout, { body: { key: checkoutId, contact, items: ready.flatMap((s) => s.items.map((i) => ({ variantId: i.variantId, qty: i.qty }))), stores: ready.map((s) => ({ storeId: s.store.id, rateId: s.rate!.id, total: s.total, note: note[s.store.id]?.trim() || undefined, coupon: s.off ? coupons[s.store.id]!.code : undefined })) } }).catch((e: unknown) => { if (e instanceof StoreApiError && e.status >= 400 && e.status < 500) cart.dropKey(checkoutId); throw e; });
         for (const s of ready) for (const i of s.items) await cart.put(i.variantId, 0);
         toast(t(r.orders.length > 1 ? "checkout.done_many" : "checkout.done")); router.dismissTo("/orders"); if (r.orders.length === 1) router.push(`/orders/${r.orders[0].id}`);
         return;
       }
-      const r = await store.call(E.checkout, { body: { checkoutId, addressId: addressId!, stores: ready.map((s) => ({ storeId: s.store.id, rateId: s.rate!.id, total: s.subtotal.amount + s.rate!.price.amount, note: note[s.store.id]?.trim() || undefined, payment: s.pay })) } }), cards = ready.filter((s) => s.pay === "online").length;
+      const r = await store.call(E.checkout, { body: { checkoutId, addressId: addressId!, stores: ready.map((s) => ({ storeId: s.store.id, rateId: s.rate!.id, total: s.total, note: note[s.store.id]?.trim() || undefined, coupon: s.off ? coupons[s.store.id]!.code : undefined, payment: s.pay })) } }), cards = ready.filter((s) => s.pay === "online").length;
       void cart.load().catch(() => {});
       // الطلب محفوظ: إن تعذّر فتح صفحة الدفع يجد الزبون زر الدفع في صفحة طلبه
       if (cards && r.orders.length === 1) { const url = await store.call(E.payOrder, { params: { id: r.orders[0].id }, body: { locale: lang } }).then((x) => x.url, () => null); if (url) void Linking.openURL(url).catch(() => {}); }
       else toast(t(cards ? "pay.many" : r.orders.length > 1 ? "checkout.done_many" : "checkout.done"));
       router.dismissTo("/orders"); if (r.orders.length === 1) router.push(`/orders/${r.orders[0].id}`);
-    } catch (e) { if (e instanceof StoreApiError && e.code === "cart_changed") await l.reload(); throw e; } // يعرض الأسعار الجديدة ليؤكدها
+    } catch (e) {
+      if (e instanceof StoreApiError && e.code === "cart_changed") await l.reload();
+      // قسيمة رفضها الخادم تُزال كي يرى الزبون المجموع الحقيقي قبل أن يؤكد
+      if (e instanceof StoreApiError && e.code.startsWith("coupon_")) { const at = (e.details as { storeId?: string } | undefined)?.storeId; setCoupons((p) => (at ? { ...p, [at]: undefined } : {})); }
+      throw e;
+    } // يعرض الأسعار الجديدة ليؤكدها
   });
   return <Screen page title={t("checkout.title")} of={l} foot={!!stores.length && <><ErrorNote error={go.error} />{!!sums.size && <Sum bold k={t("cart.total")} v={[...sums].map(([currency, amount]) => formatMoney({ amount, currency }, lang)).join(" + ")} />}{!ok && <Txt size={14} dim center>{t("guest.missing")}</Txt>}<Btn kind="main" title={t(ready.length === 1 && ready[0].pay === "online" ? "pay.now" : "checkout.confirm")} busy={go.busy} disabled={!ready.length || !ok} onPress={() => void go.run()} /></>}>
     {head}
@@ -72,6 +78,6 @@ function Steps({ to, ok, head, addressId, contact }: { to: To; /** اكتمل ا
         {s.items.some((i) => i.state !== "ok") ? <Note bad>{t("checkout.skipped_changed")}</Note> : !known ? <Txt dim>{t("cart.ship_later")}</Txt> : !s.rate ? <Note bad>{t("checkout.no_rate", { store: s.store.name, country: to.commune ? to.city : countryName(to.country, lang) })}</Note>
           : <><Txt w={500}>{t("checkout.delivery")}</Txt>{s.rates!.map((r) => <Choice key={r.id} on={r.id === s.rate!.id} press={() => setRate({ ...rate, [s.store.id]: r.id })} title={r.name} sub={join([r.name !== t(`ship.kind.${r.kind}`) && t(`ship.kind.${r.kind}`), days(t, r)], lang)} end={r.price.amount ? formatMoney(r.price, lang) : t("cart.free")} />)}
             {s.online && <><Txt w={500}>{t("order.payment")}</Txt>{(["cod", "online"] as const).map((k) => <Choice key={k} on={s.pay === k} press={() => setHow({ ...how, [s.store.id]: k })} title={t(`pay.${k}`)} sub={t(k === "online" && s.online === "test" ? "pay.test_hint" : `pay.${k}_hint`)} />)}</>}
-            <Field label={t("checkout.note")} optional maxLength={500} value={note[s.store.id] ?? ""} onChangeText={(v) => setNote({ ...note, [s.store.id]: v })} /><Sum bold k={t("cart.total")} v={formatMoney({ ...s.subtotal, amount: s.subtotal.amount + s.rate.price.amount }, lang)} /></>}</Card>)}
+            <Field label={t("checkout.note")} optional maxLength={500} value={note[s.store.id] ?? ""} onChangeText={(v) => setNote({ ...note, [s.store.id]: v })} /><CouponBox storeId={s.store.id} value={coupons[s.store.id]} below={!s.off} onChange={(x) => setCoupons((p) => ({ ...p, [s.store.id]: x }))} />{s.off > 0 && <Sum k={t("coupon.discount")} v={`\u2068-${formatMoney({ ...s.subtotal, amount: s.off }, lang)}\u2069`} />}<Sum bold k={t("cart.total")} v={formatMoney({ ...s.subtotal, amount: s.total }, lang)} /></>}</Card>)}
       {ready.every((s) => !s.online) && <Card style={{ flexDirection: "row", alignItems: "center" }}><Icon name="cash" /><Txt style={{ flex: 1 }}>{t("checkout.cod")}</Txt></Card>}</> : <Empty text={t("cart.empty")} action={t("c.go_market")} onAction={() => router.dismissTo("/")} />}</Load></Screen>;
 }

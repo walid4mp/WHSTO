@@ -79,6 +79,7 @@ export const orders = s.table("orders", {
   storeName: varchar("store_name", { length: 80 }).notNull(), status: varchar("status", { length: 12 }).$type<OrderStatus>().notNull().default("placed"),
   paymentMethod: varchar("payment_method", { length: 12 }).$type<PaymentMethod>().notNull().default("cod"), paymentStatus: varchar("payment_status", { length: 12 }).$type<"unpaid" | "paid" | "refunded">().notNull().default("unpaid"),
   currency: char("currency", { length: 3 }).notNull(), subtotalMinor: bigint("subtotal_minor", { mode: "number" }).notNull(), shippingMinor: bigint("shipping_minor", { mode: "number" }).notNull(), totalMinor: bigint("total_minor", { mode: "number" }).notNull(),
+  discountMinor: bigint("discount_minor", { mode: "number" }).notNull().default(0), couponId: uuid("coupon_id"), couponCode: varchar("coupon_code", { length: 24 }),
   shipping: jsonb("shipping").$type<{ name: string; kind?: RateKind; minDays: number | null; maxDays: number | null }>().notNull(), address: jsonb("address").$type<OrderAddress | Record<string, never>>().notNull(),
   note: varchar("note", { length: 500 }), tracking: jsonb("tracking").$type<{ carrier: string; number: string; url: string | null }>(), searchText: text("search_text").notNull().default(""), createdAt: now("created_at"), updatedAt: now("updated_at"),
 });
@@ -124,4 +125,9 @@ export const reviews = s.table("reviews", {
   id: id(), storeId: uuid("store_id").notNull(), productId: uuid("product_id"), orderId: uuid("order_id").notNull(), userId: uuid("user_id").notNull(), rating: smallint("rating").notNull(), body: varchar("body", { length: 1000 }),
   reply: varchar("reply", { length: 1000 }), repliedAt: at("replied_at"), hidden: boolean("hidden").notNull().default(false), hiddenReason: varchar("hidden_reason", { length: 500 }), createdAt: now("created_at"), updatedAt: now("updated_at"),
 });
+export const coupons = s.table("coupons", {
+  id: id(), storeId: uuid("store_id").notNull(), code: varchar("code", { length: 24 }).notNull(), percent: smallint("percent"), amountMinor: bigint("amount_minor", { mode: "number" }), minMinor: bigint("min_minor", { mode: "number" }).notNull().default(0),
+  maxUses: integer("max_uses"), used: integer("used").notNull().default(0), endsAt: at("ends_at"), active: boolean("active").notNull().default(true), createdAt: now("created_at"),
+});
+export const favorites = s.table("favorites", { userId: uuid("user_id").notNull(), productId: uuid("product_id").notNull(), createdAt: now("created_at") });
 export const pushTokens = s.table("push_tokens", { token: varchar("token", { length: 512 }).primaryKey(), userId: uuid("user_id").notNull(), locale: varchar("locale", { length: 8 }).$type<"ar" | "en" | "fr">().notNull().default("ar"), createdAt: now("created_at") });

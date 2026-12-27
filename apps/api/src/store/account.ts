@@ -31,6 +31,7 @@ export async function eraseStoreAccount(tx: Tx, userId: string) {
   const said = await tx.delete(T.reviews).where(eq(T.reviews.userId, userId)).returning({ storeId: T.reviews.storeId, productId: T.reviews.productId });
   for (const r of said) { await enterStore(tx, r.storeId); await refreshRating(tx, r.storeId, r.productId); } // المتوسط بلا رأي من غادر
   if (said.length) await asUser(tx, userId);
+  await tx.delete(T.favorites).where(eq(T.favorites.userId, userId));
   await tx.delete(T.pushTokens).where(eq(T.pushTokens.userId, userId));
   await tx.delete(T.cases).where(eq(T.cases.userId, userId));
   await tx.delete(T.notifications).where(eq(T.notifications.userId, userId));

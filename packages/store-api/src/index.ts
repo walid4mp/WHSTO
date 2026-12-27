@@ -191,6 +191,19 @@ export const zRateInput = z.object({
   name: text(80), kind: zKind.default("home"), countries: z.array(zCountry).max(250), zones: z.array(zZone).max(1600).default([]), price: zMinor, freeOver: zMinor.min(1).nullable().default(null), minDays: zDays.default(null), maxDays: zDays.default(null), active: z.boolean().default(true),
 }).strict().refine((r) => (r.minDays === null) === (r.maxDays === null) && (r.minDays ?? 0) <= (r.maxDays ?? 0), "days_range")
   .refine((r) => !r.zones.length || (r.countries.length === 1 && r.countries[0] === "DZ"), "zones_need_dz");
+// ───────────────────────── القسائم ─────────────────────────
+/** بلا فرق بين الأحرف الكبيرة والصغيرة والمسافات والشرطات: تُكتب من صورة أو تُملى */
+export const zCouponCode = z.string().max(60).transform((s) => s.replace(/[\s-]/g, "").toUpperCase()).pipe(z.string().regex(/^[A-Z0-9]{3,24}$/, "coupon_format"));
+const zCouponTerms = z.object({ code: z.string(), /** أحدهما فقط */ percent: z.number().int().nullable(), amount: zMoney.nullable(), /** أقل مجموع للمنتجات. 0: بلا حد */ min: zMoney });
+const zCoupon = zCouponTerms.extend({ id: zId, maxUses: z.number().int().nullable(), used: z.number().int(), endsAt: zDate.nullable(), active: z.boolean(), createdAt: zDate });
+export type CouponTerms = z.infer<typeof zCouponTerms>;
+export type Coupon = z.infer<typeof zCoupon>;
+/** الخصم من المنتجات لا من التوصيل، ويُقرّب إلى وحدة كاملة لأن الدفع نقداً. 0: المجموع أقل من حد القسيمة */
+export function discountOf(c: CouponTerms, subtotal: number, currency: string) {
+  if (subtotal < c.min.amount) return 0;
+  const unit = 10 ** currencyExponent(currency), raw = c.percent !== null ? Math.floor((subtotal * c.percent) / 100) : Math.min(c.amount!.amount, subtotal);
+  return raw - (raw % unit);
+}
 const zCart = z.object({
   count: z.number().int(),
   stores: z.array(z.object({
@@ -214,7 +227,7 @@ const zOrderHead = z.object({
   store: z.object({ id: zId, name: z.string() }), items: z.array(zOrderLine),
 });
 export const zOrder = zOrderHead.extend({
-  subtotal: zTotal, shippingPrice: zTotal, shipping: z.object({ name: z.string(), kind: zKind.default("home"), minDays: zDays, maxDays: zDays }),
+  subtotal: zTotal, /** من قسيمة المتجر */ discount: zTotal, coupon: z.string().nullable(), shippingPrice: zTotal, shipping: z.object({ name: z.string(), kind: zKind.default("home"), minDays: zDays, maxDays: zDays }),
   /** null بعد حذف الزبون حسابه */
   address: z.object({ recipient: z.string(), phone: z.string(), country: zCountry, region: z.string().nullable(), city: z.string(), postalCode: z.string().nullable(), line1: z.string(), line2: z.string().nullable(), commune: z.number().int().nullable().default(null) }).nullable(),
   note: z.string().nullable(), tracking: z.object({ carrier: z.string(), number: z.string(), url: z.string().nullable() }).nullable(),
@@ -374,11 +387,14 @@ export const endpoints = {
   productReviews: ep({ method: "GET", path: "/products/:id/reviews", access: "public", params: ID, query: z.object(page), response: reviewList }),
   storeReviews: ep({ method: "GET", path: "/stores/:slug/reviews", access: "public", params: z.object({ slug: z.string().toLowerCase().max(48) }), query: z.object(page), response: reviewList }),
 
+  /** شروط قسيمة سارية. «مرة لكل زبون» والحد الأقصى يُفحصان عند الشراء */
+  checkCoupon: ep({ method: "POST", path: "/coupons/check", access: "public", body: z.object({ storeId: zId, code: zCouponCode }).strict(), response: z.object({ coupon: zCouponTerms }) }),
+
   // الشراء بلا حساب: السلة على الجهاز، والدفع عند الاستلام فقط
   guestCart: ep({ method: "POST", path: "/guest/cart", access: "public", body: z.object({ items: zGuestItems, country: zCountry.optional(), commune: zCommune.optional() }).strict(), response: z.object({ cart: zCart, /** لم تعد معروضة: يزيلها الجهاز من سلته */ missing: z.array(zId) }) }),
   /** إعادة الإرسال بالمفتاح نفسه تعيد الطلبات نفسها */
   guestCheckout: ep({ method: "POST", path: "/guest/checkout", access: "public", body: z.object({
-    key: zGuestKey, contact: zGuestContact, items: zGuestItems.min(1), stores: z.array(z.object({ storeId: zId, rateId: zId, total: z.number().int().min(0), note: zNote }).strict()).min(1).max(MAX_CART_LINES),
+    key: zGuestKey, contact: zGuestContact, items: zGuestItems.min(1), stores: z.array(z.object({ storeId: zId, rateId: zId, total: z.number().int().min(0), note: zNote, coupon: zCouponCode.optional() }).strict()).min(1).max(MAX_CART_LINES),
   }).strict(), response: z.object({ orders: z.array(z.object({ id: zId, number: z.string(), storeName: z.string() })) }) }),
   /** المفاتيح في الجسم لا في الرابط، فلا تظهر في السجلات */
   guestOrders: ep({ method: "POST", path: "/guest/orders", access: "public", body: z.object({ keys: zGuestKeys }).strict(), response: z.object({ items: z.array(zShopperOrder.extend({ key: zGuestKey })) }) }),
@@ -405,7 +421,7 @@ export const endpoints = {
   setCartItem: ep({ method: "PUT", path: "/me/cart/items/:variantId", access: "user", params: z.object({ variantId: zId }), body: z.object({ qty: z.number().int().min(0).max(MAX_QTY) }).strict(), response: z.object({ count: z.number().int() }) }),
   /** checkoutId يولّده العميل مرة لكل شراء: إعادة الإرسال تعيد الطلبات نفسها. total ما رآه الزبون، فإن تغيّر لا يُنشأ شيء */
   checkout: ep({ method: "POST", path: "/me/checkout", access: "verified", body: z.object({
-    checkoutId: zId, addressId: zId, stores: z.array(z.object({ storeId: zId, rateId: zId, total: z.number().int().min(0), note: zNote, payment: z.enum(PAYMENT_METHODS).default("cod") }).strict()).min(1).max(MAX_CART_LINES),
+    checkoutId: zId, addressId: zId, stores: z.array(z.object({ storeId: zId, rateId: zId, total: z.number().int().min(0), note: zNote, coupon: zCouponCode.optional(), payment: z.enum(PAYMENT_METHODS).default("cod") }).strict()).min(1).max(MAX_CART_LINES),
   }).strict(), response: z.object({ orders: z.array(z.object({ id: zId, number: z.string(), storeName: z.string() })) }) }),
   orders: ep({ method: "GET", path: "/me/orders", access: "user", query: z.object(page), response: list(zOrderHead) }),
   order: ep({ method: "GET", path: "/me/orders/:id", access: "user", params: ID, response: mineOrder }),
@@ -421,6 +437,11 @@ export const endpoints = {
   saveReview: ep({ method: "PUT", path: "/me/reviews", access: "user", body: z.object({ orderId: zId, productId: zId.nullable(), rating: zStars, body: z.string().trim().max(1000).regex(NO_NUL).optional() }).strict(), response: z.object({ review: zMyReview }) }),
   deleteReview: ep({ method: "DELETE", path: "/me/reviews/:id", access: "user", params: ID, response: zOk }),
   /** جهاز يستقبل إشعارات المتجر (رمز FCM الأصلي) */
+  favorites: ep({ method: "GET", path: "/me/favorites", access: "user", response: z.object({ items: z.array(zPublicProduct) }) }),
+  /** كل المحفوظ، ومنه ما أوقف بائعه عرضه: لتلوين القلوب في كل الصفحات */
+  favoriteIds: ep({ method: "GET", path: "/me/favorites/ids", access: "user", response: z.object({ ids: z.array(zId) }) }),
+  addFavorite: ep({ method: "PUT", path: "/me/favorites/:id", access: "user", params: ID, response: zOk }),
+  removeFavorite: ep({ method: "DELETE", path: "/me/favorites/:id", access: "user", params: ID, response: zOk }),
   savePush: ep({ method: "PUT", path: "/me/push", access: "user", body: z.object({ token: z.string().min(20).max(512).regex(/^[\x21-\x7e]+$/), locale: z.enum(LOCALES).default("ar") }).strict(), response: zOk }),
   removePush: ep({ method: "POST", path: "/me/push/remove", access: "user", body: z.object({ token: z.string().min(20).max(512) }).strict(), response: zOk }),
   report: ep({ method: "POST", path: "/me/reports", access: "verified", body: z.object({ storeId: zId, productId: zId.optional(), orderId: zId.optional(), reason: z.enum(REPORT_REASONS), details: zDetails }).strict(), response: zOk }),
@@ -456,6 +477,12 @@ export const endpoints = {
   createRate: ep({ method: "POST", path: "/merchant/:storeId/shipping", access: "verified", params: S, body: zRateInput, response: z.object({ rate: zRate }) }),
   updateRate: ep({ method: "PUT", path: "/merchant/:storeId/shipping/:rateId", access: "verified", params: z.object({ storeId: zId, rateId: zId }), body: zRateInput, response: z.object({ rate: zRate }) }),
   deleteRate: ep({ method: "DELETE", path: "/merchant/:storeId/shipping/:rateId", access: "verified", params: z.object({ storeId: zId, rateId: zId }), response: zOk }),
+  coupons: ep({ method: "GET", path: "/merchant/:storeId/coupons", access: "user", params: S, response: z.object({ items: z.array(zCoupon) }) }),
+  createCoupon: ep({ method: "POST", path: "/merchant/:storeId/coupons", access: "verified", params: S, body: z.object({
+    code: zCouponCode, percent: z.number().int().min(1).max(90).nullable().default(null), amount: zMinor.min(1).nullable().default(null), min: zMinor.default(0), maxUses: z.number().int().min(1).max(1_000_000).nullable().default(null), endsAt: zDate.nullable().default(null),
+  }).strict().refine((c) => (c.percent === null) !== (c.amount === null), "coupon_value"), response: z.object({ coupon: zCoupon }) }),
+  /** الخصم والرمز لا يتغيران بعد نشر القسيمة: تُوقف ويُصنع غيرها */
+  setCoupon: ep({ method: "PUT", path: "/merchant/:storeId/coupons/:couponId", access: "verified", params: z.object({ storeId: zId, couponId: zId }), body: z.object({ active: z.boolean() }).strict(), response: z.object({ coupon: zCoupon }) }),
   merchantOrders: ep({ method: "GET", path: "/merchant/:storeId/orders", access: "user", params: S, query: z.object({ ...page, q, status: z.enum(ORDER_STATUSES).optional() }), response: list(zMerchantHead).extend({ waiting: z.number().int() }) }),
   merchantOrder: ep({ method: "GET", path: "/merchant/:storeId/orders/:orderId", access: "user", params: SO, response: oneOrder }),
   moveOrder: ep({ method: "POST", path: "/merchant/:storeId/orders/:orderId/status", access: "verified", params: SO, body: z.object({

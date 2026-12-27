@@ -218,7 +218,9 @@ describe("الشراء بلا حساب", () => {
     const [row] = await withUser(x.o.id, async ({ tx }) => { await enterStore(tx, x.s.id); return tx.select().from(O).where(eq(O.id, o.id)); });
     const { totalMinor: _t, createdAt: _c, ...copy } = row as typeof row & { totalMinor: number };
     await dbError(withPublic(async ({ tx }) => { await asGuest(tx, "1".repeat(64)); await enterStore(tx, x.s.id); await tx.insert(O).values({ ...copy, id: key(), number: "X1", guestKey: "1".repeat(64), checkoutId: key(), paymentMethod: "online" }); }), /row-level security/);
+    expect(await migrateDown(true)).toBe("0006_coupons_favorites");
     await expect(migrateDown(true)).rejects.toThrow(/guest orders exist/); // الرجوع لا يحذف طلبات زبائن
+    expect(await migrateUp()).toEqual(["0006_coupons_favorites"]);
   });
 });
 
