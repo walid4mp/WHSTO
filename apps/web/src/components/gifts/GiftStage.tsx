@@ -18,7 +18,7 @@ import { Burst } from "../motion";
 
 export type GiftInfo = {
   id: string; slug: string; name: { ar: string; en: string; fr: string }; iconUrl: string; animationUrl?: string | null; animFormat?: string;
-  soundUrl?: string | null; fullscreen?: boolean; durationMs?: number | null; rarity?: string; priceCoins?: number;
+  soundUrl?: string | null; fullscreen?: boolean; durationMs?: number | null; rarity?: string; priceCoins?: number; source?: string;
 };
 type Who = { id: string; displayName: string; username?: string; avatarUrl?: string | null } | null | undefined;
 export type GiftEvent = { id: string; gift: GiftInfo; quantity: number; coins?: number; sender?: Who; receiver?: Who; receiverId?: string };
@@ -55,8 +55,9 @@ export function FxProvider({ children }: { children: ReactNode }) {
       if (same) return live.map((b) => (b === same ? { ...b, ev, count: b.count + ev.quantity, until: now + BANNER_MS } : b));
       return [...live, { key: comboKey, ev, count: ev.quantity, until: now + BANNER_MS }].slice(-3);
     });
-    if (ev.gift.animFormat === "svga" && ev.gift.animationUrl && !isReduced()) {
-      preloadSvga(ev.gift.animationUrl);
+    const fmt = ev.gift.animFormat;
+    if ((fmt === "svga" || fmt === "webp") && ev.gift.animationUrl && !isReduced()) {
+      if (fmt === "svga") preloadSvga(ev.gift.animationUrl); else preloadImage(giftAsset(ev.gift.animationUrl));
       // الطابور محدود؛ الهدايا الكبيرة لها الأولوية على الصغيرة عند الازدحام
       setQueue((q) => {
         if (q.length < MAX_QUEUE) return [...q, { k: ++n.current, ev }];
@@ -94,7 +95,7 @@ export function FxProvider({ children }: { children: ReactNode }) {
   return (
     <FxCtx.Provider value={value}>
       {children}
-      {cur && ("ev" in cur ? <SvgaStage key={cur.k} ev={cur.ev} onDone={done} /> : <GiftSplash key={cur.k} fx={cur.legacy} onDone={done} />)}
+      {cur && ("ev" in cur ? (cur.ev.gift.animFormat === "webp" ? <WebpStage key={cur.k} ev={cur.ev} onDone={done} /> : <SvgaStage key={cur.k} ev={cur.ev} onDone={done} />) : <GiftSplash key={cur.k} fx={cur.legacy} onDone={done} />)}
       {banners.length > 0 && (
         <div className="gift-banners" aria-live="polite">
           {banners.map((b) => <GiftBanner key={b.key} b={b} />)}
@@ -154,6 +155,64 @@ function SvgaStage({ ev, onDone }: { ev: GiftEvent; onDone: () => void }) {
           <Icon name={mute ? "volume-off" : "volume"} size={18} />
         </button>
         <button type="button" className="chip" onClick={skip}>{t("gifts.skip")}</button>
+      </div>
+    </div>
+  );
+}
+
+const preloaded = new Map<string, Promise<void>>();
+/** تحميل الصورة المتحركة مسبقاً وفك ترميزها حتى تبدأ الحركة من أول إطار دون وميض */
+function preloadImage(url: string | null): Promise<void> {
+  if (!url) return Promise.reject(new Error("no_url"));
+  let p = preloaded.get(url);
+  if (!p) {
+    p = new Promise<void>((res, rej) => { const im = new Image(); im.decoding = "async"; im.onload = () => res(); im.onerror = () => rej(new Error("load_failed")); im.src = url; });
+    p.catch(() => preloaded.delete(url));
+    preloaded.set(url, p);
+    if (preloaded.size > 40) preloaded.delete(preloaded.keys().next().value as string);
+  }
+  return p;
+}
+
+/**
+ * مسرح هدايا WebP المتحركة (Noto وغيرها): الهدية كبيرة بدقة 512 في وسط الشاشة مع هالة ضوئية وأشعة دوّارة وجزيئات،
+ * وحجمها يتكيّف مع الشاشة (أصغر ضلع)، وتظهر بقفزة ناعمة ثم تتلاشى. الكبيرة تغطي الشاشة باسم المرسل والعدد.
+ */
+function WebpStage({ ev, onDone }: { ev: GiftEvent; onDone: () => void }) {
+  const { t } = useI18n();
+  const L = useLocalized();
+  const [ready, setReady] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const full = !!ev.gift.fullscreen;
+  const url = giftAsset(ev.gift.animationUrl) ?? "";
+  const dur = Math.min(Math.max(ev.gift.durationMs ?? 3000, 1800), 8000);
+  useEffect(() => {
+    let alive = true; const timers: ReturnType<typeof setTimeout>[] = [];
+    const guard = setTimeout(() => alive && onDone(), 12000);
+    preloadImage(url).then(() => {
+      if (!alive) return; clearTimeout(guard); setReady(true);
+      timers.push(setTimeout(() => alive && setLeaving(true), dur));
+      timers.push(setTimeout(() => alive && onDone(), dur + 320));
+    }).catch(() => { if (!alive) return; clearTimeout(guard); onDone(); });
+    return () => { alive = false; clearTimeout(guard); timers.forEach(clearTimeout); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!ready) return null;
+  return (
+    <div className={`gift-stage webp ${full ? "full" : ""} r-${ev.gift.rarity ?? "common"} ${leaving ? "leaving" : ""}`} data-testid="gift-stage" data-gift={ev.gift.slug} data-format="webp">
+      <div className="gw-body">
+        <div className="gw-glow" aria-hidden="true" />
+        {full && <div className="gw-rays" aria-hidden="true" />}
+        <Burst trigger={1} color={ev.gift.rarity === "legendary" || ev.gift.rarity === "mythic" ? "var(--gold)" : "var(--violet, #9B6BFF)"} count={full ? 22 : 14} size={full ? 9 : 7} radius={full ? 220 : 140} />
+        <img className="gw-img" src={url} alt={L(ev.gift.name)} draggable={false} />
+      </div>
+      {(full || ev.quantity > 1) && (
+        <div className="gw-caption" dir="auto">
+          {ev.sender?.displayName && <b className="ellipsis">{ev.sender.displayName}</b>}
+          <span className="ellipsis">{L(ev.gift.name)}{ev.quantity > 1 ? ` ×${ev.quantity}` : ""}</span>
+        </div>
+      )}
+      <div className="gift-stage-tools">
+        <button type="button" className="chip" onClick={() => { setLeaving(true); setTimeout(onDone, 200); }}>{t("gifts.skip")}</button>
       </div>
     </div>
   );

@@ -235,4 +235,34 @@ describe("الهدايا السينمائية: لوحة الإدارة", () => {
     const mod = await withRole("moderator");
     expect((await api("GET", "/admin/gifts", { token: mod.token })).status).toBe(403);
   });
+  it("هدايا Noto المتحركة: تُبذر مفعّلة بصيغة WebP مع الترخيص، والملفات موجودة، والمشرف يرفع WebP متحركاً", async () => {
+    await seedGifts();
+    const rows = (await db.select().from(schema.gifts).where(eq(schema.gifts.source, "noto")));
+    expect(rows.length).toBe(38);
+    for (const g of rows) {
+      expect(g).toMatchObject({ animFormat: "webp", active: true });
+      expect(g.licenseNote).toMatch(/CC BY 4\.0/);
+      expect(g.durationMs).toBeGreaterThanOrEqual(1800);
+      expect(g.durationMs).toBeLessThanOrEqual(7000);
+      for (const u of [g.iconUrl, g.animationUrl!]) expect(fs.existsSync(new URL(`../static${u.replace("/static", "")}`, import.meta.url))).toBe(true);
+    }
+    expect(new Set(rows.map((g) => g.slug)).size).toBe(38);
+    const list = await api("GET", "/gifts");
+    const lion = list.body.items.find((g: any) => g.slug === "noto-lion");
+    expect(lion).toMatchObject({ animFormat: "webp", source: "noto", fullscreen: true, rarity: "legendary" });
+    expect(lion.licenseNote).toBeUndefined();
+    const fx = await getApp().then((a) => a.inject({ method: "GET", url: "/static/gifts/fx/noto-rose.webp" }));
+    expect(fx.statusCode).toBe(200);
+    expect(fx.headers["content-type"]).toMatch(/image\/webp/);
+    // المشرف: رفع WebP كحركة مقبول، وإنشاء هدية webp يتطلب ملف الحركة
+    const admin = await withRole("admin");
+    const up = await uploadAsset(admin.token, "animation", staticFile("gifts/fx/noto-star.webp"), "star.webp");
+    expect(up.status).toBe(200);
+    expect(up.body.url).toMatch(/\.webp$/);
+    const base = { slug: `wp-${Date.now().toString(36)}`, name: { ar: "نجمة", en: "Star", fr: "Étoile" }, category: "premium", priceCoins: 40, rarity: "rare", iconUrl: "/static/gifts/icons/noto-star.webp", sort: 1 };
+    expect((await api("POST", "/admin/gifts", { token: admin.token, body: { ...base, animFormat: "webp" } })).body.error.code).toBe("animation_required");
+    const c = await api("POST", "/admin/gifts", { token: admin.token, body: { ...base, animFormat: "webp", animationUrl: up.body.url, durationMs: 3000 } });
+    expect(c.status).toBe(200);
+    expect(c.body.gift).toMatchObject({ animFormat: "webp", animationUrl: up.body.url });
+  });
 });

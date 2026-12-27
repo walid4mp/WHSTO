@@ -28,6 +28,8 @@ function GiftPreview({ g }: { g: Gift }) {
     loadSvga(g.animationUrl).then((l) => { if (alive && ref.current) stop = playSvga(ref.current, l, { loop: true, sound: false }); }).catch(() => alive && setErr(true));
     return () => { alive = false; stop(); };
   }, [g.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (g.animationUrl && g.animFormat === "webp" && !isReduced())
+    return <div className="gift-preview webp" data-testid="gift-preview"><img src={giftAsset(g.animationUrl) ?? ""} alt={t("gifts.preview")} /></div>;
   if (!g.animationUrl || g.animFormat !== "svga" || isReduced()) return null;
   return (
     <div className="gift-preview" data-testid="gift-preview">
@@ -56,13 +58,14 @@ export default function GiftPicker({ receiverId, receiverName, liveId, postId, s
   const [err, setErr] = useState<string | null>(null);
   const [key, setKey] = useState(() => crypto.randomUUID());
   const cats = useMemo(() => ["all", ...new Set((gifts.data?.items ?? []).map((g) => g.category))], [gifts.data]);
-  const pick = (g: Gift) => { setSel(g); setErr(null); preloadSvga(g.animationUrl); if (g.fullscreen) setQty(1); };
+  const pick = (g: Gift) => { setSel(g); setErr(null); if (g.animFormat === "svga") preloadSvga(g.animationUrl); if (g.fullscreen) setQty(1); };
   const send = async () => {
     if (!sel) return;
     setBusy(true); setErr(null);
     try {
       const r = await api<{ balance: number; transaction: { id: string } }>("/gifts/send", { body: { giftId: sel.id, receiverId, quantity: qty, liveId, postId, storyId, conversationId, voiceRoomId, gameRoomId, idempotencyKey: key } });
-      toast(t("gifts.sent"));
+      // الهدايا المتحركة تؤكد الإرسال بالمسرح نفسه؛ الرسالة تُغني عنها الهدايا البسيطة فقط (وتغطي اسم المرسل)
+      if (!sel.animationUrl || isReduced()) toast(t("gifts.sent"));
       setKey(crypto.randomUUID());
       wallet.setData({ wallet: { coins: r.balance } });
       fx.play({ id: r.transaction.id, gift: sel, quantity: qty, coins: sel.priceCoins * qty, sender: user ? { id: user.id, displayName: user.displayName, avatarUrl: user.avatarUrl } : undefined, receiver: receiverName ? { id: receiverId, displayName: receiverName } : undefined, receiverId });
@@ -94,6 +97,7 @@ export default function GiftPicker({ receiverId, receiverName, liveId, postId, s
           </div>
         )}</Async>
         {sel && <GiftPreview g={sel} />}
+        {gifts.data?.items.some((g) => g.source === "noto") && <div className="xs faint" style={{ textAlign: "center" }} data-testid="gift-credit">{t("gifts.credit")}</div>}
         {sel && (
           <div className="row between">
             <div className="row">{(sel.fullscreen ? [1] : [1, 5, 10]).map((q) => <button key={q} className={`chip ${qty === q ? "active" : ""}`} onClick={() => setQty(q)}>×{q}</button>)}</div>

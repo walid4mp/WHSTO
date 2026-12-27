@@ -1,5 +1,5 @@
 /**
- * أصول الهدايا التي يرفعها المدير: أيقونة (PNG/WebP/JPEG) أو حركة SVGA 2.0 أو صوت MP3.
+ * أصول الهدايا التي يرفعها المدير: أيقونة (PNG/WebP/JPEG) أو حركة (SVGA 2.0 أو WebP متحركة) أو صوت MP3.
  * يُفحص المحتوى الفعلي للملف (لا الامتداد)، وتُحفظ بأسماء عشوائية ثابتة فتُخزَّن مؤقتاً بلا انتهاء.
  */
 import crypto from "node:crypto";
@@ -24,6 +24,8 @@ export function validateGiftAsset(kind: "icon" | "animation" | "sound", b: Uint8
     if (sniff(b) !== "mp3") throw badRequest("audio_required");
     return { ext: "mp3", meta: {} };
   }
+  // حركة WebP متحركة (مثل هدايا Noto): تُعرض كصورة متحركة على مسرح الهدايا
+  if (sniff(b) === "webp") return { ext: "webp", meta: { format: "webp" } };
   let info: ReturnType<typeof inspectSvga>;
   try { info = inspectSvga(b); } catch (e) {
     const code = (e as Error).message;

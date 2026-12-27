@@ -307,16 +307,16 @@ export default async function adminRoutes(app: FastifyInstance) {
   });
   const zGift = z.object({
     slug: z.string().regex(/^[a-z0-9_-]{2,48}$/), name: zL, category: z.string().max(24).default("classic"), priceCoins: z.number().int().min(1).max(1_000_000),
-    iconUrl: z.string().max(500), animationUrl: z.string().max(500).nullable().optional(), animFormat: z.enum(["svga", "none"]).default("none"),
+    iconUrl: z.string().max(500), animationUrl: z.string().max(500).nullable().optional(), animFormat: z.enum(["svga", "webp", "none"]).default("none"),
     soundUrl: z.string().max(500).nullable().optional(), fullscreen: z.boolean().default(false), durationMs: z.number().int().min(300).max(20_000).nullable().optional(),
     rarity: z.string().max(16).default("common"), active: z.boolean().default(true), sort: z.number().int().default(0),
     availableFrom: z.string().datetime().nullable().optional(), availableUntil: z.string().datetime().nullable().optional(),
     source: z.string().regex(/^[a-z0-9_-]{2,24}$/).default("whsto"), licenseNote: z.string().max(500).nullable().optional(),
   });
   const giftVals = (b: Partial<z.infer<typeof zGift>>) => ({ ...b, availableFrom: b.availableFrom ? new Date(b.availableFrom) : b.availableFrom === null ? null : undefined, availableUntil: b.availableUntil ? new Date(b.availableUntil) : b.availableUntil === null ? null : undefined });
-  /** هدية SVGA تحتاج ملف حركة؛ والتفعيل يتطلب أيقونة */
+  /** هدية SVGA أو WebP متحركة تحتاج ملف حركة؛ والتفعيل يتطلب أيقونة */
   const checkGift = (g: { animFormat?: string; animationUrl?: string | null; iconUrl?: string }) => {
-    if (g.animFormat === "svga" && !g.animationUrl) throw badRequest("animation_required");
+    if ((g.animFormat === "svga" || g.animFormat === "webp") && !g.animationUrl) throw badRequest("animation_required");
     if (g.iconUrl !== undefined && !g.iconUrl.trim()) throw badRequest("icon_required");
   };
   app.get("/admin/gifts", { preHandler: requirePermission("gifts.manage") }, async (req) => {

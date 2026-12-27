@@ -7,7 +7,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
-import Animated, { FadeInUp, FadeOut } from "react-native-reanimated";
+import Animated, { FadeIn, FadeInUp, FadeOut, ZoomIn } from "react-native-reanimated";
 import { Image } from "expo-image";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { fmtNum } from "@whsto/i18n";
@@ -24,7 +24,7 @@ import { SvgaView } from "./SvgaView";
 type Loc = { ar: string; en: string; fr: string };
 export type GiftInfo = {
   id: string; slug: string; name: Loc; iconUrl: string; animationUrl?: string | null; animFormat?: string;
-  soundUrl?: string | null; fullscreen?: boolean; durationMs?: number | null; rarity?: string; priceCoins?: number;
+  soundUrl?: string | null; fullscreen?: boolean; durationMs?: number | null; rarity?: string; priceCoins?: number; source?: string;
 };
 type Who = { id: string; displayName: string; username?: string; avatarUrl?: string | null } | null | undefined;
 export type GiftEvent = { id: string; gift: GiftInfo; quantity: number; coins?: number; sender?: Who; receiver?: Who; receiverId?: string };
@@ -65,9 +65,10 @@ export function GiftStageProvider({ children, Splash }: { children: ReactNode; S
       if (same) return live.map((b) => (b === same ? { ...b, ev, count: b.count + ev.quantity, until: now + BANNER_MS } : b));
       return [...live, { key: comboKey, ev, count: ev.quantity, until: now + BANNER_MS }].slice(-3);
     });
-    const svga = ev.gift.animFormat === "svga" && !!ev.gift.animationUrl && !reducedRef.current;
-    if (svga) {
-      preloadSvga(ev.gift.animationUrl);
+    const fmt = ev.gift.animFormat;
+    const anim = (fmt === "svga" || fmt === "webp") && !!ev.gift.animationUrl && !reducedRef.current;
+    if (anim) {
+      if (fmt === "svga") preloadSvga(ev.gift.animationUrl); else void Image.prefetch(giftAsset(ev.gift.animationUrl) ?? "").catch(() => {});
       setQueue((q) => {
         if (q.length < MAX_QUEUE) return [...q, { k: ++n.current, ev }];
         if (!ev.gift.fullscreen) return q;
@@ -103,7 +104,7 @@ export function GiftStageProvider({ children, Splash }: { children: ReactNode; S
   return (
     <FxCtx.Provider value={value}>
       {children}
-      {cur && ("ev" in cur ? <SvgaStage key={cur.k} ev={cur.ev} onDone={done} /> : <Splash key={cur.k} fx={cur.legacy} onDone={done} />)}
+      {cur && ("ev" in cur ? (cur.ev.gift.animFormat === "webp" ? <WebpStage key={cur.k} ev={cur.ev} onDone={done} /> : <SvgaStage key={cur.k} ev={cur.ev} onDone={done} />) : <Splash key={cur.k} fx={cur.legacy} onDone={done} />)}
       {banners.length > 0 && <Banners banners={banners} />}
     </FxCtx.Provider>
   );
@@ -187,5 +188,57 @@ function SvgaStage({ ev, onDone }: { ev: GiftEvent; onDone: () => void }) {
         </Pressable>
       </View>
     </View>
+  );
+}
+
+/**
+ * مسرح هدايا WebP المتحركة (نفس سلوك الموقع): الهدية بدقة 512 في وسط الشاشة مع هالة ضوئية،
+ * وحجمها نسبة من أصغر ضلع للشاشة فيناسب كل جهاز، وتظهر بقفزة ناعمة. الكبيرة تغطي الشاشة باسم المرسل.
+ */
+function WebpStage({ ev, onDone }: { ev: GiftEvent; onDone: () => void }) {
+  const { t, locale } = useI18n();
+  const ins = useSafeAreaInsets();
+  const win = useWindowDimensions();
+  const [ready, setReady] = useState(false);
+  const alive = useRef(true);
+  const full = !!ev.gift.fullscreen;
+  const uri = giftAsset(ev.gift.animationUrl) ?? "";
+  const dur = Math.min(Math.max(ev.gift.durationMs ?? 3000, 1800), 8000);
+  useEffect(() => {
+    alive.current = true;
+    const timers: ReturnType<typeof setTimeout>[] = [setTimeout(() => alive.current && onDone(), 12000)];
+    Image.prefetch(uri).catch(() => false).then(() => {
+      if (!alive.current) return;
+      setReady(true);
+      timers.push(setTimeout(() => alive.current && onDone(), dur + 250));
+    });
+    return () => { alive.current = false; timers.forEach(clearTimeout); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const side = Math.min(win.width, win.height - ins.top - ins.bottom);
+  const size = full ? Math.min(side * 0.9, 560) : Math.min(side * 0.66, 380);
+  const gold = ev.gift.rarity === "legendary" || ev.gift.rarity === "mythic";
+  const name = ev.gift.name[locale as keyof Loc] ?? ev.gift.name.en;
+  if (!ready) return null;
+  return (
+    <Animated.View testID="gift-stage" entering={FadeIn.duration(200)} exiting={FadeOut.duration(260)} pointerEvents="box-none" accessibilityLabel={name}
+      style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center", backgroundColor: full ? "rgba(6,3,14,0.6)" : "transparent" }]}>
+      <View style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
+        <View pointerEvents="none" style={{ position: "absolute", width: size * 1.15, height: size * 1.15, borderRadius: size, backgroundColor: hexA(gold ? C.gold : C.violet, full ? 0.22 : 0.16) }} />
+        <View pointerEvents="none" style={{ position: "absolute", width: size * 0.8, height: size * 0.8, borderRadius: size, backgroundColor: hexA(gold ? C.gold : C.violet, 0.18) }} />
+        <Animated.View entering={ZoomIn.springify().damping(11).stiffness(140)}>
+          <Image testID="gift-webp" source={{ uri }} style={{ width: size, height: size }} contentFit="contain" autoplay cachePolicy="memory-disk" accessibilityIgnoresInvertColors />
+        </Animated.View>
+      </View>
+      {(full || ev.quantity > 1) && (
+        <Animated.View entering={FadeInUp.delay(250).duration(380)} style={{ marginTop: 12, maxWidth: Math.min(win.width - 32, 520), alignItems: "center", paddingVertical: 8, paddingHorizontal: 18, borderRadius: 999, backgroundColor: "rgba(18,12,30,0.78)", borderWidth: 1, borderColor: hexA(C.gold, 0.45) }}>
+          {!!ev.sender?.displayName && <Text numberOfLines={1} style={{ color: "#FFFFFF", fontFamily: FONT.bold, fontSize: 14 }}>{ev.sender.displayName}</Text>}
+          <Text numberOfLines={1} style={{ color: "#F5D78E", fontFamily: FONT.regular, fontSize: 13 }}>{name}{ev.quantity > 1 ? ` ×${ev.quantity}` : ""}</Text>
+        </Animated.View>
+      )}
+      <Pressable testID="gift-skip" onPress={() => { alive.current = false; onDone(); }} accessibilityRole="button" hitSlop={8}
+        style={{ position: "absolute", top: ins.top + 12, end: 12, height: 36, paddingHorizontal: 14, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(18,12,30,0.7)" }}>
+        <Text style={{ color: "#FFFFFF", fontFamily: FONT.bold, fontSize: 13 }}>{t("gifts.skip")}</Text>
+      </Pressable>
+    </Animated.View>
   );
 }

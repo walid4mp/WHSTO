@@ -236,7 +236,7 @@ export default async function economyRoutes(app: FastifyInstance) {
     const now = new Date();
     const rows = await db.select().from(G).where(and(eq(G.active, true), isNull(G.archivedAt), category ? eq(G.category, category) : undefined,
       or(isNull(G.availableFrom), lte(G.availableFrom, now)), or(isNull(G.availableUntil), gte(G.availableUntil, now)))).orderBy(G.sort, G.priceCoins);
-    return { items: rows.map(({ diamondsValue, licenseNote, source, archivedAt, createdAt, updatedAt, ...g }) => g) };
+    return { items: rows.map(({ diamondsValue, licenseNote, archivedAt, createdAt, updatedAt, ...g }) => g) };
   });
 
   app.post("/gifts/send", { preHandler: requireVerified, config: { rateLimit: { max: 120, timeWindow: "1 minute" } } }, async (req) => {

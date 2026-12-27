@@ -42,6 +42,12 @@ function GiftPreview({ g }: { g: Gift }) {
     loadSvga(g.animationUrl!).then((m) => alive && setMovie(m)).catch(() => alive && setErr(true));
     return () => { alive = false; };
   }, [g.id, on]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (g.animationUrl && g.animFormat === "webp" && !reduced)
+    return (
+      <View testID="gift-preview" accessibilityLabel={t("gifts.preview")} style={{ height: 150, alignItems: "center", justifyContent: "center", borderRadius: R.md, backgroundColor: "rgba(18,12,30,0.6)" }}>
+        <Image key={g.id} source={{ uri: giftAsset(g.animationUrl) ?? "" }} style={{ width: 136, height: 136 }} contentFit="contain" autoplay cachePolicy="memory-disk" />
+      </View>
+    );
   if (!on) return null;
   return (
     <View testID="gift-preview" accessibilityLabel={t("gifts.preview")} style={{ height: 150, alignItems: "center", justifyContent: "center", borderRadius: R.md, backgroundColor: "rgba(18,12,30,0.6)" }}>
@@ -55,6 +61,7 @@ export function GiftPicker({ receiverId, receiverName, liveId, postId, storyId, 
   const { t, locale } = useI18n();
   const toast = useToast();
   const fx = useFx();
+  const { reduced } = useMotion();
   const { user } = useAuth();
   const gifts = useAsync(() => api<{ items: Gift[] }>("/gifts"), []);
   const wallet = useAsync(() => api<{ wallet: { coins: number } }>("/wallet"), []);
@@ -62,7 +69,7 @@ export function GiftPicker({ receiverId, receiverName, liveId, postId, storyId, 
   const [qty, setQty] = useState(1);
   const [cat, setCat] = useState("all");
   const cats = useMemo(() => ["all", ...new Set((gifts.data?.items ?? []).map((g) => g.category))], [gifts.data]);
-  const pick = (g: Gift) => { setSel(g); setErr(null); preloadSvga(g.animationUrl); if (g.fullscreen) setQty(1); };
+  const pick = (g: Gift) => { setSel(g); setErr(null); if (g.animFormat === "svga") preloadSvga(g.animationUrl); if (g.fullscreen) setQty(1); };
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [key, setKey] = useState(uuid);
@@ -73,7 +80,8 @@ export function GiftPicker({ receiverId, receiverName, liveId, postId, storyId, 
     setBusy(true); setErr(null);
     try {
       const r = await api<{ balance: number; transaction: { id: string } }>("/gifts/send", { body: { giftId: sel.id, receiverId, quantity: qty, liveId, postId, storyId, conversationId, voiceRoomId, gameRoomId, idempotencyKey: key } });
-      toast(t("gifts.sent"));
+      // الهدايا المتحركة تؤكد الإرسال بالمسرح نفسه؛ الرسالة تُغني عنها الهدايا البسيطة فقط (وتغطي اسم المرسل)
+      if (!sel.animationUrl || reduced) toast(t("gifts.sent"));
       // المرسل يرى التأثير فوراً؛ وحين يصله حدث الغرفة أو رسالة المحادثة نفسها لا يتكرر (المعرّف = رقم المعاملة)
       fx.play({ id: r.transaction.id, gift: sel, quantity: qty, coins: sel.priceCoins * qty, sender: user ? { id: user.id, displayName: user.displayName, avatarUrl: user.avatarUrl } : undefined, receiver: receiverName ? { id: receiverId, displayName: receiverName } : undefined, receiverId });
       setKey(uuid());
@@ -112,6 +120,7 @@ export function GiftPicker({ receiverId, receiverName, liveId, postId, storyId, 
         </View>
       )}
       {sel && <GiftPreview g={sel} />}
+      {gifts.data?.items.some((g) => g.source === "noto") && <Txt variant="small" style={{ textAlign: "center", color: C.faint }} testID="gift-credit">{t("gifts.credit")}</Txt>}
       {sel && (
         <Row style={{ justifyContent: "space-between" }}>
           <Row gap={0.75}>{(sel.fullscreen ? [1] : [1, 5, 10]).map((q) => <Chip key={q} label={`×${q}`} active={qty === q} onPress={() => setQty(q)} />)}</Row>

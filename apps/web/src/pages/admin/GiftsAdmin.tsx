@@ -63,7 +63,7 @@ function Catalog({ archived }: { archived: boolean }) {
                 <div><b>{L(g.name)}</b><div className="xs faint">{g.slug} · {CATEGORIES.includes(g.category) ? t(`gifts.cat.${g.category}`) : g.category}</div></div></div></td>
               <td>{fmtNum(g.priceCoins, locale)}</td>
               <td className="small">{RARITIES.includes(g.rarity) ? t(`admin.rarities.${g.rarity}`) : g.rarity}</td>
-              <td className="small">{g.animFormat === "svga" ? <span className="row" style={{ gap: 4, flexWrap: "wrap" }}><span className="badge badge-purple">SVGA</span>{g.fullscreen && <span className="badge">{t("giftAdmin.fullscreen")}</span>}</span> : <span className="faint">{t("giftAdmin.noAnim")}</span>}
+              <td className="small">{g.animFormat === "svga" || g.animFormat === "webp" ? <span className="row" style={{ gap: 4, flexWrap: "wrap" }}><span className="badge badge-purple">{g.animFormat === "webp" ? "WebP" : "SVGA"}</span>{g.fullscreen && <span className="badge">{t("giftAdmin.fullscreen")}</span>}</span> : <span className="faint">{t("giftAdmin.noAnim")}</span>}
                 {g.source !== "whsto" && <div className="xs" style={{ color: "var(--warning, #c98a00)" }} title={g.licenseNote ?? ""}>⚠ {g.source}</div>}</td>
               <td className="small">{fmtNum(g.sends30d, locale)} · <Icon name="coin" size={13} /> {fmtNum(g.coins30d, locale)}</td>
               <td>{g.active ? <span className="badge badge-success">{t("admin.activeTag")}</span> : <span className="badge">{t("admin.inactive")}</span>}</td>
@@ -85,7 +85,7 @@ function Catalog({ archived }: { archived: boolean }) {
   );
 }
 
-function PreviewModal({ g, onClose }: { g: Pick<AGift, "iconUrl" | "animationUrl" | "animFormat" | "name">; onClose: () => void }) {
+function PreviewModal({ g, onClose }: { g: Pick<AGift, "iconUrl" | "animationUrl" | "animFormat" | "name"> & Partial<Pick<AGift, "source" | "licenseNote">>; onClose: () => void }) {
   const { t } = useI18n();
   const L = useLocalized();
   const ref = useRef<HTMLCanvasElement>(null);
@@ -106,7 +106,9 @@ function PreviewModal({ g, onClose }: { g: Pick<AGift, "iconUrl" | "animationUrl
     <Modal title={L(g.name)} onClose={onClose}>
       <div className="stack" style={{ justifyItems: "center" }}>
         {g.animFormat === "svga" && g.animationUrl ? (err ? <div className="alert alert-error">{err}</div> : <canvas ref={ref} style={{ width: 280, height: 420, background: "#120c1e", borderRadius: 16 }} data-testid="admin-gift-canvas" />)
+          : g.animFormat === "webp" && g.animationUrl ? <img src={giftAsset(g.animationUrl) ?? ""} alt="" width={280} height={280} style={{ background: "#120c1e", borderRadius: 16 }} data-testid="admin-gift-webp" />
           : <img src={giftAsset(g.iconUrl) ?? ""} alt="" width={160} height={160} />}
+        {g.licenseNote && g.source && g.source !== "whsto" && <div className="xs muted" style={{ maxWidth: 320, textAlign: "center" }} dir="ltr">{g.licenseNote}</div>}
         {info && <div className="xs muted">{info}</div>}
         {g.animFormat === "svga" && <button className="btn btn-sm" onClick={() => setRound((r) => r + 1)}><Icon name="refresh" size={14} /> {t("gifts.replay")}</button>}
       </div>
@@ -160,7 +162,7 @@ function GiftForm({ gift, onClose, onSaved }: { gift: AGift | null; onClose: () 
     const anim = f.animationUrl.trim();
     const body = {
       name: { ar: f.ar.trim(), en: f.en.trim(), fr: f.fr.trim() }, priceCoins, category: f.category, iconUrl: f.iconUrl.trim(), rarity: f.rarity, sort: Number.isFinite(sort) ? sort : 0,
-      animationUrl: anim || null, animFormat: anim ? "svga" : "none", soundUrl: f.soundUrl.trim() || null, fullscreen: f.fullscreen, durationMs: durationMs && durationMs >= 300 ? Math.min(20000, durationMs) : null,
+      animationUrl: anim || null, animFormat: anim ? (/\.webp(\?|$)/i.test(anim) ? "webp" : "svga") : "none", soundUrl: f.soundUrl.trim() || null, fullscreen: f.fullscreen, durationMs: durationMs && durationMs >= 300 ? Math.min(20000, durationMs) : null,
       source: f.source.trim() || "whsto", licenseNote: f.licenseNote.trim() || null,
     };
     try {
@@ -184,7 +186,7 @@ function GiftForm({ gift, onClose, onSaved }: { gift: AGift | null; onClose: () 
           <Field label={t("giftAdmin.category")}><select className="input" value={f.category} onChange={set("category")}>{[...new Set([...CATEGORIES, f.category])].map((c) => <option key={c} value={c}>{CATEGORIES.includes(c) ? t(`gifts.cat.${c}`) : c}</option>)}</select></Field>
         </div>
         <AssetField label={t("giftAdmin.icon")} kind="icon" accept="image/png,image/webp,image/jpeg" value={f.iconUrl} onChange={(v) => setF((x) => ({ ...x, iconUrl: v }))} />
-        <AssetField label={t("giftAdmin.animation")} kind="animation" accept=".svga" value={f.animationUrl} onChange={(v) => setF((x) => ({ ...x, animationUrl: v }))}
+        <AssetField label={t("giftAdmin.animation")} kind="animation" accept=".svga,.webp" value={f.animationUrl} onChange={(v) => setF((x) => ({ ...x, animationUrl: v }))}
           onMeta={(m) => typeof m.durationMs === "number" && setF((x) => ({ ...x, durationMs: String(Math.min(20000, Math.max(300, m.durationMs as number))) }))} />
         <AssetField label={t("giftAdmin.sound")} kind="sound" accept="audio/mpeg,.mp3" value={f.soundUrl} onChange={(v) => setF((x) => ({ ...x, soundUrl: v }))} />
         <div className="grid-3">
@@ -201,7 +203,7 @@ function GiftForm({ gift, onClose, onSaved }: { gift: AGift | null; onClose: () 
           <button className="btn btn-primary grow" disabled={busy}>{busy ? t("common.loading") : t("common.save")}</button>
         </div>
       </form>
-      {preview && <PreviewModal g={{ iconUrl: f.iconUrl, animationUrl: f.animationUrl.trim(), animFormat: "svga", name: { ar: f.ar, en: f.en, fr: f.fr } }} onClose={() => setPreview(false)} />}
+      {preview && <PreviewModal g={{ iconUrl: f.iconUrl, animationUrl: f.animationUrl.trim(), animFormat: /\.webp(\?|$)/i.test(f.animationUrl.trim()) ? "webp" : "svga", name: { ar: f.ar, en: f.en, fr: f.fr } }} onClose={() => setPreview(false)} />}
     </Modal>
   );
 }
