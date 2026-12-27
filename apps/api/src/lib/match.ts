@@ -29,7 +29,7 @@ export async function logEvent(o: { roomId?: string | null; sessionId?: string |
 // ───────────────────────── الإنشاء والقراءة ─────────────────────────
 export async function createMatch(o: {
   slug: string; hostId: string; kind: MatchKind; mode?: GameMode; seats: SeatSpec[];
-  roomId?: string | null; voiceRoomId?: string | null; start: boolean;
+  roomId?: string | null; voiceRoomId?: string | null; start: boolean; timeControl?: string | null;
 }, tx?: DBOrTx) {
   if (!hasEngine(o.slug)) throw badRequest("not_multiplayer");
   const [g] = await (tx ?? db).select().from(G).where(and(eq(G.slug, o.slug), eq(G.active, true)));
@@ -50,7 +50,7 @@ export async function createMatch(o: {
   const run = async (t: DBOrTx) => {
     const [s] = await t.insert(GS).values({
       gameId: g.id, hostId: o.hostId, voiceRoomId: o.voiceRoomId ?? null, roomId: o.roomId ?? null, mode, kind: o.kind, aiSeats, rated,
-      state: initState(o.slug, seats.length, mode) as unknown as Record<string, unknown>, status: o.start ? "playing" : "waiting", startedAt: o.start ? new Date() : null,
+      state: initState(o.slug, seats.length, mode, { timeControl: o.timeControl, start: o.start }) as unknown as Record<string, unknown>, status: o.start ? "playing" : "waiting", startedAt: o.start ? new Date() : null,
     }).returning();
     await t.insert(GP).values(humans.map((h) => ({ sessionId: s.id, userId: h.userId!, seat: h.seat, state: h.state ?? "joined", team: teamOf(mode, h.seat) })));
     await logEvent({ roomId: o.roomId, sessionId: s.id, actorId: o.hostId, type: "match_created", data: { game: o.slug, mode, kind: o.kind, seats: seats.length, ai: aiSeats } }, t);
@@ -197,7 +197,9 @@ export async function startMatch(id: string, tx: DBOrTx = db) {
   const players = await tx.select().from(GP).where(eq(GP.sessionId, id));
   if (players.some((p) => p.state !== "joined")) return false;
   const seats = players.length + Object.keys(row.s.aiSeats ?? {}).length;
-  const state = metaFor(row.slug)?.simultaneous ? (initState(row.slug, seats) as unknown as Record<string, unknown>) : row.s.state;
+  const state = metaFor(row.slug)?.simultaneous ? (initState(row.slug, seats) as unknown as Record<string, unknown>) : { ...row.s.state };
+  // ساعة الشطرنج تبدأ من لحظة البدء الفعلي بعد قبول المدعوين
+  if (state.clock && state.clockStart == null) state.clockStart = Date.now();
   const upd = await tx.update(GS).set({ status: "playing", startedAt: new Date(), state }).where(and(eq(GS.id, id), eq(GS.status, "waiting"))).returning({ id: GS.id });
   if (upd.length) await logEvent({ roomId: row.s.roomId, sessionId: id, type: "match_started" }, tx);
   return upd.length > 0;
@@ -234,7 +236,7 @@ export async function forfeitSeat(id: string, seat: number, reason: string, acto
 }
 
 // ───────────────────────── الإيقاف المؤقت والبديل ─────────────────────────
-const TIME_KEYS: Record<string, string[]> = { quiz: ["qStart", "deadline", "revealUntil"], reflex: ["deadline"] };
+const TIME_KEYS: Record<string, string[]> = { quiz: ["qStart", "deadline", "revealUntil"], reflex: ["deadline"], chess: ["clockStart"] };
 
 export async function pauseMatch(id: string, reason: string, actorId: string | null) {
   const [s] = await db.update(GS).set({ pausedAt: new Date(), pauseReason: reason }).where(and(eq(GS.id, id), eq(GS.status, "playing"), isNull(GS.pausedAt))).returning();

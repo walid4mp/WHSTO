@@ -176,6 +176,8 @@ export const userSettings = pgTable("user_settings", {
   /** نغمات: المكالمات الواردة، الرسائل، والاهتزاز */
   ringtone: varchar("ringtone", { length: 24 }).notNull().default("whsto"),
   messageTone: varchar("message_tone", { length: 24 }).notNull().default("pop"),
+  /** نغمة الإشعارات داخل التطبيق والموقع (إعجاب، تعليق، متابعة…) */
+  notificationTone: varchar("notification_tone", { length: 24 }).notNull().default("glass"),
   vibrate: boolean("vibrate").notNull().default(true),
   /** نطاق المحتوى: بلدي، دولي (الدول القريبة)، عالمي، وأولوية لغتي */
   feedScope: jsonb("feed_scope").$type<FeedScope>().notNull().default({ local: true, regional: true, global: true, language: true }),

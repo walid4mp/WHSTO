@@ -7,9 +7,9 @@ import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { errorText } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
-import type { Card as UserCard, GameInfo, GameMode } from "../../lib/games";
+import type { Card as UserCard, GameInfo, GameMode, TimeControl } from "../../lib/games";
 import { Button, Loading, Notice } from "../ui";
-import { Choice, PeoplePicker, PickedUser } from "./RoomBits";
+import { Choice, PeoplePicker, PickedUser, TimeControlPicker } from "./RoomBits";
 
 export function ChallengeForm({ game, onCreated }: { game: GameInfo; onCreated: (sessionId: string) => void }) {
   const { t } = useI18n();
@@ -20,11 +20,12 @@ export function ChallengeForm({ game, onCreated }: { game: GameInfo; onCreated: 
   const [opps, setOpps] = useState<UserCard[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [tc, setTc] = useState<TimeControl>("10+0");
   const need = mode === "1v1" ? 1 : mode === "2v2" ? 2 : Math.max(1, (game.meta?.seats.ffa?.[1] ?? 2) - 1);
   const send = async (list: UserCard[]) => {
     setErr(null); setBusy(true);
     try {
-      const r = await api<{ session: { id: string } }>(`/games/${game.slug}/sessions`, { body: { opponentIds: list.map((u) => u.id), mode, partnerId: mode === "2v2" ? partner?.id : undefined } });
+      const r = await api<{ session: { id: string } }>(`/games/${game.slug}/sessions`, { body: { opponentIds: list.map((u) => u.id), mode, partnerId: mode === "2v2" ? partner?.id : undefined, timeControl: game.slug === "chess" ? tc : undefined } });
       onCreated(r.session.id);
     } catch (x) { setErr(errorText(x, t)); setBusy(false); }
   };
@@ -40,6 +41,7 @@ export function ChallengeForm({ game, onCreated }: { game: GameInfo; onCreated: 
   return (
     <>
       {modes.length > 1 && <Choice label={t("gr.mode")} value={mode} options={modes.map((x) => [x, t(`gr.modes.${x}`)])} onChange={(x) => { setMode(x); setOpps([]); setPartner(null); }} />}
+      {game.slug === "chess" && <TimeControlPicker value={tc} onChange={setTc} />}
       {mode === "2v2" && partner && <PickedUser u={partner} label={t("gr.partner")} onRemove={() => setPartner(null)} />}
       {opps.map((u) => <PickedUser key={u.id} u={u} label={t("games.opponent")} onRemove={() => setOpps((x) => x.filter((y) => y.id !== u.id))} />)}
       {searchOpen && !(busy && mode === "1v1") && <PeoplePicker label={mode === "2v2" && !partner ? t("gr.partner") : t("games.opponent")} onPick={pick} exclude={[...chosen, user?.id ?? ""]} />}

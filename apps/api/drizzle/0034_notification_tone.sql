@@ -1,0 +1,1 @@
+ALTER TABLE "user_settings" ADD COLUMN "notification_tone" varchar(24) DEFAULT 'glass' NOT NULL;

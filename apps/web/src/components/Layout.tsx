@@ -10,7 +10,7 @@ import { Icon } from "./Icon";
 import { Avatar, Loading } from "./ui";
 import { CallProvider } from "./Calls";
 import { FxProvider } from "./motion";
-import { loadTonePrefs, playMessageTone, type MessageTone } from "../lib/tones";
+import { loadCustomTones, loadTonePrefs, playMessageTone, playNotificationTone, type MessageTone } from "../lib/tones";
 import { TrialPrompt } from "./Plans";
 import { AvatarOpenHost } from "./stories/AvatarOpenHost";
 import { pub } from "../lib/base";
@@ -44,8 +44,13 @@ export default function Layout() {
       .then(([n, c]) => alive && setUnread({ notif: n.count, msg: c.items.reduce((s, x) => s + (x.unread > 0 ? 1 : 0), 0) })).catch(() => {});
     load();
     const s = getSocket();
-    const onNotif = () => setUnread((u) => ({ ...u, notif: u.notif + 1 }));
+    // الرسائل والمكالمات لها نغماتها؛ بقية الإشعارات بنغمة الإشعارات المختارة
+    const onNotif = (n?: { type?: string }) => {
+      setUnread((u) => ({ ...u, notif: u.notif + 1 }));
+      if (n?.type && n.type !== "message" && !n.type.startsWith("call")) playNotificationTone();
+    };
     loadTonePrefs();
+    void loadCustomTones();
     // تنبيه صوتي للرسائل الواردة: يحترم كتم المحادثة ونغمتها الخاصة (يرسلها الخادم لكل مستلم)
     const onMsg = (m: { sender?: { id: string }; alert?: { muted: boolean; tone: MessageTone | null } }) => {
       load();

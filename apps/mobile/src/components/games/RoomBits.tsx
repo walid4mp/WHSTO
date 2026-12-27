@@ -9,7 +9,7 @@ import { api } from "../../lib/api";
 import { errorText } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import { useAsync } from "../../lib/useAsync";
-import { AI_LEVELS, ROTATIONS, loadGames, secondsLeft, useLocalized, useNow, type Card as UserCard, type GameInfo, type Loc, type RoomFor, type RoomListItem, type RoomSettings } from "../../lib/games";
+import { AI_LEVELS, ROTATIONS, TIME_CONTROLS, loadGames, secondsLeft, useLocalized, useNow, type Card as UserCard, type GameInfo, type Loc, type RoomFor, type RoomListItem, type RoomSettings, type TimeControl } from "../../lib/games";
 import { C, F, FONT, R, S } from "../../lib/theme";
 import { Avatar, Button, Card, Chip, ErrorState, Field, IconButton, Loading, Notice, Row, Sheet, Txt } from "../ui";
 import { Icon } from "../Icon";
@@ -95,10 +95,21 @@ export function JoinByCode() {
 export const ROOM_DEFAULTS: Omit<RoomSettings, "mode" | "seats"> = {
   rotation: "winner_stays", allowPartners: true, queueJoin: "both", autoStart: true, joinPolicy: "request", spectators: "everyone", maxSpectators: 100,
   chat: "everyone", voice: "approval", spectatorsCanSpeak: false, gifts: true, effects: true, aiFill: false, aiLevel: "medium", aiMax: 1,
-  reconnectSec: 120, absence: "forfeit", successorId: null, successorPolicy: "moderator",
+  reconnectSec: 120, timeControl: "10+0", absence: "forfeit", successorId: null, successorPolicy: "moderator",
 };
 
 /** اختيار واحد من عدة قيم (كبسولات بدل القائمة المنسدلة) */
+/** اختيار نظام وقت الشطرنج (الدقائق + الزيادة بعد كل نقلة) */
+export function TimeControlPicker({ value, onChange }: { value: TimeControl; onChange: (v: TimeControl) => void }) {
+  const { t } = useI18n();
+  return (
+    <View style={{ gap: S(0.5) }} testID="time-control">
+      <Choice label={t("games.chess.timeControl")} value={value} options={TIME_CONTROLS.map((k) => [k, k === "none" ? t("games.chess.noClock") : k])} onChange={onChange} />
+      <Txt variant="faint">{t("games.chess.timeHint")}</Txt>
+    </View>
+  );
+}
+
 export function Choice<T extends string>({ label, value, options, onChange, disabled }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void; disabled?: boolean }) {
   return (
     <View style={{ gap: S(0.75), opacity: disabled ? 0.5 : 1 }} accessibilityLabel={label}>
@@ -160,6 +171,7 @@ export function RoomSettingsFields({ game, value, onChange, lockShape, owner, me
       <Choice label={t("gr.joinPolicy")} value={value.joinPolicy} options={(["open", "request", "invite"] as const).map((k) => [k, t(`gr.joinPolicies.${k}`)])} onChange={(v) => set("joinPolicy", v)} />
       <Choice label={t("gr.rotation")} value={value.rotation} options={ROTATIONS.map((k) => [k, t(`gr.rotations.${k}`)])} onChange={(v) => set("rotation", v)} />
       <Toggle label={t("gr.autoStart")} value={value.autoStart} onChange={(v) => set("autoStart", v)} />
+      {game.slug === "chess" && <TimeControlPicker value={value.timeControl ?? "10+0"} onChange={(v) => set("timeControl", v)} />}
       <Button small kind="ghost" icon="sliders" title={t("gr.advanced")} onPress={() => setAdv(!adv)} accessibilityState={{ expanded: adv }} style={{ alignSelf: "flex-start" }} />
       {adv && (
         <View style={{ gap: S(1.5) }}>

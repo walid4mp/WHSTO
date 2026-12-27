@@ -10,6 +10,7 @@ import { buy, connectStore, disconnectStore, iapSupported, loadProducts, onPurch
 import { fmtDate, fmtNum } from "@whsto/i18n";
 import { Button, Card, Empty, ErrorState, Header, Loading, Notice, Row, Screen, Txt, useToast } from "../components/ui";
 import { C, S } from "../lib/theme";
+import { GiftHistory } from "../components/GiftHistory";
 
 /** وضع الشحن في التطبيق تحدده الإدارة: web_link = رابط الموقع الرسمي، iap = متجر التطبيقات، view_only = عرض فقط */
 type WalletCfg = { mobileMode: "web_link" | "iap" | "view_only"; webRechargeUrl: string | null };
@@ -111,6 +112,9 @@ export default function WalletScreen() {
               </Card>
             ));
           })()}
+
+        <Txt variant="title">{t("giftLog.title")}</Txt>
+        <GiftHistory />
 
         <Txt variant="title">{t("wallet.history")}</Txt>
         {tx.loading && !tx.data ? <Loading /> : tx.error ? <ErrorState error={tx.error} onRetry={tx.reload} /> : !tx.data?.items.length ? <Empty icon="inbox" title={t("wallet.noTx")} /> : (

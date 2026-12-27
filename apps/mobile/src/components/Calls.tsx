@@ -10,7 +10,7 @@ import { useI18n } from "../lib/i18n";
 import { getSocket, holdSocket } from "../lib/realtime";
 import { setSpeakerOutput } from "../lib/rtc";
 import { useRtc } from "../lib/useRtc";
-import { loadTonePrefs, playCallTone, playMessageTone, startRingback, startRingtone } from "../lib/tones";
+import { loadTonePrefs, playCallTone, playMessageTone, playNotificationTone, startRingback, startRingtone } from "../lib/tones";
 import { C, FONT, S, glow } from "../lib/theme";
 import { Avatar, Txt, useToast } from "./ui";
 import { Icon } from "./Icon";
@@ -189,11 +189,16 @@ export function CallProvider({ enabled, children }: { enabled: boolean; children
       if (!m.alert || m.alert.muted || m.sender?.id === myId || AppState.currentState !== "active") return;
       playMessageTone(m.alert.tone as never);
     };
-    so.on("message:new", onMsg);
+    // بقية الإشعارات (إعجاب، تعليق، متابعة...) بنغمتها المستقلة والتطبيق مفتوح؛ الرسائل والمكالمات لها نغماتها
+    const onNotif = (n?: { type?: string }) => {
+      if (!n?.type || n.type === "message" || n.type.startsWith("call") || AppState.currentState !== "active") return;
+      playNotificationTone();
+    };
+    so.on("message:new", onMsg); so.on("notification", onNotif);
     so.on("call:incoming", onIncoming); so.on("call:ended", onEnded); so.on("call:joined", onJoined);
     so.on("call:left", onLeft); so.on("call:declined", onChange); so.on("call:screen-share", onScreen); so.on("call:ringing", onChange);
     return () => {
-      so.off("message:new", onMsg);
+      so.off("message:new", onMsg); so.off("notification", onNotif);
       so.off("call:incoming", onIncoming); so.off("call:ended", onEnded); so.off("call:joined", onJoined);
       so.off("call:left", onLeft); so.off("call:declined", onChange); so.off("call:screen-share", onScreen); so.off("call:ringing", onChange);
     };

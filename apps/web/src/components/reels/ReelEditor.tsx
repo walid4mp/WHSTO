@@ -1,3 +1,4 @@
+import { MusicWaveform } from "./MusicWaveform";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PostLinkFields, linkBody, type PostLinkValue } from "../PostLink";
 import { absUrl, api, type MediaRef } from "../../lib/api";
@@ -335,6 +336,7 @@ export function ReelEditor({ onClose, onPublished, draftId: draft0 }: { onClose:
                     <div className="row" style={{ gap: 6 }}><Icon name="music" size={16} /><b className="ellipsis grow" data-testid="reel-music-selected">{music.source === "library" ? [music.track.title, music.track.artist].filter(Boolean).join(" · ") : music.name}</b></div>
                     {music.source === "own" && music.state !== "ready" && <span className="small faint">{music.state === "error" ? errorText(music.error, t) : music.state === "processing" ? t("upload.processing") : t("upload.uploading", { p: Math.round(music.p * 100) })}</span>}
                     {!!musicDur && musicDur > 2 && (<>
+                      <MusicWaveform trackId={musicRef?.trackId} mediaId={musicRef?.mediaId} duration={musicDur} start={mRange.start} end={mRange.end} />
                       <label className="range-row"><span>{t("re.musicStart")} {Math.floor(mRange.start)}s</span><input type="range" min={0} max={Math.max(0, Math.floor(musicDur - 1))} step={1} value={mRange.start} onChange={(e) => { const v = Number(e.target.value); setMRange((r) => ({ ...r, start: v, end: r.end !== undefined ? Math.min(musicDur, Math.max(v + 1, Math.min(r.end, v + clipMax))) : undefined })); }} data-testid="music-start" /></label>
                       <label className="range-row"><span>{t("re.musicEnd")} {Math.floor(mRange.end ?? musicDur)}s</span><input type="range" min={mRange.start + 1} max={Math.min(musicDur, mRange.start + clipMax)} step={1} value={mRange.end ?? musicDur} onChange={(e) => setMRange((r) => ({ ...r, end: Number(e.target.value) }))} data-testid="music-end" /></label>
                     </>)}

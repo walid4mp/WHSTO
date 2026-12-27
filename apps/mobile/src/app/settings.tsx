@@ -20,9 +20,10 @@ import { Icon } from "../components/Icon";
 import { PushTest } from "../components/PushTest";
 import { ChatLockSettings } from "../components/chat/Collab";
 import { ContactsSyncSection, CountryCard, FeedScopeSection, GenderCard, type FeedScope } from "../components/Identity";
-import { MESSAGE_TONES, RINGTONES, playSound, setTonePrefs, type MessageTone, type Ringtone } from "../lib/tones";
+import { MESSAGE_TONES, NOTIFICATION_TONES, RINGTONES, playSound, playUri, setTonePrefs, type MessageTone, type NotificationTone, type Ringtone } from "../lib/tones";
+import { CUSTOM_SUPPORTED, CUSTOM_TONE_MAX, clearCustomTone, customTone, loadCustomTones, pickCustomTone, type CustomKind } from "../lib/customTones";
 
-type Settings = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; commentsFrom?: string; mentionsFrom?: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; ringtone?: Ringtone; messageTone?: MessageTone; vibrate?: boolean; feedScope?: FeedScope; suggestNotifications?: boolean; showTyping?: boolean; presenceStatus?: "auto" | "busy" | "dnd" | "calls"; presenceText?: string | null; presenceUntil?: string | null; defaultDisappearingSeconds?: number | null; profileVisits?: boolean; hideSignupCountry?: boolean; pushPreviews?: boolean };
+type Settings = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; commentsFrom?: string; mentionsFrom?: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; ringtone?: Ringtone; messageTone?: MessageTone; notificationTone?: NotificationTone; vibrate?: boolean; feedScope?: FeedScope; suggestNotifications?: boolean; showTyping?: boolean; presenceStatus?: "auto" | "busy" | "dnd" | "calls"; presenceText?: string | null; presenceUntil?: string | null; defaultDisappearingSeconds?: number | null; profileVisits?: boolean; hideSignupCountry?: boolean; pushPreviews?: boolean };
 type Sess = { id: string; deviceName: string | null; userAgent: string | null; lastUsedAt: string; current: boolean };
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -56,15 +57,15 @@ function PreviewBtn({ on, disabled, onPress }: { on: boolean; disabled?: boolean
 /** الأصوات والاهتزاز: نغمة المكالمات، نغمة الرسائل، والاهتزاز، مع معاينة قبل الحفظ (تُحفظ في الحساب وتتبعك على كل أجهزتك) */
 function SoundPrefs({ v, save }: { v: Settings; save: (p: Partial<Settings>) => void }) {
   const { t } = useI18n();
-  const ring = v.ringtone ?? "whsto", tone = v.messageTone ?? "pop";
+  const ring = v.ringtone ?? "whsto", tone = v.messageTone ?? "pop", notif = v.notificationTone ?? "glass";
   const [playing, setPlaying] = useState<string | null>(null);
   const h = useRef<{ stop: () => void } | null>(null);
   const stop = () => { h.current?.stop(); h.current = null; setPlaying(null); };
   useEffect(() => () => h.current?.stop(), []);
-  const preview = (file: string) => {
+  const preview = (file: string, uri?: string) => {
     if (playing === file) { stop(); return; }
     stop();
-    h.current = playSound(file);
+    h.current = uri ? playUri(uri) : playSound(file);
     setPlaying(file);
     setTimeout(() => setPlaying((p) => (p === file ? null : p)), 3500);
   };
@@ -77,7 +78,46 @@ function SoundPrefs({ v, save }: { v: Settings; save: (p: Partial<Settings>) => 
       <View style={{ paddingTop: S(1.5), paddingHorizontal: S(1.5) }}><Txt>{t("chat.messageTone")}</Txt></View>
       <Choice<MessageTone> value={tone} options={MESSAGE_TONES.map((k) => ({ key: k, label: t(`chat.tone_${k}`) }))} onChange={(x) => set({ messageTone: x })} />
       <PreviewBtn on={playing === `msg-${tone}`} disabled={tone === "none"} onPress={() => preview(`msg-${tone}`)} />
+      <View style={{ paddingTop: S(1.5), paddingHorizontal: S(1.5) }}><Txt>{t("chat.notificationTone")}</Txt></View>
+      <Choice<NotificationTone> value={notif} options={NOTIFICATION_TONES.map((k) => ({ key: k, label: t(`chat.notif_${k}`) }))} onChange={(x) => set({ notificationTone: x })} />
+      <PreviewBtn on={playing === `notif-${notif}`} disabled={notif === "none"} onPress={() => preview(`notif-${notif}`)} />
       <Toggle label={t("chat.vibrate")} value={v.vibrate !== false} onChange={(x) => set({ vibrate: x })} />
+      {CUSTOM_SUPPORTED && <CustomTones playing={playing} preview={preview} />}
+    </View>
+  );
+}
+
+/** نغمة من ملف على الجهاز يختاره المستخدم بنفسه؛ تُنسخ داخل التطبيق ولا تُرفع إلى الخادم */
+function CustomTones({ playing, preview }: { playing: string | null; preview: (key: string, uri?: string) => void }) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const [, force] = useState(0);
+  useEffect(() => { void loadCustomTones().then(() => force((x) => x + 1)); }, []);
+  const pick = async (k: CustomKind) => {
+    const r = await pickCustomTone(k);
+    if (r === "ok") toast(t("chat.customSaved"));
+    else if (r === "type") toast(t("chat.customType"));
+    else if (r === "size") toast(t("chat.customSize", { mb: CUSTOM_TONE_MAX / 1048576 }));
+    else if (r === "error") toast(t("chat.customError"));
+    force((x) => x + 1);
+  };
+  return (
+    <View testID="custom-tones" style={{ paddingHorizontal: S(1.5), paddingTop: S(1.5), gap: S(0.75) }}>
+      <Txt variant="bold">{t("chat.customTone")}</Txt>
+      <Txt variant="faint">{t("chat.customHint")}</Txt>
+      {(["ring", "msg"] as const).map((k) => {
+        const c = customTone(k);
+        return (
+          <View key={k} style={{ gap: S(0.5) }}>
+            <Txt variant="small">{t(k === "ring" ? "chat.ringtone" : "chat.messageTone")}: {c?.name ?? t("chat.customNone")}</Txt>
+            <Row gap={0.75} style={{ flexWrap: "wrap" }}>
+              <Button small kind="secondary" title={t("chat.customPick")} onPress={() => pick(k)} />
+              {c && <Button small kind="ghost" title={playing === `c-${k}` ? t("chat.stopTone") : t("chat.previewTone")} onPress={() => preview(`c-${k}`, c.uri)} />}
+              {c && <Button small kind="ghost" title={t("chat.customRemove")} onPress={() => { void clearCustomTone(k).then(() => force((x) => x + 1)); }} />}
+            </Row>
+          </View>
+        );
+      })}
     </View>
   );
 }

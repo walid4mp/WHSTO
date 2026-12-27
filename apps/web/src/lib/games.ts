@@ -75,7 +75,7 @@ export type RoomSettings = {
   mode: GameMode; seats: number; rotation: Rotation; allowPartners: boolean; queueJoin: "single" | "pair" | "both"; autoStart: boolean;
   joinPolicy: "open" | "request" | "invite"; spectators: "everyone" | "members" | "off"; maxSpectators: number;
   chat: "everyone" | "players_during_match" | "off"; voice: "off" | "approval" | "open" | "friends"; spectatorsCanSpeak: boolean;
-  gifts: boolean; effects: boolean; aiFill: boolean; aiLevel: AiLevel; aiMax: number; reconnectSec: number; absence: "forfeit" | "ai" | "wait";
+  gifts: boolean; effects: boolean; aiFill: boolean; aiLevel: AiLevel; aiMax: number; reconnectSec: number; timeControl?: TimeControl; absence: "forfeit" | "ai" | "wait";
   successorId: string | null; successorPolicy: "moderator" | "oldest_member" | "none";
   /** قيود فرضتها إدارة المنصة: تسري على الجميع ولا يغيّرها المالك */
   adminLocks?: AdminLocks;
@@ -102,3 +102,7 @@ export type RoomMessage = {
   id: string; roomId: string; userId: string | null; kind: "text" | "quick" | "emoji" | "system" | "gift"; body: string | null;
   data: Record<string, unknown>; reactions: Record<string, string[]>; deletedAt: string | null; createdAt: string; user: Card | null;
 };
+
+/** أنظمة وقت الشطرنج (دقائق+زيادة بالثواني)؛ الخادم يتحقق منها ويطبق الساعة */
+export const TIME_CONTROLS = ["none", "1+0", "3+2", "5+0", "10+0", "15+10", "30+0"] as const;
+export type TimeControl = (typeof TIME_CONTROLS)[number];

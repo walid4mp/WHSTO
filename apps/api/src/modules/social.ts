@@ -1,4 +1,5 @@
 import { staticUrl } from "../lib/identity.js";
+import { waveformPeaks } from "../lib/reel-mix.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
@@ -210,6 +211,22 @@ export default async function socialRoutes(app: FastifyInstance) {
         like ? sql`(lower(${MT.title}) LIKE ${like} OR lower(coalesce(${MT.artist}, '')) LIKE ${like})` : undefined))
       .orderBy(MT.sort, desc(MT.usageCount)).limit(100);
     return { items: rows.map((r) => trackView(r.t, r.m)) };
+  });
+
+  /** شكل موجة مقطع (من المكتبة أو ملف صوتي رفعه المستخدم نفسه) لشريط القص */
+  app.get("/music/waveform", { preHandler: requireAuth, config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (req) => {
+    const q = parse(z.object({ trackId: z.string().uuid().optional(), mediaId: z.string().uuid().optional() })
+      .refine((v) => !!v.trackId !== !!v.mediaId, "music_source"), req.query);
+    if (q.trackId) {
+      const [t] = await db.select({ id: MT.id }).from(MT).where(and(eq(MT.id, q.trackId), eq(MT.active, true)));
+      if (!t) throw notFound("invalid_music");
+    } else {
+      const [m] = await db.select({ ownerId: schema.media.ownerId, kind: schema.media.kind }).from(schema.media).where(eq(schema.media.id, q.mediaId!));
+      if (!m || m.ownerId !== me(req).id) throw notFound("invalid_music");
+    }
+    const peaks = await waveformPeaks(q).catch(() => null);
+    if (!peaks) throw notFound("invalid_music");
+    return { peaks };
   });
 
   // ── ملصقات الريلز: تصويت أو إجابة ──

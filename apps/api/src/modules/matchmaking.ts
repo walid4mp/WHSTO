@@ -1,6 +1,7 @@
 /**
  * المطابقة العشوائية (خصم بمستوى قريب، تتسع نافذة التصنيف مع الانتظار) وإدارة الألعاب في لوحة الإدارة.
  */
+import { DEFAULT_TIME_CONTROL } from "../lib/chess.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { and, asc, desc, eq, gte, inArray, sql } from "drizzle-orm";
@@ -76,7 +77,7 @@ export async function tryMatch(gameId: string, slug: string, mode: GameMode) {
     }
     if (!group) return null;
     const seats: SeatSpec[] = teams ? [{ seat: 0, userId: teams[0][0] }, { seat: 1, userId: teams[1][0] }, { seat: 2, userId: teams[0][1] }, { seat: 3, userId: teams[1][1] }] : group.map((t, i) => ({ seat: i, userId: t.userId }));
-    const s = await createMatch({ slug, hostId: group[0].userId, kind: "match", mode, seats, start: true }, tx);
+    const s = await createMatch({ slug, hostId: group[0].userId, kind: "match", mode, seats, start: true, timeControl: DEFAULT_TIME_CONTROL }, tx);
     await tx.update(MM).set({ status: "matched", sessionId: s.id }).where(inArray(MM.id, group.map((t) => t.id)));
     return { session: s, users: group.map((t) => t.userId) };
   });

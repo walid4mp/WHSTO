@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View, useWindowDimensions } from "react-native";
 import { useI18n } from "../../lib/i18n";
 import { C, R, S } from "../../lib/theme";
@@ -7,7 +7,30 @@ import { Button, Row, Txt } from "../ui";
 export type ChessView = {
   board: (string | null)[]; turn: number; winnerSeat: number | null; draw: boolean; check: boolean;
   reason: string | null; lastMove: { from: number; to: number } | null;
+  /** ساعة الشطرنج: المتبقي لكل لون (مللي ثانية)، وبداية الدور الحالي، ووقت الخادم لحظة الإرسال */
+  clock?: { base: number; inc: number } | null; left?: [number, number] | null; clockStart?: number | null; clockNow?: number;
   legal: { from: string; to: string; promo: string | null }[];
+};
+
+/** الوقت المتبقي لكل لون الآن، محسوباً من ساعة الخادم (فرق ساعة الجهاز يُصحَّح بـ clockNow) */
+export function useChessClock(state: ChessView): [number, number] | null {
+  const [now, setNow] = useState(() => Date.now());
+  const skew = useMemo(() => (state.clockNow ? Date.now() - state.clockNow : 0), [state.clockNow]);
+  const running = !!state.left && state.clockStart != null && state.winnerSeat === null && !state.draw;
+  useEffect(() => {
+    if (!running) return;
+    const id = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(id);
+  }, [running]);
+  if (!state.left) return null;
+  const used = running ? Math.max(0, now - skew - state.clockStart!) : 0;
+  return state.turn === 0 ? [Math.max(0, state.left[0] - used), state.left[1]] : [state.left[0], Math.max(0, state.left[1] - used)];
+}
+export const fmtClock = (ms: number) => {
+  const s = ms < 10_000 ? Math.ceil(ms / 100) / 10 : Math.ceil(ms / 1000);
+  if (ms < 10_000) return s.toFixed(1);
+  const m = Math.floor(s / 60);
+  return `${m}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 };
 
 const GLYPH: Record<string, string> = { k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" };
@@ -38,8 +61,23 @@ export function ChessBoard({ state, seat, canMove, onMove, maxWidth }: { state: 
     setSel(mine(state.board[i]) && sel !== sq ? sq : null);
   };
   const rows = Array.from({ length: 8 }, (_, r) => Array.from({ length: 8 }, (_, f) => (seat === 1 ? 63 - (r * 8 + f) : r * 8 + f)));
+  const clock = useChessClock(state);
+  const over = state.winnerSeat !== null || state.draw;
+  const Clock = ({ s }: { s: number }) => {
+    if (!clock) return null;
+    const on = !over && state.turn === s, low = clock[s] < 20_000;
+    return (
+      <View testID={`chess-clock-${s}`} accessibilityLabel={`${t(s === 0 ? "games.chess.white" : "games.chess.black")} ${fmtClock(clock[s])}`}
+        style={{ width: size, flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: S(1.5), paddingVertical: S(0.75), borderRadius: R.md,
+          backgroundColor: on ? (low ? "rgba(240,80,110,0.22)" : "rgba(124,92,255,0.22)") : C.surface2, borderWidth: 1, borderColor: on ? (low ? C.danger : C.violet) : C.border }}>
+        <Txt variant="small">{t(s === 0 ? "games.chess.white" : "games.chess.black")}</Txt>
+        <Text style={{ fontSize: 22, fontVariant: ["tabular-nums"], fontWeight: "700", color: low && on ? C.danger : C.text }}>{fmtClock(clock[s])}</Text>
+      </View>
+    );
+  };
   return (
     <View style={{ alignItems: "center", gap: S(1.5) }}>
+      <Clock s={1 - seat} />
       <View style={{ width: size, height: size, borderRadius: R.md, overflow: "hidden", borderWidth: 1, borderColor: C.borderStrong, direction: "ltr" }}>
         {rows.map((row, r) => (
           <View key={r} style={{ flexDirection: "row" }}>
@@ -62,6 +100,7 @@ export function ChessBoard({ state, seat, canMove, onMove, maxWidth }: { state: 
           </View>
         ))}
       </View>
+      <Clock s={seat} />
       {promo && (
         <View style={{ gap: S(1), alignItems: "center" }}>
           <Txt variant="muted">{t("games.chess.promote")}</Txt>

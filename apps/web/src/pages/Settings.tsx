@@ -10,7 +10,7 @@ import { LOCALES, useI18n, type Locale } from "../lib/i18n";
 import { getAppearance, setAppearance, type AppearancePref } from "../lib/theme";
 import { setMotionPref, useMotion } from "../lib/motion";
 import { fmtDate } from "../lib/format";
-import { MESSAGE_TONES, RINGTONES, playSound, setTonePrefs, type MessageTone, type Ringtone } from "../lib/tones";
+import { CUSTOM_TONE_MAX, MESSAGE_TONES, NOTIFICATION_TONES, RINGTONES, clearCustomTone, customToneName, loadCustomTones, playSound, previewCustomTone, setCustomTone, setTonePrefs, type CustomKind, type MessageTone, type NotificationTone, type Ringtone } from "../lib/tones";
 import { Async, Field, Tabs, Verified, useAsync, useToast } from "../components/ui";
 import { BENEFIT_KEYS, loadVerificationTypes, purchaseKey, txt, typeOf, useVerificationTypes } from "../lib/verification";
 import { waitReady } from "../components/Composer";
@@ -19,7 +19,7 @@ import { UsernameCard } from "../components/UsernameCard";
 import { ChatLockSettings } from "../components/chat/Collab";
 import { SafetyCenter } from "../components/SafetyCenter";
 
-type S = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; commentsFrom?: string; mentionsFrom?: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; feedScope: FeedScope; suggestNotifications: boolean; ringtone: Ringtone; messageTone: MessageTone; vibrate: boolean; showTyping?: boolean; presenceStatus?: "auto" | "busy" | "dnd" | "calls"; presenceText?: string | null; presenceUntil?: string | null; defaultDisappearingSeconds?: number | null; profileVisits?: boolean; hideSignupCountry?: boolean; pushPreviews?: boolean };
+type S = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; commentsFrom?: string; mentionsFrom?: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; feedScope: FeedScope; suggestNotifications: boolean; ringtone: Ringtone; messageTone: MessageTone; notificationTone?: NotificationTone; vibrate: boolean; showTyping?: boolean; presenceStatus?: "auto" | "busy" | "dnd" | "calls"; presenceText?: string | null; presenceUntil?: string | null; defaultDisappearingSeconds?: number | null; profileVisits?: boolean; hideSignupCountry?: boolean; pushPreviews?: boolean };
 
 /** حالتي: تلقائي/مشغول/عدم الإزعاج مع نص ومدة اختياريين */
 function StatusCard({ v, onSaved }: { v: S; onSaved: (x: Partial<S>) => void }) {
@@ -321,7 +321,55 @@ function SoundPrefs({ v, save }: { v: S; save: (p: Partial<S>) => void }) {
           </button>
         </div>
       </Field>
+      <Field label={t("chat.notificationTone")}>
+        <div className="row">
+          <select className="input grow" value={v.notificationTone ?? "glass"} onChange={(e) => set({ notificationTone: e.target.value as NotificationTone })} data-testid="notification-tone">
+            {NOTIFICATION_TONES.map((k) => <option key={k} value={k}>{t(`chat.notif_${k}`)}</option>)}
+          </select>
+          <button type="button" className="btn btn-sm" disabled={v.notificationTone === "none"} onClick={() => preview("notif", () => playSound(`notif-${v.notificationTone ?? "glass"}`))} data-testid="notification-tone-preview">
+            <Icon name="play" size={14} /> {t("chat.previewTone")}
+          </button>
+        </div>
+      </Field>
       <Toggle label={t("chat.vibrate")} checked={v.vibrate} onChange={(x) => set({ vibrate: x })} />
+      <CustomTones preview={preview} playing={playing} />
+    </div>
+  );
+}
+
+/** نغمة من ملف على جهاز المستخدم (باختياره) للرنين أو الرسائل؛ تبقى في هذا المتصفح ولا تُرفع */
+function CustomTones({ preview, playing }: { preview: (key: string, start: () => { stop: () => void }) => void; playing: string | null }) {
+  const { t } = useI18n();
+  const [, force] = useState(0);
+  const [msg, setMsg] = useState<string | null>(null);
+  useEffect(() => { void loadCustomTones().then(() => force((x) => x + 1)); }, []);
+  const pick = async (kind: CustomKind, f: File | undefined) => {
+    if (!f) return;
+    const r = await setCustomTone(kind, f);
+    setMsg(r === "ok" ? null : r === "type" ? t("chat.customType") : r === "size" ? t("chat.customSize", { mb: CUSTOM_TONE_MAX / 1048576 }) : t("chat.customError"));
+    force((x) => x + 1);
+  };
+  return (
+    <div className="stack-1" data-testid="custom-tones">
+      <b className="small">{t("chat.customTone")}</b>
+      <p className="xs muted">{t("chat.customHint")}</p>
+      {(["ring", "msg"] as const).map((k) => {
+        const name = customToneName(k);
+        return (
+          <div key={k} className="row" style={{ flexWrap: "wrap", gap: 8 }}>
+            <span className="small grow">{t(k === "ring" ? "chat.ringtone" : "chat.messageTone")}: <b data-testid={`custom-${k}-name`}>{name ?? t("chat.customNone")}</b></span>
+            <label className="btn btn-sm">
+              <Icon name="upload" size={14} /> {t("chat.customPick")}
+              <input type="file" accept="audio/*" hidden data-testid={`custom-${k}-file`} onChange={(e) => { void pick(k, e.target.files?.[0]); e.target.value = ""; }} />
+            </label>
+            {name && <>
+              <button type="button" className="btn btn-sm" onClick={() => preview(`c-${k}`, () => previewCustomTone(k))}><Icon name={playing === `c-${k}` ? "pause" : "play"} size={14} /> {t("chat.previewTone")}</button>
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => { void clearCustomTone(k).then(() => force((x) => x + 1)); }} data-testid={`custom-${k}-clear`}>{t("chat.customRemove")}</button>
+            </>}
+          </div>
+        );
+      })}
+      {msg && <div className="alert alert-error small">{msg}</div>}
     </div>
   );
 }

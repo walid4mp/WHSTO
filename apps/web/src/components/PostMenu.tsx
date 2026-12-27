@@ -114,7 +114,7 @@ export function usePostMenu({ post, setPost, onRemoved, onAuthorHidden, onEdited
     const c = new AbortController(); ctl.current = c;
     setDl(0);
     try {
-      await downloadPost(realId, (p) => setDl(p), c.signal);
+      await downloadPost(realId, (p) => setDl(p), c.signal, (s) => toast(t(s === "preparing" ? "reels.mixPreparing" : "reels.mixFallback")));
       toast(t("postMenu.downloadedWeb"));
     } catch (e) {
       if (c.signal.aborted) return;

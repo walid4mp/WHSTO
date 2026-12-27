@@ -6,11 +6,11 @@ import { errorText } from "../lib/errors";
 import { useI18n, useLocalized } from "../lib/i18n";
 import { fmtDay, fmtNum } from "../lib/format";
 import { getSocket } from "../lib/realtime";
-import { loadGames, maxSeats, useNow, type AiLevel, type GameInfo, type GameMode, type Loc, type MatchView } from "../lib/games";
+import { loadGames, maxSeats, useNow, type AiLevel, type GameInfo, type GameMode, type Loc, type MatchView, type TimeControl } from "../lib/games";
 import { Async, Empty, ErrorState, Field, Modal, Tabs, UserLine, useAsync, useToast } from "../components/ui";
 import { Icon } from "../components/Icon";
 import { MatchBoard, useMatch } from "../components/games/MatchBoard";
-import { CreateRoomModal, JoinByCode, RoomCard, UserSearch, type RoomListItem } from "../components/games/RoomBits";
+import { CreateRoomModal, JoinByCode, RoomCard, TimeControlPicker, UserSearch, type RoomListItem } from "../components/games/RoomBits";
 
 type UserCard = { id: string; username: string; displayName: string; avatarUrl: string | null; verifiedType?: string | null };
 type TabKey = "play" | "rooms" | "matches" | "stats" | "board" | "achievements" | "competitions";
@@ -126,11 +126,12 @@ function AiModal({ game, onClose }: { game: GameInfo; onClose: () => void }) {
   const [mode, setMode] = useState<GameMode>(game.meta?.defaultMode ?? modes[0]);
   const max = (game.meta?.seats[mode]?.[1] ?? 2) - 1;
   const [count, setCount] = useState(1);
+  const [tc, setTc] = useState<TimeControl>("none");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const start = async () => {
     setBusy(true); setErr(null);
-    try { const r = await api<{ session: MatchView }>(`/games/${game.slug}/ai`, { body: { level, mode, aiCount: mode === "ffa" ? Math.min(count, max) : undefined } }); nav(`/games/session/${r.session.id}`); }
+    try { const r = await api<{ session: MatchView }>(`/games/${game.slug}/ai`, { body: { level, mode, aiCount: mode === "ffa" ? Math.min(count, max) : undefined, timeControl: game.slug === "chess" ? tc : undefined } }); nav(`/games/session/${r.session.id}`); }
     catch (e) { setErr(errorText(e, t)); setBusy(false); }
   };
   return (
@@ -139,6 +140,7 @@ function AiModal({ game, onClose }: { game: GameInfo; onClose: () => void }) {
         <Field label={t("gr.aiLevel")}><div className="row" style={{ flexWrap: "wrap" }}>{levels.map((l) => <button key={l} className={`chip ${level === l ? "active" : ""}`} aria-pressed={level === l} onClick={() => setLevel(l)}>{t(`gr.levels.${l}`)}</button>)}</div></Field>
         {modes.length > 1 && <Field label={t("gr.mode")}><div className="row" style={{ flexWrap: "wrap" }}>{modes.map((x) => <button key={x} className={`chip ${mode === x ? "active" : ""}`} aria-pressed={mode === x} onClick={() => setMode(x)}>{t(`gr.modes.${x}`)}</button>)}</div></Field>}
         {mode === "ffa" && max > 1 && <Field label={t("gr.aiCount")}><input className="input" type="number" min={1} max={max} value={count} onChange={(e) => setCount(Math.max(1, Math.min(max, Number(e.target.value) || 1)))} /></Field>}
+        {game.slug === "chess" && <TimeControlPicker value={tc} onChange={setTc} />}
         {mode === "2v2" && <p className="small muted">{t("gr.modes.2v2")}: {t("gr.aiPlayer", { level: t(`gr.levels.${level}`) })} ×3</p>}
         <p className="xs muted">{t("gr.aiNote")}</p>
         {err && <div className="alert alert-error">{err}</div>}
@@ -224,11 +226,12 @@ function Challenge({ game, onClose, onCreated }: { game: GameInfo; onClose: () =
   const [opps, setOpps] = useState<UserCard[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [tc, setTc] = useState<TimeControl>("10+0");
   const need = mode === "1v1" ? 1 : mode === "2v2" ? 2 : Math.max(1, (game.meta?.seats.ffa?.[1] ?? 2) - 1);
   const send = async (list: UserCard[]) => {
     setErr(null); setBusy(true);
     try {
-      const r = await api<{ session: { id: string } }>(`/games/${game.slug}/sessions`, { body: { opponentIds: list.map((u) => u.id), mode, partnerId: mode === "2v2" ? partner?.id : undefined } });
+      const r = await api<{ session: { id: string } }>(`/games/${game.slug}/sessions`, { body: { opponentIds: list.map((u) => u.id), mode, partnerId: mode === "2v2" ? partner?.id : undefined, timeControl: game.slug === "chess" ? tc : undefined } });
       onCreated(r.session.id);
     } catch (x) { setErr(errorText(x, t)); setBusy(false); }
   };
@@ -245,6 +248,7 @@ function Challenge({ game, onClose, onCreated }: { game: GameInfo; onClose: () =
         {modes.length > 1 && <div className="row" style={{ flexWrap: "wrap" }}>{modes.map((x) => <button key={x} className={`chip ${mode === x ? "active" : ""}`} aria-pressed={mode === x} onClick={() => { setMode(x); setOpps([]); setPartner(null); }}>{t(`gr.modes.${x}`)}</button>)}</div>}
         {mode === "2v2" && partner && <div className="row between card"><span className="small">{t("gr.partner")}</span><UserLine u={partner} size={28} /><button className="icon-btn" aria-label={t("common.cancel")} onClick={() => setPartner(null)}><Icon name="x" size={18} /></button></div>}
         {opps.map((u) => <div key={u.id} className="row between card"><span className="small">{t("games.opponent")}</span><UserLine u={u} size={28} /><button className="icon-btn" aria-label={t("common.cancel")} onClick={() => setOpps((x) => x.filter((y) => y.id !== u.id))}><Icon name="x" size={18} /></button></div>)}
+        {game.slug === "chess" && <TimeControlPicker value={tc} onChange={setTc} />}
         {(mode === "1v1" || (mode === "2v2" ? !partner || opps.length < 2 : opps.length < need)) && (
           <UserSearch label={mode === "2v2" && !partner ? t("gr.partner") : t("games.opponent")} onPick={pick} exclude={[...chosen, user?.id ?? ""]} />
         )}

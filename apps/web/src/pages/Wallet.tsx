@@ -7,6 +7,7 @@ import { fmtDate, fmtMoney, fmtNum } from "../lib/format";
 import { Async, Empty, Tabs, useAsync } from "../components/ui";
 import { Icon } from "../components/Icon";
 import { siteUrl } from "../lib/base";
+import { GiftHistory } from "../components/GiftHistory";
 
 type W = { coins: number; promoCoins: number; diamonds: number; frozen: boolean; diamondsEstimatedValueUsd: number };
 type Pkg = { id: string; sku: string; coins: number; bonusCoins: number; priceCents: number; currency: string };
@@ -16,7 +17,7 @@ type Pay = { id: string; provider: string; status: string; amountCents: number; 
 export default function Wallet() {
   const { t, locale } = useI18n();
   const [params] = useSearchParams();
-  const [tab, setTab] = useState<"recharge" | "history" | "payments">("recharge");
+  const [tab, setTab] = useState<"recharge" | "history" | "gifts" | "payments">(() => (params.get("tab") === "gifts" ? "gifts" : "recharge"));
   const wallet = useAsync(() => api<{ wallet: W }>("/wallet"), []);
   const pk = useAsync(() => api<{ items: Pkg[]; providers: { stripe: boolean; googlePlay: boolean; apple: boolean } }>("/wallet/packages"), []);
   const tx = useAsync(() => tab === "history" ? api<{ items: Tx[] }>("/wallet/transactions") : Promise.resolve({ items: [] as Tx[] }), [tab]);
@@ -55,7 +56,8 @@ export default function Wallet() {
           <p className="small muted">{t("wallet.notes")}</p>
         </div>
       )}</Async>
-      <Tabs value={tab} onChange={setTab} items={[["recharge", t("wallet.recharge")], ["history", t("wallet.history")], ["payments", t("wallet.payments")]]} />
+      <Tabs value={tab} onChange={setTab} items={[["recharge", t("wallet.recharge")], ["history", t("wallet.history")], ["gifts", t("giftLog.title")], ["payments", t("wallet.payments")]]} />
+      {tab === "gifts" && <GiftHistory />}
       {tab === "recharge" && (
         <Async s={pk}>{(d) => (
           <div className="stack">

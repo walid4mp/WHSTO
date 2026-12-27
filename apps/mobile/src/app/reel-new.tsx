@@ -20,6 +20,7 @@ import { Slider } from "../components/stories/Slider";
 import { COLORS, EMOJIS, LIMITS, STICKER_SPOTS, VB_H, VB_W, WHSTO_STICKERS, clamp, type Overlay, type Sticker, type Stroke } from "../components/stories/model";
 import { MentionComposer, type ComposerHandle } from "../components/comments/MentionComposer";
 import { ReelStage } from "../components/reels/ReelStage";
+import { MusicWaveform } from "../components/reels/MusicWaveform";
 import { ASPECTS, EFFECTS, FILTERS, FILTER_SWATCH, SPEEDS, outDuration, type Aspect, type Effect, type Filter, type ReelEdit, type ReelMusic } from "../components/reels/model";
 import { useHoldPlayback } from "../lib/playback";
 
@@ -370,6 +371,7 @@ export default function NewReel() {
                     <Row><Icon name="music" size={18} color={C.gold} /><Txt variant="bold" style={{ flex: 1 }} numberOfLines={1} testID="reel-music-selected">{music.source === "library" ? [music.track.title, music.track.artist].filter(Boolean).join(" · ") : music.name}</Txt></Row>
                     {music.source === "own" && music.state !== "ready" && <Txt variant="faint" style={{ color: music.state === "error" ? C.danger : C.faint }}>{music.state === "error" ? errorText(music.error, t) : music.state === "processing" ? t("upload.processing") : t("upload.uploading", { p: Math.round(music.p * 100) })}</Txt>}
                     {!!musicDur && musicDur > 2 && (<>
+                      <MusicWaveform trackId={musicRef?.trackId} mediaId={musicRef?.mediaId} duration={musicDur} start={mRange.start} end={mRange.end} />
                       <Slider label={t("re.musicStart")} value={mRange.start} min={0} max={Math.max(0, Math.floor(musicDur - 1))} step={1} onChange={(v) => setMRange((r) => ({ ...r, start: v, end: r.end !== undefined ? Math.min(musicDur, Math.max(v + 1, Math.min(r.end, v + (mus.maxClipSec ?? 60)))) : undefined }))} format={(v) => `${Math.floor(v)}s`} testID="music-start" />
                       <Slider label={t("re.musicEnd")} value={mRange.end ?? musicDur} min={mRange.start + 1} max={Math.min(musicDur, mRange.start + (mus.maxClipSec ?? 60))} step={1} onChange={(v) => setMRange((r) => ({ ...r, end: v }))} format={(v) => `${Math.floor(v)}s`} testID="music-end" />
                     </>)}

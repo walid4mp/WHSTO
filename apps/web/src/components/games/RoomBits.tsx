@@ -6,7 +6,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { api } from "../../lib/api";
 import { errorText } from "../../lib/errors";
 import { useI18n, useLocalized } from "../../lib/i18n";
-import { AI_LEVELS, ROTATIONS, loadGames, secondsLeft, useNow, type Card, type GameInfo, type GameMode, type Loc, type RoomFor, type RoomSettings } from "../../lib/games";
+import { AI_LEVELS, ROTATIONS, TIME_CONTROLS, loadGames, secondsLeft, useNow, type Card, type GameInfo, type GameMode, type Loc, type RoomFor, type RoomSettings, type TimeControl } from "../../lib/games";
 import { Async, Avatar, Field, Modal, UserLine, useAsync } from "../ui";
 import { Icon } from "../Icon";
 
@@ -83,8 +83,20 @@ export function JoinByCode() {
 const DEFAULTS: Omit<RoomSettings, "mode" | "seats"> = {
   rotation: "winner_stays", allowPartners: true, queueJoin: "both", autoStart: true, joinPolicy: "request", spectators: "everyone", maxSpectators: 100,
   chat: "everyone", voice: "approval", spectatorsCanSpeak: false, gifts: true, effects: true, aiFill: false, aiLevel: "medium", aiMax: 1,
-  reconnectSec: 120, absence: "forfeit", successorId: null, successorPolicy: "moderator",
+  reconnectSec: 120, timeControl: "10+0", absence: "forfeit", successorId: null, successorPolicy: "moderator",
 };
+
+/** اختيار نظام وقت الشطرنج (الدقائق + الزيادة بعد كل نقلة) */
+export function TimeControlPicker({ value, onChange }: { value: TimeControl; onChange: (v: TimeControl) => void }) {
+  const { t } = useI18n();
+  return (
+    <Field label={t("games.chess.timeControl")} hint={t("games.chess.timeHint")}>
+      <div className="row" style={{ flexWrap: "wrap" }} role="radiogroup" aria-label={t("games.chess.timeControl")} data-testid="time-control">
+        {TIME_CONTROLS.map((k) => <button key={k} type="button" role="radio" className={`chip ${value === k ? "active" : ""}`} aria-checked={value === k} onClick={() => onChange(k)} dir="ltr">{k === "none" ? t("games.chess.noClock") : k}</button>)}
+      </div>
+    </Field>
+  );
+}
 
 function Choice<T extends string>({ label, value, options, onChange, disabled }: { label: string; value: T; options: Array<[T, string]>; onChange: (v: T) => void; disabled?: boolean }) {
   return <Field label={label}><select className="input" value={value} disabled={disabled} onChange={(e) => onChange(e.target.value as T)}>{options.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>;
@@ -115,6 +127,7 @@ export function RoomSettingsFields({ game, value, onChange, lockShape, owner, me
       <Choice label={t("gr.joinPolicy")} value={value.joinPolicy} options={(["open", "request", "invite"] as const).map((k) => [k, t(`gr.joinPolicies.${k}`)])} onChange={(v) => set("joinPolicy", v)} />
       <Choice label={t("gr.rotation")} value={value.rotation} options={ROTATIONS.map((k) => [k, t(`gr.rotations.${k}`)])} onChange={(v) => set("rotation", v)} />
       <Toggle label={t("gr.autoStart")} value={value.autoStart} onChange={(v) => set("autoStart", v)} />
+      {game.slug === "chess" && <TimeControlPicker value={value.timeControl ?? "10+0"} onChange={(v) => set("timeControl", v)} />}
       <button type="button" className="btn btn-ghost btn-sm" style={{ justifySelf: "start" }} aria-expanded={adv} onClick={() => setAdv(!adv)}><Icon name="sliders" size={16} /> {t("gr.advanced")}</button>
       {adv && (
         <div className="stack">

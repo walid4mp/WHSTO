@@ -14,7 +14,11 @@ export interface ChessState {
   ep: number | null;
   halfmove: number;
   check: boolean;
-  reason: "checkmate" | "stalemate" | "fifty_moves" | "repetition" | "insufficient" | null;
+  reason: "checkmate" | "stalemate" | "fifty_moves" | "repetition" | "insufficient" | "timeout" | "timeout_insufficient" | null;
+  /** ساعة الشطرنج (اختيارية): الوقت الأساسي والزيادة بالمللي ثانية، والمتبقي لكل لون، وبداية الدور الحالي */
+  clock?: { base: number; inc: number } | null;
+  left?: [number, number] | null;
+  clockStart?: number | null;
   lastMove: { from: number; to: number } | null;
   history: Record<string, number>;
 }
@@ -163,18 +167,41 @@ function insufficient(b: Sq[]): boolean {
 const posKey = (s: Pick<ChessState, "board" | "turn" | "castling" | "ep">) =>
   s.board.map((p) => p ?? ".").join("") + s.turn + s.castling + (s.ep ?? "-");
 
+/** أنظمة الوقت المتاحة: «دقائق+زيادة بالثواني» */
+export const TIME_CONTROLS = ["none", "1+0", "3+2", "5+0", "10+0", "15+10", "30+0"] as const;
+export type TimeControl = (typeof TIME_CONTROLS)[number];
+/** للبحث عن خصم وللغرف الجديدة */
+export const DEFAULT_TIME_CONTROL: TimeControl = "10+0";
+export function parseTimeControl(tc?: string | null): { base: number; inc: number } | null {
+  if (!tc || tc === "none" || !(TIME_CONTROLS as readonly string[]).includes(tc)) return null;
+  const [m, i] = tc.split("+").map(Number);
+  return { base: m * 60_000, inc: i * 1000 };
+}
+/** هل يملك اللون مادة تكفي نظرياً للكش مات؟ (عند نفاد وقت الخصم: بلا مادة كافية = تعادل) */
+function canMate(b: Sq[], color: number): boolean {
+  const mine = b.filter((p): p is string => !!p && colorOf(p) === color && p.toLowerCase() !== "k").map((p) => p.toLowerCase());
+  if (mine.some((p) => p === "q" || p === "r" || p === "p")) return true;
+  return mine.length >= 2;
+}
+
 const sqName = (i: number) => String.fromCharCode(97 + (i & 7)) + (8 - (i >> 3));
 
 export const chess = {
-  init(): ChessState {
+  init(o: { timeControl?: string | null; start?: boolean } = {}): ChessState {
     const board = [...START].map((c) => (c === " " ? null : c));
-    const s: ChessState = { board, turn: 0, moves: 0, winnerSeat: null, draw: false, castling: "KQkq", ep: null, halfmove: 0, check: false, reason: null, lastMove: null, history: {} };
+    const clock = parseTimeControl(o.timeControl);
+    const s: ChessState = { board, turn: 0, moves: 0, winnerSeat: null, draw: false, castling: "KQkq", ep: null, halfmove: 0, check: false, reason: null, lastMove: null, history: {},
+      clock, left: clock ? [clock.base, clock.base] : null, clockStart: clock && o.start !== false ? Date.now() : null };
     s.history[posKey(s)] = 1;
     return s;
   },
   move(s: ChessState, seat: number, m: { from?: string; to?: string; promotion?: string }): ChessState {
     if (s.winnerSeat !== null || s.draw) throw new Error("game_over");
     if (seat !== s.turn) throw new Error("not_your_turn");
+    const now = Date.now();
+    // نفد الوقت قبل وصول الحركة: تُحسم بالوقت (المؤقت الدوري يلتقطها عادةً قبل ذلك)
+    const flagged = chess.tick(s, now);
+    if (flagged) return flagged;
     const from = sqIndex(m.from ?? ""), to = sqIndex(m.to ?? "");
     if (from < 0 || to < 0) throw new Error("illegal_move");
     const cands = legalMoves(s, seat).filter((x) => x.from === from && x.to === to);
@@ -187,6 +214,11 @@ export const chess = {
       mv = found;
     }
     const next: ChessState = { ...s, ...apply(s, mv), turn: 1 - seat, moves: s.moves + 1, lastMove: { from, to }, history: { ...s.history } };
+    if (s.clock && s.left) {
+      const left: [number, number] = [...s.left];
+      left[seat] = Math.max(0, left[seat] - (s.clockStart != null ? now - s.clockStart : 0)) + s.clock.inc;
+      next.left = left; next.clockStart = now;
+    }
     const key = posKey(next);
     next.history[key] = (next.history[key] ?? 0) + 1;
     const opp = 1 - seat;
@@ -198,13 +230,29 @@ export const chess = {
     } else if (next.halfmove >= 100) { next.draw = true; next.reason = "fifty_moves"; }
     else if (next.history[key] >= 3) { next.draw = true; next.reason = "repetition"; }
     else if (insufficient(next.board)) { next.draw = true; next.reason = "insufficient"; }
+    if (next.winnerSeat !== null || next.draw) next.clockStart = null;
     return next;
+  },
+  /** موعد نفاد وقت صاحب الدور (للمؤقت الدوري على الخادم) */
+  nextAt(s: ChessState): number | null {
+    if (!s.clock || !s.left || s.clockStart == null || s.winnerSeat !== null || s.draw) return null;
+    return s.clockStart + s.left[s.turn];
+  },
+  /** نفاد الوقت: يخسر صاحب الدور، إلا إن لم يملك خصمه مادة تكفي للكش مات فتعادل */
+  tick(s: ChessState, now: number): ChessState | null {
+    const due = chess.nextAt(s);
+    if (due === null || now < due) return null;
+    const left: [number, number] = [...s.left!]; left[s.turn] = 0;
+    const opp = 1 - s.turn;
+    return canMate(s.board, opp)
+      ? { ...s, left, clockStart: null, winnerSeat: opp, reason: "timeout" }
+      : { ...s, left, clockStart: null, draw: true, reason: "timeout_insufficient" };
   },
   /** يُرسل للعميل الحركات القانونية لصاحب الدور (للتلميح فقط؛ الخادم يتحقق دائماً) ويحذف سجل المواقع */
   redact(s: ChessState, seat: number | null) {
     const { history: _h, ...rest } = s;
     const over = s.winnerSeat !== null || s.draw;
     const legal = !over && seat === s.turn ? legalMoves(s, seat).map((m) => ({ from: sqName(m.from), to: sqName(m.to), promo: m.promo ?? null })) : [];
-    return { ...rest, legal };
+    return { ...rest, legal, clockNow: s.clock ? Date.now() : undefined };
   },
 };

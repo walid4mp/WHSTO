@@ -1,7 +1,7 @@
 import { hasBoost, shownStats, social } from "../lib/social-settings.js";
 import { suggestPeople } from "./discovery.js";
 import type { FastifyInstance } from "fastify";
-import { MESSAGE_TONES, RINGTONES } from "../lib/tones.js";
+import { MESSAGE_TONES, NOTIFICATION_TONES, RINGTONES } from "../lib/tones.js";
 import { z } from "zod";
 import { and, desc, eq, gt, ilike, inArray, lt, ne, notInArray, or, sql } from "drizzle-orm";
 import { db, schema } from "../db/index.js";
@@ -292,7 +292,7 @@ export default async function userRoutes(app: FastifyInstance) {
       commentsFrom: z.enum(["everyone", "followers", "following", "friends", "none"]), mentionsFrom: z.enum(["everyone", "following", "none"]),
       sensitiveContentFilter: z.boolean(), shareFriendActivity: z.boolean(), adPersonalization: z.boolean(),
       notificationPrefs: z.record(z.string(), z.boolean()), interests: z.array(z.string().max(32)).max(30),
-      ringtone: z.enum(RINGTONES), messageTone: z.enum(MESSAGE_TONES), vibrate: z.boolean(),
+      ringtone: z.enum(RINGTONES), messageTone: z.enum(MESSAGE_TONES), notificationTone: z.enum(NOTIFICATION_TONES), vibrate: z.boolean(),
       feedScope: z.object({ local: z.boolean(), regional: z.boolean(), global: z.boolean(), language: z.boolean() })
         .refine((v) => v.local || v.regional || v.global, "feed_scope_empty"),
       suggestNotifications: z.boolean(),

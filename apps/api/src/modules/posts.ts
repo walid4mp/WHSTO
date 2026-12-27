@@ -1,4 +1,6 @@
 import { webUrl } from "../lib/site.js";
+import { mixVariant, requestMix, type MixEdit } from "../lib/reel-mix.js";
+import { publicMediaUrl, signedMediaUrl } from "../lib/storage.js";
 import { getSetting, regionCountries, RECO_DEFAULTS } from "../lib/identity.js";
 import type { FeedScope } from "../db/schema.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -676,6 +678,17 @@ export default async function postRoutes(app: FastifyInstance) {
       return { kind: m.kind, url, mime: m.kind === "video" ? "video/mp4" : m.mime, filename: `whsto-${p.id.slice(0, 8)}${ready.length > 1 ? `-${i + 1}` : ""}.${ext}` };
     }).filter((x) => !!x.url);
     if (!items.length) throw badRequest("nothing_to_download");
+    // ريلز بموسيقى: نسخة واحدة تجمع الفيديو والموسيقى. أول طلب يجهّزها في الخلفية ويعيد الأصل مع mix: "preparing"
+    const edit = (p.edit ?? {}) as MixEdit;
+    if (edit.music && ready.length === 1 && ready[0].m.kind === "video") {
+      const m = ready[0].m, v = mixVariant(edit);
+      if (m.variants?.[v]) {
+        const url = m.isPrivate ? signedMediaUrl(m.id, v) : publicMediaUrl(m.id, v);
+        return { items: [{ ...items[0], url }], mix: "ready" as const };
+      }
+      requestMix(m.id, edit);
+      return { items, mix: "preparing" as const };
+    }
     return { items };
   });
 

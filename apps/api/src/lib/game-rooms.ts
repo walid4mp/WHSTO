@@ -2,6 +2,7 @@
  * غرف اللعب الدائمة: الإعدادات، الصلاحيات، الحضور اللحظي، الطابور، بدء المباريات المتتالية وتدوير اللاعبين.
  * الغرفة لا تُحذف بانتهاء المباراة؛ تبقى حتى يغلقها مالكها. كل الصلاحيات تُحسب على الخادم.
  */
+import { DEFAULT_TIME_CONTROL, TIME_CONTROLS } from "./chess.js";
 import { randomInt } from "node:crypto";
 import { z } from "zod";
 import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
@@ -42,6 +43,8 @@ export const zRoomSettings = z.object({
   aiLevel: z.enum(AI_LEVELS),
   aiMax: z.number().int().min(0).max(7),
   reconnectSec: z.number().int().min(15).max(600),
+  /** نظام وقت الشطرنج (يُتجاهل في الألعاب الأخرى) */
+  timeControl: z.enum(TIME_CONTROLS),
   absence: z.enum(["forfeit", "ai", "wait"]),
   successorId: z.string().uuid().nullable(),
   successorPolicy: z.enum(["moderator", "oldest_member", "none"]),
@@ -54,7 +57,7 @@ export type RoomSettings = BaseRoomSettings & { adminLocks?: AdminLocks };
 const DEFAULTS: Omit<RoomSettings, "mode" | "seats"> = {
   rotation: "winner_stays", allowPartners: true, queueJoin: "both", autoStart: true, joinPolicy: "request", spectators: "everyone", maxSpectators: 100,
   chat: "everyone", voice: "approval", spectatorsCanSpeak: false, gifts: true, effects: true, aiFill: false, aiLevel: "medium", aiMax: 1,
-  reconnectSec: 120, absence: "forfeit", successorId: null, successorPolicy: "moderator",
+  reconnectSec: 120, timeControl: DEFAULT_TIME_CONTROL, absence: "forfeit", successorId: null, successorPolicy: "moderator",
 };
 /** يدمج الإعدادات مع الافتراضيات ويضبط النمط وعدد المقاعد حسب قواعد اللعبة */
 export function normalizeSettings(slug: string, input: Partial<RoomSettings>, prev?: Partial<RoomSettings>): RoomSettings {
@@ -378,7 +381,7 @@ export async function startRoomMatch(roomId: string, actorId: string | null) {
     if (!a) throw conflict("not_enough_players");
     clearAutoStart(roomId);
     const s = await db.transaction(async (tx) => {
-      const s = await createMatch({ slug: g.slug, hostId: r.ownerId, kind: "room", mode: st.mode, seats: a.seats, roomId, start: true }, tx);
+      const s = await createMatch({ slug: g.slug, hostId: r.ownerId, kind: "room", mode: st.mode, seats: a.seats, roomId, start: true, timeControl: st.timeControl }, tx);
       await tx.delete(Q).where(and(eq(Q.roomId, roomId), or(inArray(Q.userId, a.picked), inArray(Q.partnerId, a.picked))));
       await tx.update(R).set({ lastActivityAt: new Date() }).where(eq(R.id, roomId));
       await logEvent({ roomId, sessionId: s.id, actorId, type: "match_started", data: { players: a.picked, ai: a.seats.filter((x) => !x.userId).length } }, tx);

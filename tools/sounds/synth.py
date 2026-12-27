@@ -93,3 +93,14 @@ write(f"{out}/game-capture.mp3", reverb(b, 0.15))
 b = np.zeros(int(SR * 0.9))                                           # وصول قطعة إلى البيت: أجراس صاعدة
 for i, n in enumerate([79, 83, 86, 91]): place(b, bell(N(n), 0.6) * 0.5, i * 0.08)
 write(f"{out}/game-home.mp3", reverb(b, 0.25))
+
+# --- نغمات الإشعارات (المرحلة 11): أقصر من الرنين وأوضح من تنبيه الرسالة ---
+b = np.zeros(int(SR * 0.9))                       # glass: نغمتا ماريمبا صاعدتان
+for i, n in enumerate([84, 91]): place(b, marimba(N(n), 0.6), i * 0.11)
+write(f"{out}/notif-glass.mp3", reverb(b, 0.25))
+b = np.zeros(int(SR * 1.1))                       # bell: جرسان متتاليان
+for i, n in enumerate([81, 88]): place(b, bell(N(n), 0.9, 0.7) * (1 if i else 0.7), i * 0.14)
+write(f"{out}/notif-bell.mp3", b)
+b = np.zeros(int(SR * 0.6))                       # spark: ثلاث نبضات صاعدة سريعة
+for i, n in enumerate([76, 83, 88]): place(b, soft(N(n), 0.25, 0.005, 0.07), i * 0.07)
+write(f"{out}/notif-spark.mp3", reverb(b, 0.2), 0.75)

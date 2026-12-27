@@ -7,12 +7,15 @@ import { Platform, Vibration } from "react-native";
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from "expo-audio";
 import { api } from "./api";
 import { store } from "./storage";
+import { customTone, loadCustomTones } from "./customTones";
 
 export const RINGTONES = ["whsto", "classic", "chime", "pulse", "silent"] as const;
 export const MESSAGE_TONES = ["pop", "ding", "bubble", "none"] as const;
+export const NOTIFICATION_TONES = ["glass", "bell", "spark", "none"] as const;
 export type Ringtone = (typeof RINGTONES)[number];
 export type MessageTone = (typeof MESSAGE_TONES)[number];
-export type TonePrefs = { ringtone: Ringtone; messageTone: MessageTone; vibrate: boolean };
+export type NotificationTone = (typeof NOTIFICATION_TONES)[number];
+export type TonePrefs = { ringtone: Ringtone; messageTone: MessageTone; notificationTone: NotificationTone; vibrate: boolean };
 
 /* eslint-disable @typescript-eslint/no-require-imports */
 const FILES: Record<string, number> = {
@@ -23,6 +26,9 @@ const FILES: Record<string, number> = {
   "msg-pop": require("../../assets/sounds/msg-pop.mp3"),
   "msg-ding": require("../../assets/sounds/msg-ding.mp3"),
   "msg-bubble": require("../../assets/sounds/msg-bubble.mp3"),
+  "notif-glass": require("../../assets/sounds/notif-glass.mp3"),
+  "notif-bell": require("../../assets/sounds/notif-bell.mp3"),
+  "notif-spark": require("../../assets/sounds/notif-spark.mp3"),
   "call-ringback": require("../../assets/sounds/call-ringback.mp3"),
   "call-end": require("../../assets/sounds/call-end.mp3"),
   "call-busy": require("../../assets/sounds/call-busy.mp3"),
@@ -36,11 +42,12 @@ const FILES: Record<string, number> = {
 };
 /* eslint-enable @typescript-eslint/no-require-imports */
 
-let prefs: TonePrefs = { ringtone: "whsto", messageTone: "pop", vibrate: true };
+let prefs: TonePrefs = { ringtone: "whsto", messageTone: "pop", notificationTone: "glass", vibrate: true };
 let loaded: Promise<void> | null = null;
 
 export function loadTonePrefs(force = false) {
   if (!loaded || force) {
+    void loadCustomTones();
     loaded = api<{ settings: Partial<TonePrefs> }>("/me/settings").then((r) => { prefs = { ...prefs, ...pick(r.settings) }; }, () => { loaded = null; });
   }
   return loaded;
@@ -49,6 +56,7 @@ function pick(s: Partial<TonePrefs>): Partial<TonePrefs> {
   const out: Partial<TonePrefs> = {};
   if (s.ringtone && (RINGTONES as readonly string[]).includes(s.ringtone)) out.ringtone = s.ringtone;
   if (s.messageTone && (MESSAGE_TONES as readonly string[]).includes(s.messageTone)) out.messageTone = s.messageTone;
+  if (s.notificationTone && (NOTIFICATION_TONES as readonly string[]).includes(s.notificationTone)) out.notificationTone = s.notificationTone;
   if (typeof s.vibrate === "boolean") out.vibrate = s.vibrate;
   return out;
 }
@@ -63,6 +71,11 @@ let modeSet = false;
 export function playSound(name: string, opts: { loop?: boolean; volume?: number } = {}): Handle {
   const src = FILES[name];
   if (!src) return none;
+  return playSource(src, opts);
+}
+/** يشغّل ملفاً محلياً على الجهاز (نغمة مخصصة اختارها المستخدم) */
+export const playUri = (uri: string, opts: { loop?: boolean; volume?: number } = {}): Handle => playSource({ uri }, opts);
+function playSource(src: number | { uri: string }, opts: { loop?: boolean; volume?: number }): Handle {
   let p: AudioPlayer | null = null;
   try {
     // النغمات تُسمع حتى في وضع الصامت على iOS (كالرنين)، ولا توقف موسيقى المستخدم للتنبيهات القصيرة
@@ -83,7 +96,8 @@ const vib = (pattern: number | number[], repeat = false) => { if (prefs.vibrate 
 /** رنين مكالمة واردة بالنغمة المختارة، مع اهتزاز متكرر إن كان مفعلاً */
 export function startRingtone(name: Ringtone = prefs.ringtone): Handle {
   vib([0, 900, 1400], true);
-  const h = name === "silent" ? none : playSound(`ring-${name}`, { loop: true });
+  const c = customTone("ring");
+  const h = name === "silent" ? none : c ? playUri(c.uri, { loop: true }) : playSound(`ring-${name}`, { loop: true });
   return { stop: () => { Vibration.cancel(); h.stop(); } };
 }
 export const startRingback = () => playSound("call-ringback", { loop: true, volume: 0.6 });
@@ -91,10 +105,20 @@ export const playCallTone = (k: "end" | "busy" | "connect") => playSound(`call-$
 
 /** تنبيه رسالة واردة: نغمة المحادثة الخاصة إن وُجدت، وإلا النغمة العامة */
 export function playMessageTone(tone?: MessageTone | null) {
+  // نغمة المحادثة الخاصة تتقدم على النغمة المخصصة من الجهاز، وهذه على النغمة العامة
+  const c = !tone ? customTone("msg") : null;
+  if (c) { vib(60); playUri(c.uri, { volume: 0.7 }); return; }
   const t = tone ?? prefs.messageTone;
   if (t === "none") return;
   vib(60);
   playSound(`msg-${t}`, { volume: 0.7 });
+}
+
+/** تنبيه إشعار عام (إعجاب، تعليق، متابعة...) بنغمة مستقلة عن الرسائل والمكالمات */
+export function playNotificationTone(tone: NotificationTone = prefs.notificationTone) {
+  if (tone === "none") return;
+  vib(30);
+  playSound(`notif-${tone}`, { volume: 0.6 });
 }
 
 /** أصوات الألعاب (وضع قطعة، سحب، نرد، خطوة، أسر، وصول): قابلة للكتم من الطاولة، والاختيار محفوظ على الجهاز */

@@ -66,7 +66,7 @@ export function usePostMenu({ post, setPost, onRemoved, onAuthorHidden, onEdit }
     const c = new AbortController(); ctl.current = c;
     setDl(0);
     try {
-      await downloadPost(realId, (p) => setDl(p), c.signal);
+      await downloadPost(realId, (p) => setDl(p), c.signal, (s) => toast(t(s === "preparing" ? "reels.mixPreparing" : "reels.mixFallback")));
       haptic.success();
       toast(t(Platform.OS === "web" ? "postMenu.downloadedWeb" : "postMenu.downloaded"));
     } catch (e) {

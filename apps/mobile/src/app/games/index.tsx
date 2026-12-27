@@ -11,14 +11,14 @@ import { errorText } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import { getSocket } from "../../lib/realtime";
 import { useAsync } from "../../lib/useAsync";
-import { loadGames, maxSeats, useLocalized, useNow, useRefocus, type AiLevel, type Card as UserCard, type GameInfo, type GameMode, type Loc, type MatchView, type RoomListItem } from "../../lib/games";
+import { loadGames, maxSeats, useLocalized, useNow, useRefocus, type AiLevel, type Card as UserCard, type GameInfo, type GameMode, type Loc, type MatchView, type RoomListItem, type TimeControl } from "../../lib/games";
 import { C, R, S } from "../../lib/theme";
 import { Button, Card, Chip, Empty, ErrorState, Gradient, Header, Loading, Notice, Row, Screen, Sheet, Txt, useToast } from "../../components/ui";
 import { Icon } from "../../components/Icon";
 import { Achievements, Leaderboard, XpBadge } from "../../components/games/Progress";
 import { Competitions } from "../../components/games/Competitions";
 import { Pill } from "../../components/games/Pill";
-import { Choice, CreateRoomSheet, JoinByCode, PeoplePicker, PickedUser, RoomCard, Stepper } from "../../components/games/RoomBits";
+import { Choice, CreateRoomSheet, JoinByCode, PeoplePicker, PickedUser, RoomCard, Stepper, TimeControlPicker } from "../../components/games/RoomBits";
 import { ChallengeForm } from "../../components/games/Challenge";
 
 type TabKey = "play" | "rooms" | "matches" | "stats" | "board" | "achievements" | "competitions";
@@ -158,12 +158,13 @@ function AiSheet({ game, onClose }: { game: GameInfo; onClose: () => void }) {
   const [mode, setMode] = useState<GameMode>(game.meta?.defaultMode ?? modes[0]);
   const max = (game.meta?.seats[mode]?.[1] ?? 2) - 1;
   const [count, setCount] = useState(1);
+  const [tc, setTc] = useState<TimeControl>("none");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const start = async () => {
     setBusy(true); setErr(null);
     try {
-      const r = await api<{ session: MatchView }>(`/games/${game.slug}/ai`, { body: { level, mode, aiCount: mode === "ffa" ? Math.min(count, max) : undefined } });
+      const r = await api<{ session: MatchView }>(`/games/${game.slug}/ai`, { body: { level, mode, aiCount: mode === "ffa" ? Math.min(count, max) : undefined, timeControl: game.slug === "chess" ? tc : undefined } });
       onClose();
       router.push(`/games/${r.session.id}`);
     } catch (e) { setErr(errorText(e, t)); setBusy(false); }
@@ -173,6 +174,7 @@ function AiSheet({ game, onClose }: { game: GameInfo; onClose: () => void }) {
       <Choice label={t("gr.aiLevel")} value={level} options={levels.map((l) => [l, t(`gr.levels.${l}`)])} onChange={setLevel} />
       {modes.length > 1 && <Choice label={t("gr.mode")} value={mode} options={modes.map((x) => [x, t(`gr.modes.${x}`)])} onChange={setMode} />}
       {mode === "ffa" && max > 1 && <Stepper label={t("gr.aiCount")} value={Math.min(count, max)} min={1} max={max} onChange={setCount} />}
+      {game.slug === "chess" && <TimeControlPicker value={tc} onChange={setTc} />}
       {mode === "2v2" && <Txt variant="muted">{t("gr.modes.2v2")}: {t("gr.aiPlayer", { level: t(`gr.levels.${level}`) })} ×3</Txt>}
       <Txt variant="faint">{t("gr.aiNote")}</Txt>
       {err && <Notice text={err} />}
