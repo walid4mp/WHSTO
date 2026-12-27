@@ -450,6 +450,7 @@ button.dtile:disabled { cursor: default; }
 .quiz-answers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s1); }
 .quiz-a { min-height: 56px; padding: 10px; border-radius: var(--r-md); border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font: inherit; cursor: pointer; text-align: center; }
 .quiz-a:disabled { cursor: default; }
+.quiz-tf .quiz-a { min-height: 72px; font-size: 1.1em; font-weight: 700; }
 .quiz-a.picked { border-color: var(--purple); box-shadow: var(--glow-soft); }
 .quiz-a.correct { background: color-mix(in srgb, var(--success) 22%, var(--surface)); border-color: var(--success); }
 .quiz-a.wrong { background: color-mix(in srgb, var(--danger) 18%, var(--surface)); border-color: var(--danger); }

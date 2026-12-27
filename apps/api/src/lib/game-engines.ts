@@ -1,3 +1,4 @@
+import type { QuizItem } from "./quiz.js";
 /** محركات ألعاب يتحكم بها الخادم بالكامل (مضادة للغش: العميل يرسل الحركة فقط) */
 import { chess } from "./chess.js";
 import { domino } from "./domino.js";
@@ -74,7 +75,7 @@ export interface MoveInput {
   action?: "play" | "draw" | "pass" | "answer" | "submit" | "roll" | "move"; token?: number; tile?: number[]; side?: "left" | "right"; choice?: number; rounds?: number[];
 }
 interface Engine {
-  init(o?: { players?: number; mode?: string; timeControl?: string | null; start?: boolean }): BaseState;
+  init(o?: { players?: number; mode?: string; timeControl?: string | null; start?: boolean; questions?: QuizItem[] }): BaseState;
   move(s: BaseState, seat: number, m: MoveInput): BaseState;
   redact?(s: BaseState, seat: number | null): unknown;
   tick?(s: BaseState, now: number): BaseState | null;
@@ -98,7 +99,7 @@ export const defaultMode = (slug: string): GameMode => metaFor(slug)?.modes[0] ?
 /** الفريق في النمط الثنائي: المقاعد الزوجية ضد الفردية (الشريكان متقابلان) */
 export const teamOf = (mode: string, seat: number): number | null => (mode === "2v2" ? seat % 2 : null);
 
-export function initState(slug: string, players: number, mode?: string, opts: { timeControl?: string | null; start?: boolean } = {}): BaseState {
+export function initState(slug: string, players: number, mode?: string, opts: { timeControl?: string | null; start?: boolean; questions?: QuizItem[] } = {}): BaseState {
   return engineFor(slug).init({ players, mode, ...opts });
 }
 

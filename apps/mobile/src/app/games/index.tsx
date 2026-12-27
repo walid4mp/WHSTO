@@ -19,6 +19,7 @@ import { Achievements, Leaderboard, XpBadge } from "../../components/games/Progr
 import { Competitions } from "../../components/games/Competitions";
 import { Pill } from "../../components/games/Pill";
 import { Choice, CreateRoomSheet, JoinByCode, PeoplePicker, PickedUser, RoomCard, Stepper, TimeControlPicker } from "../../components/games/RoomBits";
+import { QuizPicker, QuizSoloSheet, SuggestQuestionSheet, quizBody, type QuizChoice } from "../../components/games/Quiz";
 import { ChallengeForm } from "../../components/games/Challenge";
 
 type TabKey = "play" | "rooms" | "matches" | "stats" | "board" | "achievements" | "competitions";
@@ -101,9 +102,11 @@ function GameList() {
   const s = useAsync(loadGames, []);
   const [modal, setModal] = useState<Modal>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const solo = async (g: GameInfo) => {
+  const [quizSolo, setQuizSolo] = useState(false);
+  const [suggest, setSuggest] = useState(false);
+  const solo = async (g: GameInfo, quiz?: QuizChoice) => {
     setBusy(g.slug);
-    try { const r = await api<{ session: MatchView }>(`/games/${g.slug}/solo`, { body: {} }); router.push(`/games/${r.session.id}`); }
+    try { const r = await api<{ session: MatchView }>(`/games/${g.slug}/solo`, { body: quiz ? { quiz: quizBody(quiz) } : {} }); setQuizSolo(false); router.push(`/games/${r.session.id}`); }
     catch (e) { toast(errorText(e, t)); }
     finally { setBusy(null); }
   };
@@ -133,7 +136,8 @@ function GameList() {
                   {f?.matchmaking && <Button small kind="secondary" icon="search" title={t("gr.quickMatch")} onPress={() => setModal({ kind: "quick", game: g })} />}
                   {maxSeats(g) > 1 && <Button small kind="secondary" icon="users" title={t("games.challenge")} onPress={() => setModal({ kind: "challenge", game: g })} />}
                   {f?.rooms && <Button small kind="secondary" icon="plus" title={t("gr.createRoom")} onPress={() => setModal({ kind: "room", game: g })} />}
-                  {f?.solo && g.slug !== "reflex" && <Button small kind="ghost" title={t("gr.solo")} loading={busy === g.slug} disabled={busy === g.slug} onPress={() => solo(g)} />}
+                  {f?.solo && g.slug !== "reflex" && <Button small kind="ghost" title={t("gr.solo")} loading={busy === g.slug} disabled={busy === g.slug} onPress={() => (g.slug === "quiz" ? setQuizSolo(true) : solo(g))} />}
+                  {g.slug === "quiz" && <Button small kind="ghost" icon="edit" title={t("quiz.suggest")} onPress={() => setSuggest(true)} />}
                   {g.slug === "reflex" && <Button small kind="ghost" title={t("gr.solo")} onPress={() => router.push("/games/reflex")} />}
                 </Row>
               )}
@@ -144,6 +148,8 @@ function GameList() {
       {modal?.kind === "quick" && <QuickMatchSheet game={modal.game} onClose={() => setModal(null)} />}
       {modal?.kind === "challenge" && <ChallengeSheet game={modal.game} onClose={() => setModal(null)} />}
       {modal?.kind === "room" && <CreateRoomSheet game={modal.game.slug} onClose={() => setModal(null)} />}
+      {quizSolo && <QuizSoloSheet busy={busy === "quiz"} onClose={() => setQuizSolo(false)} onStart={(v) => { const g = s.data?.items.find((x) => x.slug === "quiz"); if (g) void solo(g, v); }} />}
+      {suggest && <SuggestQuestionSheet onClose={() => setSuggest(false)} />}
     </>
   );
 }
@@ -159,12 +165,13 @@ function AiSheet({ game, onClose }: { game: GameInfo; onClose: () => void }) {
   const max = (game.meta?.seats[mode]?.[1] ?? 2) - 1;
   const [count, setCount] = useState(1);
   const [tc, setTc] = useState<TimeControl>("none");
+  const [quiz, setQuiz] = useState<QuizChoice>({ category: null, difficulty: null });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const start = async () => {
     setBusy(true); setErr(null);
     try {
-      const r = await api<{ session: MatchView }>(`/games/${game.slug}/ai`, { body: { level, mode, aiCount: mode === "ffa" ? Math.min(count, max) : undefined, timeControl: game.slug === "chess" ? tc : undefined } });
+      const r = await api<{ session: MatchView }>(`/games/${game.slug}/ai`, { body: { level, mode, aiCount: mode === "ffa" ? Math.min(count, max) : undefined, timeControl: game.slug === "chess" ? tc : undefined, quiz: game.slug === "quiz" ? quizBody(quiz) : undefined } });
       onClose();
       router.push(`/games/${r.session.id}`);
     } catch (e) { setErr(errorText(e, t)); setBusy(false); }
@@ -175,6 +182,7 @@ function AiSheet({ game, onClose }: { game: GameInfo; onClose: () => void }) {
       {modes.length > 1 && <Choice label={t("gr.mode")} value={mode} options={modes.map((x) => [x, t(`gr.modes.${x}`)])} onChange={setMode} />}
       {mode === "ffa" && max > 1 && <Stepper label={t("gr.aiCount")} value={Math.min(count, max)} min={1} max={max} onChange={setCount} />}
       {game.slug === "chess" && <TimeControlPicker value={tc} onChange={setTc} />}
+      {game.slug === "quiz" && <QuizPicker value={quiz} onChange={setQuiz} />}
       {mode === "2v2" && <Txt variant="muted">{t("gr.modes.2v2")}: {t("gr.aiPlayer", { level: t(`gr.levels.${level}`) })} ×3</Txt>}
       <Txt variant="faint">{t("gr.aiNote")}</Txt>
       {err && <Notice text={err} />}

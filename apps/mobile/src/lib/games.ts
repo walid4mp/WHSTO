@@ -89,7 +89,7 @@ export type RoomSettings = {
   mode: GameMode; seats: number; rotation: Rotation; allowPartners: boolean; queueJoin: "single" | "pair" | "both"; autoStart: boolean;
   joinPolicy: "open" | "request" | "invite"; spectators: "everyone" | "members" | "off"; maxSpectators: number;
   chat: "everyone" | "players_during_match" | "off"; voice: "off" | "approval" | "open" | "friends"; spectatorsCanSpeak: boolean;
-  gifts: boolean; effects: boolean; aiFill: boolean; aiLevel: AiLevel; aiMax: number; reconnectSec: number; timeControl?: TimeControl; absence: "forfeit" | "ai" | "wait";
+  gifts: boolean; effects: boolean; aiFill: boolean; aiLevel: AiLevel; aiMax: number; reconnectSec: number; timeControl?: TimeControl; quizCategory?: string | null; quizDifficulty?: "easy" | "medium" | "hard" | null; absence: "forfeit" | "ai" | "wait";
   successorId: string | null; successorPolicy: "moderator" | "oldest_member" | "none";
   /** قيود فرضتها إدارة المنصة: تسري على الجميع ولا يغيّرها المالك */
   adminLocks?: AdminLocks;

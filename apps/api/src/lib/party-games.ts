@@ -4,6 +4,7 @@
  */
 import { randomInt } from "node:crypto";
 import { QUIZ_BANK } from "./quiz-bank.js";
+import type { QuizItem } from "./quiz.js";
 
 export const QUIZ_QUESTIONS = 10;
 export const QUIZ_TIME_MS = 15_000;
@@ -35,7 +36,10 @@ function decide<T extends Common>(s: T, scores: number[]): T {
 // ───────────────────────── الاختبار السريع ─────────────────────────
 export interface QuizState extends Common {
   kind: "quiz";
+  /** مباريات قديمة: أرقام في البنك المدمج */
   qids: number[];
+  /** نسخة ثابتة من أسئلة المباراة (من بنك قاعدة البيانات) */
+  qs?: QuizItem[];
   idx: number;
   phase: "question" | "reveal" | "done";
   qStart: number;
@@ -49,6 +53,13 @@ export interface QuizState extends Common {
 }
 
 const activeSeats = (s: Common) => [...Array(s.players).keys()].filter((x) => !s.out.includes(x));
+/** السؤال رقم i: من النسخة المحفوظة، أو من البنك المدمج للمباريات القديمة */
+export function quizItem(s: QuizState, i: number): QuizItem {
+  if (s.qs?.length) return s.qs[i];
+  const b = QUIZ_BANK[s.qids[i]];
+  return { type: "mcq", q: b.q, a: [...b.a], c: b.c };
+}
+const quizTotal = (s: QuizState) => (s.qs?.length ? s.qs.length : s.qids.length);
 
 function quizReveal(s: QuizState, now: number): QuizState {
   const scores = [...s.scores];
@@ -57,20 +68,25 @@ function quizReveal(s: QuizState, now: number): QuizState {
 }
 
 export const quiz = {
-  init(o: { players?: number } = {}): QuizState {
+  init(o: { players?: number; questions?: QuizItem[] } = {}): QuizState {
     const players = Math.max(1, Math.min(8, o.players ?? 1));
-    const pool = [...QUIZ_BANK.keys()];
-    for (let i = pool.length - 1; i > 0; i--) { const j = randomInt(i + 1); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+    let qids: number[] = [], qs: QuizItem[] | undefined;
+    if (o.questions?.length) qs = o.questions.slice(0, QUIZ_QUESTIONS);
+    else {
+      const pool = [...QUIZ_BANK.keys()];
+      for (let i = pool.length - 1; i > 0; i--) { const j = randomInt(i + 1); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+      qids = pool.slice(0, QUIZ_QUESTIONS);
+    }
     const now = Date.now();
     const qStart = now + QUIZ_LEAD_MS;
     return {
-      kind: "quiz", players, qids: pool.slice(0, QUIZ_QUESTIONS), idx: 0, phase: "question", qStart, deadline: qStart + QUIZ_TIME_MS, revealUntil: null,
+      kind: "quiz", players, qids, ...(qs ? { qs } : {}), idx: 0, phase: "question", qStart, deadline: qStart + QUIZ_TIME_MS, revealUntil: null,
       answers: [{}], scores: Array(players).fill(0), out: [], turn: -1, moves: 0, winnerSeat: null, winners: null, draw: false, reason: null,
     };
   },
   move(s: QuizState, seat: number, m: { action?: string; choice?: number }): QuizState {
     if (s.phase === "done" || s.winners) throw new Error("game_over");
-    if (m.action !== "answer" || !Number.isInteger(m.choice) || m.choice! < 0 || m.choice! > 3) throw new Error("illegal_move");
+    if (m.action !== "answer" || !Number.isInteger(m.choice) || m.choice! < 0 || m.choice! >= (quizItem(s, s.idx)?.a.length ?? 4)) throw new Error("illegal_move");
     if (seat < 0 || seat >= s.players || s.out.includes(seat)) throw new Error("not_your_turn");
     if (s.phase !== "question") throw new Error("question_closed");
     const now = Date.now();
@@ -79,7 +95,7 @@ export const quiz = {
     const cur = s.answers[s.idx] ?? {};
     if (cur[seat]) throw new Error("already_answered");
     const ms = now - s.qStart;
-    const right = m.choice === QUIZ_BANK[s.qids[s.idx]].c;
+    const right = m.choice === quizItem(s, s.idx).c;
     const pts = right ? 100 + Math.round(50 * Math.max(0, 1 - ms / QUIZ_TIME_MS)) : 0;
     const answers = s.answers.map((a, i) => (i === s.idx ? { ...a, [seat]: { c: m.choice!, ms, pts } } : a));
     let next: QuizState = { ...s, answers, moves: s.moves + 1 };
@@ -90,7 +106,7 @@ export const quiz = {
   tick(s: QuizState, now: number): QuizState | null {
     if (s.phase === "question" && now >= s.deadline) return quizReveal(s, now);
     if (s.phase === "reveal" && s.revealUntil !== null && now >= s.revealUntil) {
-      if (s.idx + 1 >= s.qids.length) return decide<QuizState>({ ...s, phase: "done", revealUntil: null, reason: "finished" }, s.scores);
+      if (s.idx + 1 >= quizTotal(s)) return decide<QuizState>({ ...s, phase: "done", revealUntil: null, reason: "finished" }, s.scores);
       const qStart = now + Math.min(800, QUIZ_LEAD_MS);
       return { ...s, idx: s.idx + 1, phase: "question", qStart, deadline: qStart + QUIZ_TIME_MS, revealUntil: null, answers: [...s.answers, {}] };
     }
@@ -106,14 +122,14 @@ export const quiz = {
   },
   redact(s: QuizState, seat: number | null) {
     const done = s.phase === "done";
-    const q = QUIZ_BANK[s.qids[Math.min(s.idx, s.qids.length - 1)]];
+    const q = quizItem(s, Math.min(s.idx, quizTotal(s) - 1));
     const open = s.phase === "question";
     const cur = s.answers[s.idx] ?? {};
     return {
-      kind: s.kind, players: s.players, idx: s.idx, total: s.qids.length, phase: s.phase, qStart: s.qStart, deadline: s.deadline, revealUntil: s.revealUntil,
+      kind: s.kind, players: s.players, idx: s.idx, total: quizTotal(s), phase: s.phase, qStart: s.qStart, deadline: s.deadline, revealUntil: s.revealUntil,
       scores: s.scores, out: s.out, turn: s.turn, moves: s.moves, winnerSeat: s.winnerSeat, winners: s.winners, draw: s.draw, reason: s.reason,
       timeMs: QUIZ_TIME_MS, now: Date.now(),
-      question: done ? null : { q: q.q, a: q.a, c: open ? null : q.c },
+      question: done ? null : { id: q.id ?? null, type: q.type, difficulty: q.d ?? null, category: q.cat ?? null, q: q.q, a: q.a, c: open ? null : q.c },
       answered: Object.keys(cur).map(Number),
       // أثناء السؤال يرى اللاعب اختياره فقط (بلا نقاط حتى لا تُكشف صحته)
       mine: seat !== null && cur[seat] ? { c: cur[seat].c, pts: open ? null : cur[seat].pts } : null,

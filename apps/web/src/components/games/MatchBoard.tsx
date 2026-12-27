@@ -11,6 +11,7 @@ import { getSocket } from "../../lib/realtime";
 import { newMoveId, secondsLeft, seatsOf, useNow, type Loc, type MatchView } from "../../lib/games";
 import { Avatar, ErrorState, Loading, useToast } from "../ui";
 import { Icon } from "../Icon";
+import { ReportQuestion } from "./Quiz";
 import { ChessBoard, type ChessView } from "./ChessBoard";
 import { DominoTable, type DominoView } from "./DominoTable";
 import { LudoBoard, type LudoView } from "./LudoBoard";
@@ -286,7 +287,7 @@ function QuizBoard({ m }: { m: MatchHandle }) {
       </div>
     );
   }
-  const q = st.question as { q: Loc; a: Loc[]; c: number | null } | null;
+  const q = st.question as { id?: string | null; type?: "mcq" | "tf" | "riddle"; difficulty?: string | null; q: Loc; a: Loc[]; c: number | null } | null;
   const open = st.phase === "question";
   // قبل بداية السؤال مهلة قراءة قصيرة: الإجابة تُفتح عند qStart بتوقيت الخادم
   const ready = open && now >= (st.qStart ?? 0);
@@ -299,9 +300,17 @@ function QuizBoard({ m }: { m: MatchHandle }) {
         ? <span className="badge badge-purple">{t("gr.secs", { s: Math.ceil(left / 1000) })}</span>
         : <span className="badge">{t("gr.getReady")} {Math.max(1, Math.ceil((st.qStart - now) / 1000))}</span>)}</div>
       {ready && <div className="progress"><i style={{ width: `${Math.min(100, (left / st.timeMs) * 100)}%`, transition: "width .2s linear" }} /></div>}
-      {q && <div className="card"><p className="h3" style={{ margin: 0 }}>{L(q.q)}</p></div>}
       {q && (
-        <div className="quiz-answers">
+        <div className="card stack-1">
+          {(q.type || q.difficulty) && <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+            {q.type && q.type !== "mcq" && <span className="badge badge-gold">{t(`quiz.types.${q.type}`)}</span>}
+            {q.difficulty && <span className="badge">{t(`quiz.d.${q.difficulty}`)}</span>}
+          </div>}
+          <p className="h3" style={{ margin: 0 }}>{L(q.q)}</p>
+        </div>
+      )}
+      {q && (
+        <div className={`quiz-answers ${q.a.length === 2 ? "quiz-tf" : ""}`}>
           {q.a.map((a, i) => {
             const cls = ["quiz-a", mine?.c === i && "picked", !open && q.c === i && "correct", !open && mine?.c === i && q.c !== i && "wrong"].filter(Boolean).join(" ");
             return <button key={i} className={cls} disabled={!ready || !player || !!mine || m.busy} onClick={() => void m.move({ action: "answer", choice: i })}>{L(a)}</button>;
@@ -310,6 +319,7 @@ function QuizBoard({ m }: { m: MatchHandle }) {
       )}
       {open ? <p className="small muted" style={{ textAlign: "center" }}>{mine ? t("gr.waitAnswers") : ""} {t("gr.answered", { n: st.answered?.length ?? 0, total: active })}</p>
         : player && <div className={`alert ${mine?.pts ? "alert-success" : "alert-error"}`}>{mine ? (mine.pts ? t("gr.correct", { n: mine.pts }) : t("gr.wrong")) : t("gr.noAnswer")}</div>}
+      {!open && player && q?.id && <div className="row" style={{ justifyContent: "flex-end" }}><ReportQuestion key={q.id} id={q.id} /></div>}
       <div className="card stack-1">
         {ranking.map((s) => <div key={s.seat} className="row between small"><span>{nameAt(s.seat)}{st.answered?.includes(s.seat) && open ? " ✓" : ""}</span><b>{st.scores?.[s.seat] ?? 0}</b></div>)}
       </div>

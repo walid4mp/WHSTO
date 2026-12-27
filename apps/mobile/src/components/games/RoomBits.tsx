@@ -13,6 +13,7 @@ import { AI_LEVELS, ROTATIONS, TIME_CONTROLS, loadGames, secondsLeft, useLocaliz
 import { C, F, FONT, R, S } from "../../lib/theme";
 import { Avatar, Button, Card, Chip, ErrorState, Field, IconButton, Loading, Notice, Row, Sheet, Txt } from "../ui";
 import { Icon } from "../Icon";
+import { QuizPicker } from "./Quiz";
 import { Pill } from "./Pill";
 
 export function RoomCard({ r }: { r: RoomListItem }) {
@@ -172,6 +173,7 @@ export function RoomSettingsFields({ game, value, onChange, lockShape, owner, me
       <Choice label={t("gr.rotation")} value={value.rotation} options={ROTATIONS.map((k) => [k, t(`gr.rotations.${k}`)])} onChange={(v) => set("rotation", v)} />
       <Toggle label={t("gr.autoStart")} value={value.autoStart} onChange={(v) => set("autoStart", v)} />
       {game.slug === "chess" && <TimeControlPicker value={value.timeControl ?? "10+0"} onChange={(v) => set("timeControl", v)} />}
+      {game.slug === "quiz" && <QuizPicker value={{ category: value.quizCategory ?? null, difficulty: value.quizDifficulty ?? null }} onChange={(v) => onChange({ ...value, quizCategory: v.category, quizDifficulty: v.difficulty })} />}
       <Button small kind="ghost" icon="sliders" title={t("gr.advanced")} onPress={() => setAdv(!adv)} accessibilityState={{ expanded: adv }} style={{ alignSelf: "flex-start" }} />
       {adv && (
         <View style={{ gap: S(1.5) }}>
