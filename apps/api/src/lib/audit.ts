@@ -1,13 +1,22 @@
 import { db, schema, type DBOrTx } from "../db/index.js";
 
+/** السبب يُمرَّر عادة داخل after.reason أو after.note: يُنسخ إلى عمود مستقل ليُبحث ويُعرض */
+function reasonOf(after: unknown): string | null {
+  if (!after || typeof after !== "object") return null;
+  const a = after as Record<string, unknown>;
+  const r = a.reason ?? a.note ?? a.statusReason;
+  return typeof r === "string" && r.trim() ? r : null;
+}
+
 export async function audit(
-  entry: { actorId?: string | null; actorRole?: string | null; action: string; targetType?: string; targetId?: string; before?: unknown; after?: unknown; ip?: string },
+  entry: { actorId?: string | null; actorRole?: string | null; action: string; targetType?: string; targetId?: string; before?: unknown; after?: unknown; ip?: string; reason?: string | null; result?: "ok" | "denied" | "failed" },
   tx: DBOrTx = db,
 ) {
   await tx.insert(schema.auditLogs).values({
     actorId: entry.actorId ?? null, actorRole: entry.actorRole ?? null, action: entry.action,
     targetType: entry.targetType, targetId: entry.targetId,
     before: entry.before ?? null, after: entry.after ?? null, ip: entry.ip,
+    reason: (entry.reason ?? reasonOf(entry.after))?.slice(0, 2000) ?? null, result: entry.result ?? "ok",
   });
 }
 

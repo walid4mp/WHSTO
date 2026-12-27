@@ -158,6 +158,7 @@ export function ProfileView({ username, header, tabRoute }: { username: string; 
           <Stat n={p.followingCount} label={t("profile.following")} />
           {typeof p.profileViews === "number" && <><View style={{ width: 1, alignSelf: "stretch", backgroundColor: C.border }} /><Pressable testID="profile-views" style={{ flex: 1 }} disabled={!self} onPress={() => setSheet("visitors")} accessibilityRole={self ? "button" : undefined}><Stat n={p.profileViews} label={t("profile.views")} /></Pressable></>}
         </Row>
+        {p.statsAdjusted && <Txt variant="faint" style={{ marginTop: S(0.5), textAlign: "center" }} testID="stats-adjusted">ⓘ {t("profile.statsAdjusted")}</Txt>}
         </Appear>
         {self ? (
           <Row>

@@ -1,3 +1,4 @@
+import { hasBoost, shownStats, social } from "../lib/social-settings.js";
 import { suggestPeople } from "./discovery.js";
 import type { FastifyInstance } from "fastify";
 import { MESSAGE_TONES, RINGTONES } from "../lib/tones.js";
@@ -26,6 +27,7 @@ async function getUserBy(where: ReturnType<typeof eq> | ReturnType<typeof sql>) 
 }
 
 async function profileView(u: typeof U.$inferSelect, viewerId: string | null) {
+  const policy = await social("stats.policy");
   const own = viewerId === u.id;
   let rel = { following: false, followRequested: false, followsYou: false, friendStatus: "none" as string, blockedByYou: false, closeFriend: false, restrictedByYou: false, mutedByYou: null as null | { posts: boolean; stories: boolean } };
   if (viewerId && !own) {
@@ -65,8 +67,7 @@ async function profileView(u: typeof U.$inferSelect, viewerId: string | null) {
     avatarAnimUrl: decor.avatarAnimUrl, profileBg: decor.profileBg, location: u.location,
     profileViews: own || u.showProfileViews ? u.profileViews : null,
     ...(own ? { showProfileViews: u.showProfileViews, perks: perkSum } : {}),
-    website: u.website, verifiedType: u.verifiedType, verifiedAt: u.verifiedType ? u.verifiedAt : null, verifiedUntil: u.verifiedType ? u.verifiedUntil : null, isVip: u.isVip, isPrivate: u.isPrivate, level: u.level, xp: u.xp,
-    followerCount: u.followerCount + (u.followerBoost ?? 0), followingCount: u.followingCount, postCount: u.postCount, createdAt: u.createdAt,
+    website: u.website, verifiedType: u.verifiedType, verifiedAt: u.verifiedType ? u.verifiedAt : null, verifiedUntil: u.verifiedType ? u.verifiedUntil : null, isVip: u.isVip, isPrivate: u.isPrivate, ...shownStats(u), statsAdjusted: policy.discloseAdjusted && hasBoost(u) ? true : undefined, createdAt: u.createdAt,
     online: pres ? pres.online : settings?.showOnline !== false ? isPresent(u.id) : null,
     lastSeenAt: pres ? pres.lastSeenAt : settings?.showLastSeen !== false ? u.lastSeenAt : null,
     relationship: partner ? { partner, since: love!.since } : null,

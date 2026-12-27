@@ -120,6 +120,11 @@ export const users = pgTable("users", {
   followerBoost: integer("follower_boost").notNull().default(0),
   followingCount: integer("following_count").notNull().default(0),
   postCount: integer("post_count").notNull().default(0),
+  /** زيادات إدارية مُدقَّقة أخرى تُضاف عند العرض فقط (الأعداد الحقيقية لا تُمس) */
+  followingBoost: integer("following_boost").notNull().default(0),
+  postBoost: integer("post_boost").notNull().default(0),
+  /** نقاط إدارية: تُضاف إلى النقاط المعروضة والمستوى المعروض، ولا تدخل في الترتيب أو المكافآت */
+  xpBoost: integer("xp_boost").notNull().default(0),
   lastSeenAt: ts("last_seen_at"),
   /** آخر تغيير مُطبَّق لاسم المستخدم (لحساب مدة الانتظار) */
   usernameChangedAt: ts("username_changed_at"),
@@ -1794,9 +1799,26 @@ export const auditLogs = pgTable("audit_logs", {
   targetId: varchar("target_id", { length: 64 }),
   before: jsonb("before"),
   after: jsonb("after"),
+  /** سبب الإجراء كما كتبه المدير (يُستخرج من after.reason إن لم يُمرَّر) */
+  reason: text("reason"),
+  /** نتيجة التنفيذ: ok | denied | failed */
+  result: varchar("result", { length: 12 }).notNull().default("ok"),
   ip: varchar("ip", { length: 64 }),
   createdAt: createdAt(),
-}, (t) => [index("audit_created_idx").on(t.createdAt), index("audit_target_idx").on(t.targetType, t.targetId)]);
+}, (t) => [index("audit_created_idx").on(t.createdAt), index("audit_target_idx").on(t.targetType, t.targetId), index("audit_actor_idx").on(t.actorId, t.createdAt)]);
+
+/** صلاحية إدارية إضافية لحساب معين (فوق صلاحيات دوره) حتى تاريخ انتهاء؛ يمنحها المدير العام وحده */
+export const adminGrants = pgTable("admin_grants", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  permission: varchar("permission", { length: 48 }).notNull(),
+  expiresAt: ts("expires_at"),
+  reason: varchar("reason", { length: 500 }).notNull(),
+  grantedBy: uuid("granted_by").references(() => users.id, { onDelete: "set null" }),
+  revokedAt: ts("revoked_at"),
+  revokedBy: uuid("revoked_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+}, (t) => [index("admin_grants_user_idx").on(t.userId)]);
 
 /** تفاعل المشاهدين مع ملصقات الريلز (تصويت أو إجابة سؤال) — بنفس طريقة ملصقات القصص */
 export const postInteractions = pgTable("post_interactions", {

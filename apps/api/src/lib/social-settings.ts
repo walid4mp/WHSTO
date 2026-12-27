@@ -14,6 +14,8 @@ export const SOCIAL_DEFAULTS = {
   "social.presence": { enabled: true, lastSeen: true, typing: true },
   "social.messaging": { readReceipts: true, deliveryReceipts: true, profileShare: true, maxFileMb: 100 },
   "social.calls": { logInChat: true },
+  /** سياسة الأرقام المعدّلة إدارياً: عند التفعيل تظهر علامة «يتضمن تعديلاً إدارياً» بجانب أعداد الحساب */
+  "stats.policy": { discloseAdjusted: false },
   "username.policy": { mode: "approval" as "auto" | "approval" | "admin_only", cooldownDays: 30, requireReason: false, reserved: [] as string[] },
 } as const;
 export type SocialKey = keyof typeof SOCIAL_DEFAULTS;
@@ -33,3 +35,16 @@ export const invalidateSocial = (key?: string) => { if (key) cache.delete(key); 
 
 /** أسماء محجوزة دائماً (إضافة إلى ما تحدده الإدارة) */
 export const BUILTIN_RESERVED = ["admin", "administrator", "whsto", "whsto_official", "support", "help", "root", "system", "moderator", "staff", "official", "security", "api", "www", "settings", "null", "undefined", "me"];
+
+/** الأعداد المعروضة للحساب = الحقيقية + الزيادات الإدارية (منفصلة في قاعدة البيانات)؛ المستوى المعروض من النقاط المعروضة */
+type StatRow = { followerCount: number; followerBoost?: number | null; followingCount: number; followingBoost?: number | null; postCount: number; postBoost?: number | null; xp: number; xpBoost?: number | null; level: number };
+export const hasBoost = (u: StatRow) => !!(u.followerBoost || u.followingBoost || u.postBoost || u.xpBoost);
+export function shownStats(u: StatRow) {
+  const xp = u.xp + (u.xpBoost ?? 0);
+  return {
+    followerCount: u.followerCount + (u.followerBoost ?? 0),
+    followingCount: u.followingCount + (u.followingBoost ?? 0),
+    postCount: u.postCount + (u.postBoost ?? 0),
+    xp, level: u.xpBoost ? Math.floor(Math.sqrt(Math.max(xp, 0) / 100)) + 1 : u.level,
+  };
+}

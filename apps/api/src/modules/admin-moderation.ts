@@ -26,7 +26,7 @@ async function revokeSessions(userId: string) {
 }
 
 /** إزالة المحتوى المبلَّغ عنه (قابلة للاستعادة عند قبول الاستئناف ما أمكن) */
-async function removeContent(type: string, id: string, note: string, snapshot: Record<string, unknown>, actorId: string) {
+export async function removeContent(type: string, id: string, note: string, snapshot: Record<string, unknown>, actorId: string) {
   const S = schema;
   switch (type) {
     case "post": await db.update(S.posts).set({ status: "removed", removedReason: note }).where(eq(S.posts.id, id)); return;
@@ -52,7 +52,7 @@ async function removeContent(type: string, id: string, note: string, snapshot: R
     default: throw badRequest("unsupported_target");
   }
 }
-async function restoreContent(type: string, id: string, snapshot: Record<string, unknown>) {
+export async function restoreContent(type: string, id: string, snapshot: Record<string, unknown>) {
   const S = schema;
   switch (type) {
     case "post": await db.update(S.posts).set({ status: "published", removedReason: null }).where(eq(S.posts.id, id)); return;

@@ -1,3 +1,4 @@
+import { shownStats } from "../lib/social-settings.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { and, eq, gt, isNull, ne, sql } from "drizzle-orm";
@@ -82,8 +83,7 @@ export function publicSelf(u: typeof U.$inferSelect) {
     bio: u.bio, avatarUrl: u.avatarUrl, coverUrl: u.coverUrl, website: u.website, location: u.location, showProfileViews: u.showProfileViews, locale: u.locale,
     emailVerified: !!u.emailVerifiedAt, phoneVerified: !!u.phoneVerifiedAt, totpEnabled: u.totpEnabled,
     isPrivate: u.isPrivate, verifiedType: u.verifiedType, adminRole: u.adminRole, isVip: u.isVip,
-    xp: u.xp, level: u.level, followerCount: u.followerCount + (u.followerBoost ?? 0), followingCount: u.followingCount,
-    postCount: u.postCount, birthDate: u.birthDate, createdAt: u.createdAt, hasPassword: !!u.passwordHash,
+    ...shownStats(u), birthDate: u.birthDate, createdAt: u.createdAt, hasPassword: !!u.passwordHash,
     gender: u.gender, country: u.country, countrySource: u.countrySource, avatarAssetId: u.avatarAssetId,
   };
 }

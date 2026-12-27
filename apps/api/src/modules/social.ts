@@ -4,7 +4,7 @@ import { z } from "zod";
 import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { db, schema } from "../db/index.js";
 import { requireAuth, requireVerified, me } from "../lib/auth.js";
-import { requirePermission } from "../lib/rbac.js";
+import { can, requirePermission } from "../lib/rbac.js";
 import { parse, idParam, zUsername } from "../lib/validate.js";
 import { badRequest, conflict, forbidden, notFound, tooMany } from "../lib/errors.js";
 import { adminAudit } from "../lib/audit.js";
@@ -101,6 +101,7 @@ const SETTING_SCHEMAS: Record<SocialKey, z.ZodTypeAny> = {
   "social.presence": z.object({ enabled: z.boolean(), lastSeen: z.boolean(), typing: z.boolean() }).partial(),
   "social.messaging": z.object({ readReceipts: z.boolean(), deliveryReceipts: z.boolean(), profileShare: z.boolean(), maxFileMb: z.number().int().min(1).max(2048) }).partial(),
   "social.calls": z.object({ logInChat: z.boolean() }).partial(),
+  "stats.policy": z.object({ discloseAdjusted: z.boolean() }).partial(),
   "username.policy": z.object({ mode: z.enum(["auto", "approval", "admin_only"]), cooldownDays: z.number().int().min(0).max(3650), requireReason: z.boolean(), reserved: z.array(z.string().trim().toLowerCase().regex(/^[a-z0-9_.]{2,32}$/)).max(1000) }).partial(),
 };
 
@@ -244,6 +245,8 @@ export default async function socialRoutes(app: FastifyInstance) {
   });
   app.put("/admin/social/settings/:key", { preHandler: requirePermission("social.manage") }, async (req) => {
     const { key } = parse(z.object({ key: z.enum(SOCIAL_KEYS as [SocialKey, ...SocialKey[]]) }), req.params);
+    // سياسة الأرقام المعدّلة يقررها من يملك صلاحية تعديل الأرقام فقط
+    if (key === "stats.policy" && !(await can(me(req), "stats.adjust"))) throw forbidden("missing_permission", "stats.adjust");
     const value = parse(SETTING_SCHEMAS[key], req.body) as Record<string, unknown>;
     const before = await social(key);
     const merged = { ...before, ...value };

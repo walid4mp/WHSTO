@@ -1,6 +1,8 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { requireAuth } from "./auth.js";
 import { forbidden } from "./errors.js";
+import { db, schema } from "../db/index.js";
+import { and, eq, gt, isNull, or } from "drizzle-orm";
 
 /** مصفوفة صلاحيات أدوار الإدارة */
 export const PERMISSIONS = [
@@ -35,9 +37,48 @@ const ROLE_PERMS: Record<string, readonly Permission[]> = {
 export const permissionsFor = (role: string | null | undefined): Permission[] => (role ? [...(ROLE_PERMS[role] ?? [])] : []);
 export const hasPermission = (role: string | null | undefined, p: Permission) => !!role && (ROLE_PERMS[role] ?? []).includes(p);
 
+/** صلاحيات لا تُمنح لحساب بعينه أبداً (تبقى مرتبطة بدور المدير العام): منعاً لتصعيد الصلاحيات */
+export const NON_GRANTABLE: readonly Permission[] = ["users.roles"];
+
+/** الصلاحيات الإضافية الفعّالة لحساب (غير ملغاة ولم تنتهِ) — مع ذاكرة قصيرة تُمسح عند المنح/الإلغاء */
+const grantCache = new Map<string, { at: number; v: Permission[] }>();
+export const invalidateGrants = (userId?: string) => { if (userId) grantCache.delete(userId); else grantCache.clear(); };
+export async function activeGrants(userId: string): Promise<Permission[]> {
+  const c = grantCache.get(userId);
+  if (c && Date.now() - c.at < 10_000) return c.v;
+  const G = schema.adminGrants;
+  const rows = await db.select({ p: G.permission }).from(G).where(and(eq(G.userId, userId), isNull(G.revokedAt), or(isNull(G.expiresAt), gt(G.expiresAt, new Date()))));
+  const v = rows.map((r) => r.p as Permission).filter((p) => (PERMISSIONS as readonly string[]).includes(p) && !NON_GRANTABLE.includes(p));
+  grantCache.set(userId, { at: Date.now(), v });
+  return v;
+}
+/** صلاحيات الدور + الصلاحيات الممنوحة للحساب (للموظفين فقط: من لديه دور إداري) */
+export async function effectivePermissions(user: { id: string; adminRole: string | null }): Promise<Permission[]> {
+  if (!user.adminRole) return [];
+  return [...new Set([...permissionsFor(user.adminRole), ...(await activeGrants(user.id))])];
+}
+export async function can(user: { id: string; adminRole: string | null } | undefined, p: Permission) {
+  if (!user?.adminRole) return false;
+  return hasPermission(user.adminRole, p) || (await activeGrants(user.id)).includes(p);
+}
+
+// محاولة موظف لإجراء خارج صلاحياته تُسجَّل (مرة في الدقيقة لكل صلاحية) بنتيجة denied
+const deniedSeen = new Map<string, number>();
+async function logDenied(req: FastifyRequest, p: Permission) {
+  const key = `${req.user!.id}:${p}`;
+  const now = Date.now();
+  if ((deniedSeen.get(key) ?? 0) > now - 60_000) return;
+  deniedSeen.set(key, now);
+  if (deniedSeen.size > 5000) deniedSeen.clear();
+  const { audit } = await import("./audit.js");
+  await audit({ actorId: req.user!.id, actorRole: req.user!.adminRole, action: "permission.denied", targetType: "permission", targetId: p, after: { method: req.method, route: req.routeOptions?.url ?? null }, result: "denied", ip: req.ip }).catch(() => {});
+}
+
 export function requirePermission(p: Permission) {
   return async (req: FastifyRequest, reply: FastifyReply) => {
     await requireAuth(req, reply);
-    if (!hasPermission(req.user!.adminRole, p)) throw forbidden("missing_permission", p);
+    if (await can(req.user!, p)) return;
+    if (req.user!.adminRole) await logDenied(req, p);
+    throw forbidden("missing_permission", p);
   };
 }

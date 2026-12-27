@@ -1,5 +1,5 @@
 import { Fragment, lazy, Suspense, useEffect, useState, type ReactNode } from "react";
-import { Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { errorText } from "../../lib/errors";
@@ -7,13 +7,13 @@ import { useI18n, useLocalized } from "../../lib/i18n";
 import { fmtDate, fmtMoney, fmtNum } from "../../lib/format";
 import { Async, Empty, ErrorState, Field, Loading, Modal, Tabs, UserLine, Verified, useAsync, useToast } from "../../components/ui";
 import { txt, typeOf, useVerificationTypes } from "../../lib/verification";
-import { UserVerificationPanel, VerificationTypesAdmin } from "./VerificationAdmin";
+import { VerificationTypesAdmin } from "./VerificationAdmin";
 import { SupportAdmin } from "./SupportAdmin";
 import { Icon } from "../../components/Icon";
 import { Brand } from "../../components/Layout";
 import { Head, useReason, type Perm, type UC } from "./shared";
 import GamesAdmin from "./GamesAdmin";
-import PerksAdmin, { UserPerksPanel } from "./PerksAdmin";
+import PerksAdmin from "./PerksAdmin";
 import GiftsAdmin from "./GiftsAdmin";
 import BoostsAdmin from "./BoostsAdmin";
 import IdentityAdmin from "./IdentityAdmin";
@@ -25,8 +25,9 @@ import { AccountState } from "../../components/Identity";
 const StoreAdmin = lazy(() => import("./StoreAdmin"));
 const EmailsAdmin = lazy(() => import("./EmailsAdmin"));
 const ModerationAdmin = lazy(() => import("./ModerationAdmin"));
+const UserAdminPage = lazy(() => import("./UserAdmin"));
+const ContentAdmin = lazy(() => import("./ContentAdmin"));
 
-const ROLES = ["super_admin", "admin", "moderator", "support", "finance_manager", "ads_manager", "verification_manager", "content_manager"];
 
 const SECTIONS: Array<{ path: string; key: string; icon: string; perm: Perm }> = [
   { path: "", key: "dashboard", icon: "chart", perm: "dashboard.view" },
@@ -34,6 +35,7 @@ const SECTIONS: Array<{ path: string; key: string; icon: string; perm: Perm }> =
   { path: "perks", key: "perks", icon: "spark", perm: "users.view" },
   { path: "boosts", key: "boosts", icon: "chart", perm: "stats.adjust" },
   { path: "reports", key: "reports", icon: "alert", perm: "reports.handle" },
+  { path: "content", key: "content", icon: "image", perm: "content.view" },
   { path: "support", key: "support", icon: "mail", perm: "reports.handle" },
   { path: "live", key: "live", icon: "live", perm: "live.monitor" },
   { path: "rtc", key: "rtc", icon: "mic", perm: "live.monitor" },
@@ -86,6 +88,8 @@ export default function Admin() {
         <Routes>
           <Route index element={guard("dashboard.view", <Dashboard />)} />
           <Route path="users" element={guard("users.view", <Users can={can} />)} />
+          <Route path="users/:id" element={guard("users.view", <Suspense fallback={<Loading />}><UserAdminPage can={can} /></Suspense>)} />
+          <Route path="content" element={guard("content.view", <Suspense fallback={<Loading />}><ContentAdmin can={can} /></Suspense>)} />
           <Route path="boosts" element={guard("stats.adjust", <BoostsAdmin />)} />
           <Route path="perks" element={guard("users.view", <PerksAdmin can={can} />)} />
           <Route path="reports" element={guard("reports.handle", <Suspense fallback={<Loading />}><ModerationAdmin can={can} /></Suspense>)} />
@@ -150,7 +154,7 @@ function Users({ can }: { can: (p: Perm) => boolean }) {
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("");
-  const [open, setOpen] = useState<string | null>(null);
+  const nav = useNavigate();
   const s = useAsync(() => api<{ items: AUser[] }>("/admin/users", { query: { q: query || undefined, status: status || undefined } }), [query, status]);
   return (
     <>
@@ -162,57 +166,12 @@ function Users({ can }: { can: (p: Perm) => boolean }) {
       </form>
       <Async s={s}>{(d) => d.items.length === 0 ? <Empty icon="users" title={t("common.empty")} /> : (
         <div className="table-wrap"><table className="table"><thead><tr><th>{t("admin.users")}</th><th>{t("auth.email")}</th><th>{t("common.status")}</th><th>{t("admin.role")}</th><th>{t("common.date")}</th></tr></thead>
-          <tbody>{d.items.map((u) => <tr key={u.id} onClick={() => setOpen(u.id)} style={{ cursor: "pointer" }}>
+          <tbody>{d.items.map((u) => <tr key={u.id} onClick={() => nav(`/admin/users/${u.id}`)} style={{ cursor: "pointer" }} data-testid="admin-user-row">
             <td><b>{u.displayName}</b> <Verified type={u.verifiedType} /> <span className="xs faint">@{u.username}</span> {u.isVip && <span className="badge badge-purple">VIP</span>}</td>
             <td className="small" dir="ltr">{u.email ?? u.phone ?? "—"}</td><td><span className={`badge ${u.status === "active" ? "badge-success" : "badge-danger"}`}>{t(`admin.ustatus.${u.status}`)}</span></td>
             <td className="small">{u.adminRole ? t(`admin.roles.${u.adminRole}`) : "—"}</td><td className="small">{fmtDate(u.createdAt, locale)}</td></tr>)}</tbody></table></div>
       )}</Async>
-      {open && <UserDetail id={open} can={can} onClose={() => { setOpen(null); s.reload(); }} />}
     </>
-  );
-}
-
-function UserDetail({ id, can, onClose }: { id: string; can: (p: Perm) => boolean; onClose: () => void }) {
-  const { t, locale } = useI18n();
-  const toast = useToast();
-  const { ask, el } = useReason();
-  const s = useAsync(() => api<{ user: AUser & { bio: string; lastSeenAt: string | null; suspendedUntil: string | null }; sessions: Array<{ id: string; ip: string | null; lastUsedAt: string }>; reports: Array<{ id: string; reason: string; status: string; createdAt: string }>; wallet: { coins: number; promoCoins: number; diamonds: number; frozen: boolean } | null }>(`/admin/users/${id}`), [id]);
-  const run = async (fn: () => Promise<unknown>) => { try { await fn(); toast(t("common.saved")); s.reload(); } catch (x) { toast(errorText(x, t)); } };
-  const status = async (action: "suspend" | "ban" | "restore") => { const reason = await ask(t(`admin.${action}`)); if (!reason) return; let days: number | undefined; if (action === "suspend") { const d = Number(prompt(t("admin.days"), "7")); if (!d) return; days = d; } run(() => api(`/admin/users/${id}/status`, { body: { action, reason, days } })); };
-  const freeze = async (frozen: boolean) => { const reason = await ask(frozen ? t("admin.freeze") : t("admin.unfreeze")); if (reason) run(() => api(`/admin/finance/wallets/${id}/freeze`, { body: { frozen, reason } })); };
-  const adjust = async () => {
-    const amount = Number(prompt(t("admin.adjustAmount"), "0")); if (!amount || !Number.isInteger(amount)) return;
-    const reason = await ask(t("admin.adjust")); if (!reason || reason.length < 5) return;
-    run(() => api(`/admin/finance/wallets/${id}/adjust`, { body: { currency: "coins", amount, reason, idempotencyKey: crypto.randomUUID() } }));
-  };
-  return (
-    <Modal title={t("admin.users")} onClose={onClose}>
-      <Async s={s}>{(d) => (
-        <div className="stack">
-          <UserLine u={{ ...d.user, avatarUrl: d.user.avatarUrl ?? null }} sub={<span dir="ltr">{d.user.email ?? d.user.phone ?? ""}</span>} />
-          <div className="row" style={{ flexWrap: "wrap" }}>
-            <span className="badge">{t(`admin.ustatus.${d.user.status}`)}</span>
-            {d.user.suspendedUntil && <span className="badge badge-warning">→ {fmtDate(d.user.suspendedUntil, locale)}</span>}
-            <span className="xs faint">{fmtNum(d.user.followerCount, locale)} {t("profile.followers")}</span>
-          </div>
-          {can("users.ban") && d.user.adminRole !== "super_admin" && <div className="row" style={{ flexWrap: "wrap" }}>
-            {d.user.status === "active" ? <><button className="btn btn-ghost btn-sm" onClick={() => status("suspend")}>{t("admin.suspend")}</button><button className="btn btn-danger btn-sm" onClick={() => status("ban")}>{t("admin.ban")}</button></>
-              : <button className="btn btn-primary btn-sm" onClick={() => status("restore")}>{t("admin.restore")}</button>}
-            {can("users.manage") && <button className="btn btn-ghost btn-sm" onClick={() => run(() => api(`/admin/users/${id}/revoke-sessions`, { body: {} }))}>{t("settings.logoutAll")}</button>}
-          </div>}
-          {can("users.vip") && <label className="row between small"><span>VIP</span><input type="checkbox" className="switch" checked={d.user.isVip} onChange={(e) => run(() => api(`/admin/users/${id}/vip`, { body: { isVip: e.target.checked, days: e.target.checked ? 30 : undefined } }))} /></label>}
-          {can("users.roles") && <Field label={t("admin.role")}><select className="input" value={d.user.adminRole ?? ""} onChange={(e) => run(() => api(`/admin/users/${id}/role`, { body: { role: e.target.value || null } }))}><option value="">{t("admin.noRole")}</option>{ROLES.map((r) => <option key={r} value={r}>{t(`admin.roles.${r}`)}</option>)}</select></Field>}
-          {d.wallet && <div className="card stack-1"><div className="row between small"><span>{t("wallet.coins")}: <b>{fmtNum(d.wallet.coins, locale)}</b> · {t("wallet.diamonds")}: <b>{fmtNum(d.wallet.diamonds, locale)}</b></span>{d.wallet.frozen && <span className="badge badge-danger">{t("admin.frozen")}</span>}</div>
-            {can("finance.manage") && <div className="row"><button className="btn btn-ghost btn-sm" onClick={adjust}>{t("admin.adjust")}</button><button className="btn btn-ghost btn-sm" onClick={() => freeze(!d.wallet!.frozen)}>{d.wallet.frozen ? t("admin.unfreeze") : t("admin.freeze")}</button></div>}</div>}
-          {can("verification.view") && <UserVerificationPanel userId={id} can={can} />}
-          {(can("users.perks") || can("users.view")) && <UserPerksPanel userId={id} can={can} />}
-          <div className="small"><b>{t("admin.reports")}</b> ({d.reports.length})</div>
-          {d.reports.slice(0, 5).map((r) => <div key={r.id} className="row between xs"><span>{r.reason}</span><span className="faint">{r.status} · {fmtDate(r.createdAt, locale)}</span></div>)}
-          <div className="small"><b>{t("settings.sessions")}</b> ({d.sessions.length})</div>
-        </div>
-      )}</Async>
-      {el}
-    </Modal>
   );
 }
 
@@ -679,28 +638,47 @@ function FlagsAdmin() {
 
 function Audit() {
   const { t, locale } = useI18n();
-  const [action, setAction] = useState("");
-  const [q, setQ] = useState("");
-  const [items, setItems] = useState<Array<{ id: number; action: string; targetType: string | null; targetId: string | null; createdAt: string; ip: string | null; actor: { id: string; username: string } | null; after: unknown; before: unknown }>>([]);
+  const empty = { action: "", actor: "", targetType: "", targetId: "", result: "", from: "", to: "" };
+  const [draft, setDraft] = useState(empty);
+  const [f, setF] = useState(empty);
+  const [items, setItems] = useState<Array<{ id: number; action: string; targetType: string | null; targetId: string | null; reason: string | null; result: string; createdAt: string; ip: string | null; actor: { id: string; username: string } | null; after: unknown; before: unknown }>>([]);
   const [next, setNext] = useState<number | null>(null);
   const [state, setState] = useState<{ loading: boolean; error: unknown }>({ loading: true, error: null });
   const [open, setOpen] = useState<number | null>(null);
   const load = async (before?: number | null) => {
     setState({ loading: true, error: null });
-    try { const r = await api<{ items: typeof items; nextBefore: number | null }>("/admin/audit", { query: { action: action || undefined, before: before ? String(before) : undefined } }); setItems((x) => before ? [...x, ...r.items] : r.items); setNext(r.nextBefore); setState({ loading: false, error: null }); }
+    const query = Object.fromEntries(Object.entries(f).filter(([, v]) => v).map(([k, v]) => [k, v.trim()]));
+    try { const r = await api<{ items: typeof items; nextBefore: number | null }>("/admin/audit", { query: { ...query, before: before ? String(before) : undefined } }); setItems((x) => before ? [...x, ...r.items] : r.items); setNext(r.nextBefore); setState({ loading: false, error: null }); }
     catch (e) { setState({ loading: false, error: e }); }
   };
-  useEffect(() => { load(); }, [action]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, [f]); // eslint-disable-line react-hooks/exhaustive-deps
+  const set = (k: keyof typeof empty) => (e: { target: { value: string } }) => setDraft((x) => ({ ...x, [k]: e.target.value }));
   return (
     <>
       <Head title={t("admin.audit")} />
-      <form className="row" style={{ marginBottom: 16 }} onSubmit={(e) => { e.preventDefault(); setAction(q.trim()); }}><input className="input grow" dir="ltr" placeholder="users.  finance.  verification." value={q} onChange={(e) => setQ(e.target.value)} /><button className="btn btn-ghost">{t("common.search")}</button></form>
+      <form className="card stack-1" style={{ marginBottom: 16 }} onSubmit={(e) => { e.preventDefault(); setF(draft); }} data-testid="audit-filters">
+        <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+          <input className="input grow" dir="ltr" placeholder="users.  stats.  grant.  post." value={draft.action} onChange={set("action")} aria-label={t("admin.action")} data-testid="audit-action" />
+          <input className="input" style={{ width: 160 }} placeholder={`@${t("admin.actor")}`} value={draft.actor} onChange={set("actor")} aria-label={t("admin.actor")} data-testid="audit-actor" />
+          <select className="input" style={{ width: 150 }} value={draft.targetType} onChange={set("targetType")} aria-label={t("admin.target")}><option value="">{t("admin.target")}</option>{["user", "post", "story", "comment", "community", "hashtag", "permission", "site_setting", "wallet", "verification"].map((x) => <option key={x} value={x}>{x}</option>)}</select>
+          <select className="input" style={{ width: 130 }} value={draft.result} onChange={set("result")} aria-label={t("sadm.result")} data-testid="audit-result"><option value="">{t("sadm.result")}</option>{["ok", "denied", "failed"].map((x) => <option key={x} value={x}>{t(`sadm.res.${x}`)}</option>)}</select>
+        </div>
+        <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+          <input className="input" style={{ width: 210 }} dir="ltr" placeholder={t("admin.target") + " ID"} value={draft.targetId} onChange={set("targetId")} />
+          <label className="row small" style={{ gap: 6 }}>{t("sadm.from")}<input className="input" type="date" value={draft.from} onChange={set("from")} /></label>
+          <label className="row small" style={{ gap: 6 }}>{t("sadm.to")}<input className="input" type="date" value={draft.to} onChange={set("to")} /></label>
+          <button className="btn btn-primary">{t("common.search")}</button>
+          <button type="button" className="btn btn-ghost" onClick={() => { setDraft(empty); setF(empty); }}>{t("sadm.clear")}</button>
+        </div>
+      </form>
       <p className="xs faint">{t("admin.auditNote")}</p>
       {state.error ? <ErrorState error={state.error} onRetry={() => load()} /> : items.length === 0 && state.loading ? <Loading /> : items.length === 0 ? <Empty icon="shield" title={t("common.empty")} /> : (
-        <div className="table-wrap"><table className="table"><thead><tr><th>{t("common.date")}</th><th>{t("admin.actor")}</th><th>{t("admin.action")}</th><th>{t("admin.target")}</th></tr></thead>
+        <div className="table-wrap"><table className="table" data-testid="audit-table"><thead><tr><th>{t("common.date")}</th><th>{t("admin.actor")}</th><th>{t("admin.action")}</th><th>{t("admin.target")}</th><th>{t("common.reason")}</th><th>{t("sadm.result")}</th></tr></thead>
           <tbody>{items.map((a) => <Fragment key={a.id}>
-            <tr onClick={() => setOpen(open === a.id ? null : a.id)} style={{ cursor: "pointer" }}><td className="small">{fmtDate(a.createdAt, locale)}</td><td className="small">{a.actor ? `@${a.actor.username}` : "system"}</td><td className="small" dir="ltr">{a.action}</td><td className="xs" dir="ltr">{a.targetType} {a.targetId?.slice(0, 8)}</td></tr>
-            {open === a.id && <tr><td colSpan={4}><pre className="xs" dir="ltr" style={{ whiteSpace: "pre-wrap", margin: 0 }}>{JSON.stringify({ before: a.before, after: a.after, ip: a.ip }, null, 2)}</pre></td></tr>}
+            <tr onClick={() => setOpen(open === a.id ? null : a.id)} style={{ cursor: "pointer" }}><td className="small nowrap">{fmtDate(a.createdAt, locale)}</td><td className="small">{a.actor ? <Link to={`/admin/users/${a.actor.id}`} onClick={(e) => e.stopPropagation()}>@{a.actor.username}</Link> : "system"}</td><td className="small" dir="ltr">{a.action}</td>
+              <td className="xs" dir="ltr">{a.targetType === "user" && a.targetId ? <Link to={`/admin/users/${a.targetId}`} onClick={(e) => e.stopPropagation()}>user {a.targetId.slice(0, 8)}</Link> : `${a.targetType ?? ""} ${a.targetId?.slice(0, 8) ?? ""}`}</td>
+              <td className="small" dir="auto">{a.reason ?? "—"}</td><td><span className={`badge ${a.result === "ok" ? "badge-success" : "badge-danger"}`}>{t(`sadm.res.${a.result}`)}</span></td></tr>
+            {open === a.id && <tr><td colSpan={6}><pre className="xs" dir="ltr" style={{ whiteSpace: "pre-wrap", margin: 0 }}>{JSON.stringify({ before: a.before, after: a.after, ip: a.ip }, null, 2)}</pre></td></tr>}
           </Fragment>)}</tbody></table></div>
       )}
       {next && <button className="btn btn-ghost btn-sm" style={{ marginTop: 16 }} disabled={state.loading} onClick={() => load(next)}>{t("common.loadMore")}</button>}

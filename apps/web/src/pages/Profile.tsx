@@ -171,6 +171,7 @@ export default function Profile() {
             <span><b>{fmtNum(p.followingCount, locale)}</b> <span className="muted small">{t("profile.following")}</span></span>
             {typeof p.profileViews === "number" && <span data-testid="profile-views" {...(p.isSelf ? { role: "button", tabIndex: 0, style: { cursor: "pointer" }, onClick: () => setVisitorsOpen(true), onKeyDown: (e: React.KeyboardEvent) => { if (e.key === "Enter") setVisitorsOpen(true); } } : {})}><b>{fmtNum(p.profileViews, locale)}</b> <span className="muted small">{t("profile.views")}</span></span>}
           </div>
+          {p.statsAdjusted && <div className="xs faint" style={{ marginTop: 6 }} data-testid="stats-adjusted">ⓘ {t("profile.statsAdjusted")}</div>}
           {!p.isSelf && user && <div className="row" style={{ marginTop: 12 }}>
             <button className="btn btn-sm" onClick={() => { if (p.blockedByYou || window.confirm(`${t("common.block")} @${p.username}\n\n${t("postMenu.blockConfirm")}`)) act(() => api(`/users/${p.id}/block`, { method: p.blockedByYou ? "DELETE" : "POST" })); }}>{p.blockedByYou ? t("common.unblock") : t("common.block")}</button>
             <button className="btn btn-sm" data-testid="profile-restrict" onClick={() => { if (p.restrictedByYou || window.confirm(`${t("safety.restrict", { name: p.displayName })}\n\n${t("safety.restrictHint")}`)) act(() => api(`/users/${p.id}/restrict`, { method: p.restrictedByYou ? "DELETE" : "POST" })); }}>{t(p.restrictedByYou ? "safety.unrestrict" : "safety.restrict", { name: "" }).trim()}</button>
