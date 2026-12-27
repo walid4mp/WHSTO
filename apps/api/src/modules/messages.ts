@@ -334,7 +334,7 @@ export async function sendMessage(conversationId: string, senderId: string, inpu
     if (uid !== senderId && !(await isForeground(uid)) && !(await isViewing(uid, conversationId))) {
       // المحتوى المحمي لا يظهر في الإشعار
       // «عدم الإزعاج»: تصل الرسالة داخل التطبيق دون إشعار هاتف
-      if (!muted && !dnd.has(uid)) await notify({ userId: uid, type: "message", actorId: senderId, entityType: "conversation", entityId: conversationId, data: { preview: p?.locked ? "locked" : prot ? "ephemeral" : kind === "text" ? input.body?.slice(0, 80) : kind, ...(inThread ? { threadRootId: input.threadRootId } : {}) } });
+      if (!muted && !dnd.has(uid)) await notify({ userId: uid, type: "message", actorId: senderId, entityType: "conversation", entityId: conversationId, data: { preview: p?.locked ? "locked" : prot ? "ephemeral" : kind === "text" ? input.body?.slice(0, 80) : kind, ...(kind === "text" && !p?.locked && !prot ? { textPreview: true } : {}), ...(inThread ? { threadRootId: input.threadRootId } : {}) } });
     }
   }
   return (await hydrateMessages([msg], senderId))[0];

@@ -18,7 +18,7 @@ import { Icon } from "../components/Icon";
 import { UsernameCard } from "../components/UsernameCard";
 import { ChatLockSettings } from "../components/chat/Collab";
 
-type S = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; feedScope: FeedScope; suggestNotifications: boolean; ringtone: Ringtone; messageTone: MessageTone; vibrate: boolean; showTyping?: boolean; presenceStatus?: "auto" | "busy" | "dnd" | "calls"; presenceText?: string | null; presenceUntil?: string | null; defaultDisappearingSeconds?: number | null; profileVisits?: boolean; hideSignupCountry?: boolean };
+type S = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; feedScope: FeedScope; suggestNotifications: boolean; ringtone: Ringtone; messageTone: MessageTone; vibrate: boolean; showTyping?: boolean; presenceStatus?: "auto" | "busy" | "dnd" | "calls"; presenceText?: string | null; presenceUntil?: string | null; defaultDisappearingSeconds?: number | null; profileVisits?: boolean; hideSignupCountry?: boolean; pushPreviews?: boolean };
 
 /** حالتي: تلقائي/مشغول/عدم الإزعاج مع نص ومدة اختياريين */
 function StatusCard({ v, onSaved }: { v: S; onSaved: (x: Partial<S>) => void }) {
@@ -291,6 +291,7 @@ function Prefs({ section }: { section: "privacy" | "notifications" }) {
     <SoundPrefs v={v} save={save} />
     <div className="card stack-1">
       <Toggle label={t("idn.sugg.notify")} hint={t("idn.sugg.notifyHint")} checked={v.suggestNotifications !== false} onChange={(x) => save({ suggestNotifications: x })} />
+      <Toggle label={t("notifications.pushPreviews")} hint={t("notifications.pushPreviewsHint")} checked={v.pushPreviews === true} onChange={(x) => save({ pushPreviews: x })} />
       {NOTIF_PREFS.map(({ category: k, label }) => <Toggle key={k} label={t(`settings.notif.${label}`)} checked={v.notificationPrefs[k] !== false} onChange={(x) => save({ notificationPrefs: { ...v.notificationPrefs, [k]: x } })} />)}
     </div>
     </div>

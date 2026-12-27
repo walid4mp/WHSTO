@@ -71,5 +71,13 @@ describe("FCM", () => {
     expect(m.android?.notification).toMatchObject({ channelId: "messages", tag: `conv:${c.body.conversation.id}` });
     expect(m.data).toMatchObject({ type: "message", entityType: "conversation", entityId: c.body.conversation.id });
     expect(JSON.stringify(m)).not.toContain("سر خاص جداً");
+
+    // المستلم فعّل «معاينة الرسائل»: يظهر اسم المرسل والنص (والمحادثة نفسها تستبدل الإشعار السابق)
+    expect((await api("PATCH", "/me/settings", { token: b.token, body: { pushPreviews: true } })).status).toBe(200);
+    await api("POST", `/conversations/${c.body.conversation.id}/messages`, { token: a.token, body: { body: "مرحبا بالمعاينة" } });
+    expect(await until(() => sentTo(token).length === 2)).toBe(true);
+    const m2 = sentTo(token)[1] as Message & { notification: { title: string; body: string } };
+    expect(m2.notification.body).toBe("مرحبا بالمعاينة");
+    expect(m2.notification.title).not.toBe("WHSTO");
   });
 });

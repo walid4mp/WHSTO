@@ -22,7 +22,7 @@ import { ChatLockSettings } from "../components/chat/Collab";
 import { ContactsSyncSection, CountryCard, FeedScopeSection, GenderCard, type FeedScope } from "../components/Identity";
 import { MESSAGE_TONES, RINGTONES, playSound, setTonePrefs, type MessageTone, type Ringtone } from "../lib/tones";
 
-type Settings = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; ringtone?: Ringtone; messageTone?: MessageTone; vibrate?: boolean; feedScope?: FeedScope; suggestNotifications?: boolean; showTyping?: boolean; presenceStatus?: "auto" | "busy" | "dnd" | "calls"; presenceText?: string | null; presenceUntil?: string | null; defaultDisappearingSeconds?: number | null; profileVisits?: boolean; hideSignupCountry?: boolean };
+type Settings = { showOnline: boolean; showLastSeen: boolean; readReceipts: boolean; messagesFrom: string; personalization: boolean; sensitiveContentFilter: boolean; shareFriendActivity: boolean; adPersonalization: boolean; notificationPrefs: Record<string, boolean>; ringtone?: Ringtone; messageTone?: MessageTone; vibrate?: boolean; feedScope?: FeedScope; suggestNotifications?: boolean; showTyping?: boolean; presenceStatus?: "auto" | "busy" | "dnd" | "calls"; presenceText?: string | null; presenceUntil?: string | null; defaultDisappearingSeconds?: number | null; profileVisits?: boolean; hideSignupCountry?: boolean; pushPreviews?: boolean };
 type Sess = { id: string; deviceName: string | null; userAgent: string | null; lastUsedAt: string; current: boolean };
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -218,6 +218,7 @@ export default function SettingsScreen() {
           <Section title={t("idn.contacts.title")}><ContactsSyncSection /></Section>
           <Section title={t("settings.notifications")}>
             <View testID="suggest-notif"><Toggle label={t("idn.sugg.notify")} hint={t("idn.sugg.notifyHint")} value={v.suggestNotifications !== false} onChange={(x) => save({ suggestNotifications: x })} /></View>
+            <View testID="push-previews"><Toggle label={t("notifications.pushPreviews")} hint={t("notifications.pushPreviewsHint")} value={v.pushPreviews === true} onChange={(x) => save({ pushPreviews: x })} /></View>
             {NOTIF_PREFS.map(({ category, label }) => <Toggle key={category} label={t(`settings.notif.${label}`)} value={v.notificationPrefs[category] !== false} onChange={(x) => save({ notificationPrefs: { ...v.notificationPrefs, [category]: x } })} />)}
           </Section>
           <Section title={t("pushTest.title")}><PushTest /></Section>

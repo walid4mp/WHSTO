@@ -16,7 +16,16 @@ export const NOTIF_CATEGORY: Record<string, string> = {
   game_match_started: "games", game_player_back: "games", game_room_invite: "games", game_room_request: "games", game_partner_request: "games", game_room_owner: "games",
 };
 
-const DEDUPE_TYPES = new Set(["like", "comment_like", "repost", "follow", "follow_request", "friend_request", "friend_accept", "story_reaction", "relationship", "mention"]);
+/** تبويبات صفحة الإشعارات: كل تبويب يجمع فئات التفضيلات المتقاربة */
+export const NOTIF_TABS: Record<string, string[]> = {
+  follows: ["followers", "friends", "visits"],
+  interactions: ["likes", "comments", "mentions", "stories", "gifts"],
+  messages: ["messages"],
+  suggestions: ["suggestions"],
+};
+export const typesOfTab = (tab: string) => Object.entries(NOTIF_CATEGORY).filter(([, c]) => NOTIF_TABS[tab]?.includes(c)).map(([k]) => k);
+
+const DEDUPE_TYPES = new Set(["like", "comment_like", "repost", "follow", "follow_request", "friend_request", "friend_accept", "story_reaction", "relationship", "mention", "friend_suggestion", "contact_joined"]);
 
 export async function notify(n: { userId: string; type: string; actorId?: string | null; entityType?: string; entityId?: string; data?: Record<string, unknown> }) {
   if (n.actorId && n.actorId === n.userId) return;

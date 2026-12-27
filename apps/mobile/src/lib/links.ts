@@ -1,7 +1,7 @@
 import type { Href } from "expo-router";
 
 export type NotifLike = { type: string; entityType?: string | null; entityId?: string | null; actor?: { username: string } | null };
-const FOLLOW_TYPES = ["follow", "follow_request", "friend_request", "friend_accept", "friend_suggestion", "contact_joined"];
+const FOLLOW_TYPES = ["follow", "follow_request", "friend_request", "friend_accept", "friend_suggestion", "contact_joined", "profile_visit"];
 
 /** وجهة الإشعار داخل التطبيق (نفس منطق صفحة الإشعارات في الويب) — تُستخدم للقائمة ولنقر إشعار الهاتف */
 export function notificationHref(n: NotifLike): Href | null {

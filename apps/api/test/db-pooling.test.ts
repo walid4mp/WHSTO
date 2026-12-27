@@ -49,7 +49,7 @@ describe("الاتصال بالقاعدة", () => {
   it("الترحيلات المتزامنة آمنة، والفحص لا يكشف المضيف أو الأسرار", async () => {
     await Promise.all([runMigrations(), runMigrations()]);
     const h = await dbHealth();
-    expect(h).toMatchObject({ ok: true, migrations: 31, tables: 130 });
+    expect(h).toMatchObject({ ok: true, migrations: 32, tables: 130 });
     const u = new URL(config.DATABASE_URL);
     expect(JSON.stringify(h)).not.toContain(u.password);
     expect(JSON.stringify(h)).not.toContain(u.hostname + ":");

@@ -72,6 +72,19 @@ export function androidChannel(type: string): "calls" | "messages" | "social" | 
   return "default";
 }
 
+/**
+ * إضافة معاينة المحتوى إلى إشعار الهاتف عندما يسمح بها المستخدم: نص رسالة عادية (لا المقفلة ولا المؤقتة
+ * ولا الوسائط) أو نص التعليق/الرد. العنوان يصبح اسم المرسل كما في تطبيقات المراسلة.
+ */
+export function withPreview(content: { title: string; body: string }, type: string, data: Record<string, unknown>, actorName: string | null | undefined, allowed: boolean) {
+  if (!allowed) return content;
+  const text = typeof data.preview === "string" ? data.preview.replace(/\s+/g, " ").trim().slice(0, 120) : "";
+  if (!text) return content;
+  if (type === "message" && data.textPreview === true) return { title: actorName || content.title, body: text };
+  if (["comment", "reply", "mention"].includes(type) && typeof data.commentId === "string") return { title: content.title, body: `${content.body}: ${text}` };
+  return content;
+}
+
 type PushInput = { id?: string; type: string; actorId?: string | null; entityType?: string | null; entityId?: string | null; data?: unknown };
 /**
  * رسالة FCM لجهاز Android. tag يجمع إشعارات المحادثة الواحدة/المكالمة الواحدة في إشعار واحد يُستبدل
@@ -144,9 +157,10 @@ export async function sendPush(userId: string, n: PushInput, opts: { fetchImpl?:
   const all = await db.select().from(schema.pushTokens).where(eq(schema.pushTokens.userId, userId));
   if (!all.length) return report;
   const [u] = await db.select({ locale: schema.users.locale }).from(schema.users).where(eq(schema.users.id, userId));
+  const [ps] = await db.select({ on: schema.userSettings.pushPreviews }).from(schema.userSettings).where(eq(schema.userSettings.userId, userId));
   const [actor] = n.actorId ? await db.select({ name: schema.users.displayName, username: schema.users.username }).from(schema.users).where(eq(schema.users.id, n.actorId)) : [];
   const d = (n.data ?? {}) as Record<string, unknown>;
-  const content = buildPushContent(n.type === "mention" && d.inComment ? "mention_comment" : n.type, u?.locale, actor?.name);
+  const content = withPreview(buildPushContent(n.type === "mention" && d.inComment ? "mention_comment" : n.type, u?.locale, actor?.name), n.type, d, actor?.name, ps?.on ?? false);
   // actorUsername يفتح ملف المتابِع عند الضغط على إشعار متابعة أو صداقة
   // commentId يفتح التعليق نفسه عند الضغط على إشعار تعليق/رد/إشارة
   const data = { type: n.type, notificationId: n.id ?? "", entityType: n.entityType ?? "", entityId: n.entityId ?? "", actorUsername: actor?.username ?? "", commentId: typeof d.commentId === "string" ? d.commentId : "" };

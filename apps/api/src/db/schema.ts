@@ -150,6 +150,8 @@ export const userSettings = pgTable("user_settings", {
   hideSignupCountry: boolean("hide_signup_country").notNull().default(false),
   // سجل زوار الملف الشخصي: عند الإيقاف لا تظهر زياراتي لغيري ولا أرى زواري
   profileVisits: boolean("profile_visits").notNull().default(true),
+  // نص الرسالة والتعليق داخل إشعار الهاتف: اختياري ومعطّل افتراضياً (المحادثات المقفلة والمؤقتة لا تظهر أبداً)
+  pushPreviews: boolean("push_previews").notNull().default(false),
   showLastSeen: boolean("show_last_seen").notNull().default(true),
   readReceipts: boolean("read_receipts").notNull().default(true),
   messagesFrom: varchar("messages_from", { length: 16 }).notNull().default("everyone"), // everyone|following|friends|none

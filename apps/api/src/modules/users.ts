@@ -283,7 +283,7 @@ export default async function userRoutes(app: FastifyInstance) {
   app.patch("/me/settings", { preHandler: requireAuth }, async (req) => {
     const b = parse(z.object({
       showOnline: z.boolean(), showLastSeen: z.boolean(), readReceipts: z.boolean(),
-      hideSignupCountry: z.boolean(), profileVisits: z.boolean(),
+      hideSignupCountry: z.boolean(), profileVisits: z.boolean(), pushPreviews: z.boolean(),
       messagesFrom: z.enum(["everyone", "following", "friends", "none"]), personalization: z.boolean(),
       sensitiveContentFilter: z.boolean(), shareFriendActivity: z.boolean(), adPersonalization: z.boolean(),
       notificationPrefs: z.record(z.string(), z.boolean()), interests: z.array(z.string().max(32)).max(30),

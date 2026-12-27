@@ -1,0 +1,1 @@
+ALTER TABLE "user_settings" ADD COLUMN "push_previews" boolean DEFAULT false NOT NULL;
