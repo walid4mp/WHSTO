@@ -64,9 +64,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 }
 
 const PATHS = {
+  next: "M9 5l7 7-7 7", filter: "M4 7h10M18 7h2M4 17h2M10 17h10M16 9.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5ZM8 19.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5", truck: "M3 6h11v10H3zM14 9.500h4l3 3.500v3h-7zM7 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM17 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4", cash: "M3 6.500h18v11H3zM12 14.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5M6 12h.01M18 12h.01", trash: "M5 7h14M9.500 7V4.500h5V7M7 7l1 13h8l1-13", box: "M4 8l8-4 8 4v8l-8 4-8-4V8Zm0 0 8 4 8-4M12 12v8", grid: "M4 4h6.500v6.500H4zM13.500 4H20v6.500h-6.500zM4 13.500h6.500V20H4zM13.500 13.500H20V20h-6.500z",
   search: "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Zm4.8-1.7L20 20", bell: "M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15L6 16Zm4 4.5h4", user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7.5 8a7.5 7.5 0 0 1 15 0",
   cart: "M3 4h2.5l2.3 11h10L20.5 7.5H6.3M9 19.5h.01M17 19.5h.01",
   pin: "M12 21s7-6.2 7-11.5a7 7 0 1 0-14 0C5 14.8 12 21 12 21Zm0-9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5", target: "M12 18a6 6 0 1 0 0-12 6 6 0 0 0 0 12ZM12 2.5v3.5M12 18v3.5M2.5 12H6M18 12h3.5", chat: "M4 5h16v11.5H10.5L6 20.5v-4H4z", share: "M12 15V3.5M8 7l4-3.5L16 7M5 12v8.5h14V12", down: "m6 9.5 6 6 6-6",
   shop: "M4 9.5 5.5 4h13L20 9.5M4 9.5a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0 2.7 2.7 0 0 0 5.3 0M5.5 12.5V20h13v-7.5M10 20v-4.5h4V20", x: "m6 6 12 12M18 6 6 18", plus: "M12 5v14M5 12h14", image: "M4 5h16v14H4zM4 16l5-5 4 4 2.5-2.5L20 17M15.5 9.5h.01",
 } as const;
-export const Icon = ({ name }: { name: keyof typeof PATHS }) => <svg className="ic" viewBox="0 0 24 24" aria-hidden="true"><path d={PATHS[name]} /></svg>;
+export const Icon = ({ name, path }: { name?: keyof typeof PATHS; /** رسم من خارج القائمة */ path?: string }) => <svg className={name === "next" ? "ic flip" : "ic"} viewBox="0 0 24 24" aria-hidden="true"><path d={path ?? PATHS[name!]} /></svg>;

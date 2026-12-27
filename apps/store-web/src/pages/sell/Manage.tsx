@@ -4,6 +4,7 @@ import { can, endpoints as E, type MerchantStore } from "@whsto/store-api";
 import { store } from "../../lib/api";
 import { useT, type Lang } from "../../lib/i18n";
 import { useAction, useLoad } from "../../lib/util";
+import { SellerReviews } from "../../Reviews";
 import { frontStyle } from "../../Shopfront";
 import { ErrorNote, Load, useTitle, useToast } from "../../ui";
 import Activity from "./Activity";
@@ -34,13 +35,13 @@ function Inner({ s, set }: { s: MerchantStore; set(s: MerchantStore): void }) {
     <ErrorNote error={status.error ?? leave.error} />
     {s.moderation !== "ok" && <p className="note bad">{t(`sell.${s.moderation}`, { reason: s.moderationReason ?? "" })}{can(s.role, "store.update") && <Appeal storeId={s.id} />}</p>}
     {s.status === "active" && !locked && can(s.role, "store.update") && <NoShipping id={s.id} />}
-    <nav className="tabs"><NavLink to={`/sell/${s.id}/products`}>{t("sell.tab.products")}</NavLink>{can(s.role, "orders.read") && <NavLink to={`/sell/${s.id}/orders`}>{t("sell.tab.orders")}</NavLink>}{can(s.role, "orders.read") && <ChatTab id={s.id} />}<NavLink to={`/sell/${s.id}/shipping`}>{t("sell.tab.shipping")}</NavLink>{can(s.role, "store.update") && <NavLink to={`/sell/${s.id}/links`}>{t("sell.tab.links")}</NavLink>}{can(s.role, "store.update") && <NavLink to={`/sell/${s.id}/settings`}>{t("sell.tab.settings")}</NavLink>}{can(s.role, "members.read") && <NavLink to={`/sell/${s.id}/team`}>{t("sell.tab.team")}</NavLink>}{can(s.role, "activity.read") && <NavLink to={`/sell/${s.id}/activity`}>{t("sell.tab.activity")}</NavLink>}</nav>
+    <nav className="tabs"><NavLink to={`/sell/${s.id}/products`}>{t("sell.tab.products")}</NavLink>{can(s.role, "orders.read") && <NavLink to={`/sell/${s.id}/orders`}>{t("sell.tab.orders")}</NavLink>}{can(s.role, "orders.read") && <ChatTab id={s.id} />}<NavLink to={`/sell/${s.id}/reviews`}>{t("sell.tab.reviews")}</NavLink><NavLink to={`/sell/${s.id}/shipping`}>{t("sell.tab.shipping")}</NavLink>{can(s.role, "store.update") && <NavLink to={`/sell/${s.id}/links`}>{t("sell.tab.links")}</NavLink>}{can(s.role, "store.update") && <NavLink to={`/sell/${s.id}/settings`}>{t("sell.tab.settings")}</NavLink>}{can(s.role, "members.read") && <NavLink to={`/sell/${s.id}/team`}>{t("sell.tab.team")}</NavLink>}{can(s.role, "activity.read") && <NavLink to={`/sell/${s.id}/activity`}>{t("sell.tab.activity")}</NavLink>}</nav>
     <Routes>
       <Route index element={<Navigate to="products" replace />} />
       <Route path="products" element={<Products {...p} />} />
       <Route path="products/new" element={<ProductEditor key="new" {...p} />} />
       <Route path="products/:productId" element={<ProductEditor {...p} />} />
-      <Route path="orders" element={<Orders {...p} />} /><Route path="orders/:orderId" element={<SellerOrder {...p} />} /><Route path="chats" element={<SellerChats {...p} />} /><Route path="chats/:chatId" element={<SellerChats {...p} />} /><Route path="shipping" element={<Shipping {...p} />} />
+      <Route path="orders" element={<Orders {...p} />} /><Route path="orders/:orderId" element={<SellerOrder {...p} />} /><Route path="chats" element={<SellerChats {...p} />} /><Route path="chats/:chatId" element={<SellerChats {...p} />} /><Route path="reviews" element={<SellerReviews storeId={s.id} write={can(s.role, "orders.write")} />} /><Route path="shipping" element={<Shipping {...p} />} />
       <Route path="links" element={<Links {...p} />} /><Route path="settings" element={<Settings {...p} />} /><Route path="team" element={<Team {...p} />} /><Route path="activity" element={<Activity {...p} />} />
       <Route path="*" element={<Navigate to={`/sell/${s.id}/products`} replace />} />
     </Routes>

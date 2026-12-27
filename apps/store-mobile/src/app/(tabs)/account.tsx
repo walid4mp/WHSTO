@@ -1,38 +1,26 @@
 import { router } from "expo-router";
-import { useState } from "react";
-import { View } from "react-native";
-import { endpoints as E, type Address } from "@whsto/store-api";
-import { join, LANGS, type Lang } from "@whsto/store-shared";
-import { AddressForm, Gate, Unverified } from "../../components/shop";
-import { Btn, Check, ErrorNote, H, IconBtn, Line, LinkTxt, Load, Row, Screen, Select, Tag, Txt, useOptions, useToast } from "../../components/ui";
+import { Text, View } from "react-native";
+import { endpoints as E } from "@whsto/store-api";
+import { LANGS, type Lang } from "@whsto/store-shared";
+import { PushCard } from "../../components/push";
+import { Badge, Gate, Unverified } from "../../components/shop";
+import { Awning, Dusk } from "../../components/Shopfront";
+import { Btn, Card, MenuRow, Screen, Select, Txt } from "../../components/ui";
 import { store } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
-import { confirm } from "../../lib/confirm";
 import { useAction, useLoad } from "../../lib/hooks";
-import { countries, countryName, currencies, useT } from "../../lib/i18n";
+import { useT } from "../../lib/i18n";
+import { FONT, NIGHT, PAD, useC } from "../../lib/theme";
 
 export default function Account() {
-  const { t, lang, setLang } = useT(), { me, waiting } = useAuth();
-  return <Screen back={false} title={t("account.title")} right={me && <IconBtn name="bell" label={t("nav.notifications")} onPress={() => router.push("/notifications")} />}>
-    {me ? <Mine key={me.id} /> : <><Gate>{null}</Gate>{!waiting && <Btn title={t("auth.register")} onPress={() => router.push("/register")} />}</>}
-    <Select label={t("nav.language")} value={lang} onChange={(v) => setLang(v as Lang)} options={Object.entries(LANGS).map(([value, label]) => ({ value, label }))} /></Screen>;
-}
-function Mine() {
-  const { t } = useT(), { me, signOut } = useAuth(), prefs = useLoad("prefs", () => store.call(E.shopper, {})), list = useLoad("addr", () => store.call(E.addresses, {}), true), [edit, setEdit] = useState<Address | "new">(), out = useAction(signOut);
-  return <><View><Txt w={700}>{me!.displayName}</Txt><Txt dim>{`\u2066@${me!.username}\u2069`}</Txt></View><Unverified /><Btn icon="chat" title={t("chat.title")} onPress={() => router.push("/chats")} />
-    <Row style={{ justifyContent: "space-between" }}><H>{t("account.addresses")}</H><LinkTxt onPress={() => setEdit("new")}>{t("account.add_address")}</LinkTxt></Row>
-    <Load of={list}>{(d) => d.items.length ? <View>{d.items.map((a) => <AddressLine key={a.id} a={a} edit={() => setEdit(a)} done={list.reload} />)}</View> : <Txt dim>{t("account.no_addresses")}</Txt>}</Load>
-    <H>{t("account.prefs")}</H><Load of={prefs}>{(d) => <Prefs init={d.shopper} />}</Load><Btn kind="risk" title={t("nav.logout")} busy={out.busy} onPress={() => void out.run()} />
-    {edit && <AddressForm a={edit === "new" ? undefined : edit} close={() => setEdit(undefined)} done={list.reload} />}</>;
-}
-function Prefs({ init }: { init: { country: string | null; currency: string | null; marketingOptIn: boolean } }) {
-  const { t, lang } = useT(), toast = useToast(), [f, set] = useState({ country: init.country ?? "", currency: init.currency ?? "", marketingOptIn: init.marketingOptIn }), cs = useOptions(() => countries(lang), lang), ms = useOptions(() => currencies(lang), lang);
-  const go = useAction(async () => { await store.call(E.updateShopper, { body: { country: f.country || null, currency: f.currency || null, marketingOptIn: f.marketingOptIn } }); toast(t("c.saved")); });
-  return <View style={{ gap: 14 }}><Select label={t("account.country")} optional empty={t("c.none")} value={f.country} onChange={(country) => set({ ...f, country })} options={cs} /><Select label={t("account.currency")} optional empty={t("c.none")} value={f.currency} onChange={(currency) => set({ ...f, currency })} options={ms} />
-    <Check label={t("account.marketing")} checked={f.marketingOptIn} onChange={(marketingOptIn) => set({ ...f, marketingOptIn })} /><ErrorNote error={go.error} /><Btn title={t("c.save")} busy={go.busy} onPress={() => void go.run()} /></View>;
-}
-function AddressLine({ a, edit, done }: { a: Address; edit(): void; done(): Promise<void> }) {
-  const { t, lang } = useT(), toast = useToast(), del = useAction(async () => { if (!await confirm(a.label ?? a.recipient, t("c.delete"), t("c.cancel"))) return; await store.call(E.deleteAddress, { params: { id: a.id } }); toast(t("account.address_deleted")); await done(); });
-  return <Line><Row><Txt w={700}>{a.label ?? a.recipient}</Txt>{a.isDefault && <Tag>{t("account.default")}</Tag>}</Row><Txt size={15}>{join([a.label && a.recipient, a.line1, a.line2, a.city, a.region, a.postalCode, countryName(a.country, lang)], lang)}</Txt><Txt size={14} dim>{`\u2066${a.phone}\u2069`}</Txt>
-    <Row style={{ gap: 24 }}><LinkTxt onPress={edit}>{t("c.edit")}</LinkTxt><LinkTxt onPress={() => void del.run()}>{t("c.delete")}</LinkTxt></Row><ErrorNote error={del.error} /></Line>;
+  const { t, lang, setLang, rtl } = useT(), c = useC(), { me, waiting, signOut } = useAuth(), out = useAction(signOut), chats = useLoad(`chats${me?.id}`, async () => (me ? (await store.call(E.chatUnread, {})).count : 0), true), bell = useLoad(`bell${me?.id}`, async () => (me ? (await store.call(E.notifications, { query: { limit: 1 } })).unread : 0), true);
+  return <Screen night page flush back={false} title="" top={<Txt size={20} w={700} color={NIGHT.ink} accessibilityRole="header" style={{ flex: 1 }}>{t("account.title")}</Txt>}>
+    <View style={{ overflow: "hidden", padding: PAD, paddingBottom: 40 }}><Dusk id="me" />{me ? <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}><Badge name={me.displayName} accent="#f5b83d" size={60} /><View style={{ flex: 1 }}><Text numberOfLines={1} style={{ fontFamily: FONT.sign, fontSize: 28, lineHeight: 40, color: NIGHT.ink, textAlign: rtl ? "right" : "left" }}>{me.displayName}</Text><Txt color={NIGHT.dim}>{`\u2066@${me.username}\u2069`}</Txt></View></View>
+      : waiting ? <Gate>{null}</Gate> : <View style={{ gap: 12 }}><Text style={{ fontFamily: FONT.sign, fontSize: 30, lineHeight: 42, color: NIGHT.ink, textAlign: rtl ? "right" : "left" }}>{t("guest.welcome")}</Text><Txt color={NIGHT.dim} size={15}>{t("guest.account_lead")}</Txt><View style={{ flexDirection: "row", gap: 10 }}><Btn kind="main" title={t("auth.login")} onPress={() => router.push("/login")} style={{ flex: 1, backgroundColor: NIGHT.lamp, borderColor: NIGHT.lamp }} color="#1b1033" /><Btn title={t("auth.register")} onPress={() => router.push("/register")} style={{ flex: 1, borderColor: "#ffffff66" }} color={NIGHT.ink} /></View></View>}</View>
+    <View style={{ paddingHorizontal: PAD - 4, gap: 12, marginTop: -34 }}>
+      {me && <><Unverified /><Card style={{ paddingVertical: 2, gap: 0 }}><MenuRow icon="box" title={t("order.mine")} onPress={() => router.navigate("/orders")} /><MenuRow icon="chat" title={t("chat.title")} badge={chats.data} onPress={() => router.push("/chats")} /><MenuRow icon="bell" title={t("nav.notifications")} badge={bell.data} onPress={() => router.push("/notifications")} /><MenuRow icon="pin" title={t("account.addresses")} onPress={() => router.push("/addresses")} /><MenuRow last icon="globe" title={t("account.prefs")} onPress={() => router.push("/prefs")} /></Card></>}
+      <View style={{ borderRadius: 12, overflow: "hidden", backgroundColor: c.card }}><Awning accent={c.main} h={26} /><View style={{ padding: 14, gap: 10 }}><Txt size={18} w={700}>{t("home.sell_title")}</Txt><Txt size={15} dim>{t("home.sell_lead")}</Txt><Btn icon="shop" title={t(me ? "home.sell_go" : "market.open_store")} onPress={() => router.push("/sell")} /></View></View>
+      {me && <PushCard />}
+      <Card><Select label={t("nav.language")} value={lang} onChange={(v) => setLang(v as Lang)} options={Object.entries(LANGS).map(([value, label]) => ({ value, label }))} /></Card>
+      {me && <Btn kind="risk" title={t("nav.logout")} busy={out.busy} onPress={() => void out.run()} />}</View></Screen>;
 }

@@ -20,7 +20,7 @@ const permOf = (p: ProviderId) => (p === "chargily" ? "store.money" as const : "
 export default async function connectRoutes(app: FastifyInstance) {
   // ───── دفع الزبون ─────
   route(app, E.payOrder, ({ userId, params, body }) => openPayment(userId, params.id, body.locale, app.log), { perHour: 60 });
-  route(app, E.checkPayment, async ({ userId, params }) => { await checkPayment(userId, params.id, app.log); return withUser(userId, ({ tx }) => shopperOrder(tx, userId, params.id)); }, { perHour: 240 });
+  route(app, E.checkPayment, async ({ userId, params }) => { await checkPayment(userId, params.id, app.log); return withUser(userId, ({ tx }) => shopperOrder(tx, { userId }, params.id)); }, { perHour: 240 });
   app.post<{ Params: { storeId: string } }>("/webhooks/chargily/:storeId", { config: { rateLimit: { max: 600, timeWindow: "1 minute" } } }, async (req) => {
     if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(req.params.storeId)) throw notFound();
     await webhook(req.params.storeId, (req as unknown as { rawBody?: Buffer }).rawBody, req.headers.signature, req.body, app.log);

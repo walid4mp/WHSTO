@@ -1,12 +1,12 @@
-import { randomInt } from "node:crypto";
+import { createHash, randomInt } from "node:crypto";
 import type { FastifyInstance } from "fastify";
-import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, isNotNull, sql } from "drizzle-orm";
 import { can, customerCanCancel, endpoints as E, MAX_CART_LINES, MAX_QTY, moneyStep, nextSteps, ratesFor, type Cart, type RateKind } from "@whsto/store-api";
 import { schema, type Tx } from "../../db/index.js";
 import { badRequest, conflict, forbidden, notFound } from "../../lib/errors.js";
-import { enterStore, leaveStore, log, notifyStoreUser, withStore, withUser, type Scope, type StoreScope } from "../context.js";
-import { assertClean, assertCountry, before, cleanZones, destination, imageUrl, matches, normalize, paged, pgCode, publicRate, route } from "../lib.js";
-import { addressOf, fullOrder, lockOrder, money, move, notifyTeam, orderHeads, shopperOrder, type OrderRow } from "../orders.js";
+import { asGuest, asPlatform, enterStore, leaveStore, log, notifyStoreUser, withGuest, withPublic, withStore, withUser, type Scope, type StoreScope } from "../context.js";
+import { assertClean, assertCountry, before, cleanZones, destination, imageUrl, matches, normalize, paged, pgCode, placeNames, publicRate, route } from "../lib.js";
+import { addressOf, fullOrder, lockOrder, money, move, notifyTeam, orderHeads, ownedBy, shopperOrder, type Buyer, type OrderRow } from "../orders.js";
 import { closePayment, onlineFor } from "../payments.js";
 import * as T from "../schema.js";
 import { customer } from "./shopper.js";
@@ -19,13 +19,15 @@ const cartCount = async (tx: Tx, userId: string) => (await tx.select({ n: count(
 
 // ── السلة ──
 const ratePrice = (r: Rate, subtotal: number) => (r.freeOverMinor !== null && subtotal >= r.freeOverMinor ? 0 : r.priceMinor);
-/** أصناف السلة من متجر واحد بأسعارها وتوفرها الآن. lock: عند الشراء يُقفل المتجر والأصناف حتى نهاية المعاملة */
-async function cartStore(tx: Tx, userId: string, storeId: string, lock = false) {
+type GuestLine = { variantId: string; qty: number };
+/** from: حساب صاحب السلة، أو أصناف يرسلها جهاز بلا حساب.
+ * أصناف السلة من متجر واحد بأسعارها وتوفرها الآن. lock: عند الشراء يُقفل المتجر والأصناف حتى نهاية المعاملة */
+async function cartStore(tx: Tx, from: string | GuestLine[], storeId: string, lock = false) {
   await enterStore(tx, storeId);
   // قفل مشترك: لا يُوقف المتجر أو يتغير سعره أثناء الشراء، ولا تعطل عمليات الشراء بعضها
   const one = tx.select().from(S).where(eq(S.id, storeId));
   const store: StoreRow | undefined = (lock ? await one.for("share") : await one)[0];
-  const cart = await tx.select().from(K).where(and(eq(K.userId, userId), eq(K.storeId, storeId))).orderBy(asc(K.createdAt), asc(K.variantId));
+  const cart = typeof from === "string" ? await tx.select({ variantId: K.variantId, qty: K.qty }).from(K).where(and(eq(K.userId, from), eq(K.storeId, storeId))).orderBy(asc(K.createdAt), asc(K.variantId)) : from;
   const ids = cart.map((c) => c.variantId);
   if (!store || !ids.length) return null;
   const vq = tx.select().from(V).where(inArray(V.id, ids)).orderBy(asc(V.id)); // ترتيب ثابت يمنع التعطل المتبادل
@@ -41,6 +43,51 @@ async function cartStore(tx: Tx, userId: string, storeId: string, lock = false) 
   const rates = await tx.select().from(R).where(and(eq(R.storeId, storeId), eq(R.active, true))).orderBy(asc(R.priceMinor), asc(R.createdAt));
   return { store, lines, rates, subtotal: lines.reduce((n, l) => n + (l.state === "gone" ? 0 : l.v.priceMinor * l.qty), 0) };
 }
+const storeView = (c: NonNullable<Awaited<ReturnType<typeof cartStore>>>, to: ReturnType<typeof destination> | null, online: "live" | "test" | null): Cart["stores"][number] => {
+  const cur = c.store.currency;
+  return {
+    store: { id: c.store.id, slug: c.store.slug, name: c.store.name }, subtotal: money(c.subtotal, cur), online,
+    items: c.lines.map((l) => ({ variantId: l.v.id, productId: l.p.id, title: l.p.title, options: l.v.options, image: imageUrl(l.mediaId), price: money(l.v.priceMinor, cur), qty: l.qty, state: l.state, available: l.state === "short" ? l.left : null })),
+    rates: to ? ratesFor(c.rates, to).map((r) => ({ id: r.id, name: r.name, kind: r.kind, price: money(ratePrice(r, c.subtotal), cur), minDays: r.minDays, maxDays: r.maxDays })) : null,
+  };
+};
+
+type Pick = { storeId: string; rateId: string; total: number; note?: string; payment: "cod" | "online" };
+/** ينشئ طلباً لكل متجر داخل معاملة واحدة: إما كلها أو لا شيء */
+async function placeOrders(s: Scope, who: Buyer, checkoutId: string, address: T.OrderAddress, picks: Pick[], from: (storeId: string) => string | GuestLine[]) {
+  const { tx } = s, to = destination(address.country, address.commune), out: Array<{ id: string; number: string; storeName: string }> = [];
+  for (const x of [...picks].sort((m, n) => (m.storeId < n.storeId ? -1 : 1))) { // ترتيب ثابت للأقفال بين عمليات الشراء
+    const c = await cartStore(tx, from(x.storeId), x.storeId, true), changed = () => conflict("cart_changed", undefined, { storeId: x.storeId });
+    const rate = c && ratesFor(c.rates, to).find((r) => r.id === x.rateId);
+    if (!c || !rate || c.lines.some((l) => l.state !== "ok")) throw changed();
+    const shipping = ratePrice(rate, c.subtotal), total = c.subtotal + shipping;
+    if (total !== x.total) throw changed(); // تغيّر سعر: يراه الزبون ويؤكد من جديد
+    const online = x.payment === "online";
+    if (online && (total < 100 || total % 100 || who.userId === null || !await onlineFor(tx, c.store, who.userId))) throw conflict("online_payment_off", undefined, { storeId: x.storeId });
+    const number = newNumber();
+    const [o] = await tx.insert(O).values({
+      number, checkoutId, userId: who.userId, guestKey: who.userId === null ? who.guest : null, storeId: x.storeId, storeName: c.store.name, currency: c.store.currency, subtotalMinor: c.subtotal, shippingMinor: shipping, totalMinor: total,
+      shipping: { name: rate.name, kind: rate.kind, minDays: rate.minDays, maxDays: rate.maxDays }, address, note: x.note || null, paymentMethod: x.payment, searchText: normalize([number, address.recipient, address.phone, address.city, address.region ?? ""].join(" ")),
+    }).returning({ id: O.id });
+    await tx.insert(L).values(c.lines.map((l, position) => ({
+      storeId: x.storeId, orderId: o.id, productId: l.p.id, variantId: l.v.id, title: l.p.title, options: l.v.options, sku: l.v.sku, mediaId: l.mediaId, priceMinor: l.v.priceMinor, qty: l.qty, stockTaken: l.v.trackStock, position,
+    })));
+    const take = c.lines.filter((l) => l.v.trackStock).sort((m, n) => (m.v.id < n.v.id ? -1 : 1));
+    if (take.length) await tx.insert(T.movements).values(take.map((l) => ({ storeId: x.storeId, variantId: l.v.id, delta: -l.qty, reason: "order" as const, note: number })));
+    await tx.insert(T.orderEvents).values({ storeId: x.storeId, orderId: o.id, type: "placed", by: "customer", actorId: who.userId });
+    if (who.userId !== null) await tx.delete(K).where(and(eq(K.userId, who.userId), eq(K.storeId, x.storeId)));
+    if (!online) await notifyTeam(s, { id: o.id, number, storeId: x.storeId }, "order_new"); // الإلكتروني يُبلَّغ به البائع بعد الدفع
+    out.push({ id: o.id, number, storeName: c.store.name });
+  }
+  return out;
+}
+const newOrders = (tx: Tx, who: Buyer, checkoutId: string) => tx.select({ id: O.id, number: O.number, storeName: O.storeName }).from(O).where(and(ownedBy(who), eq(O.checkoutId, checkoutId))).orderBy(O.storeId);
+
+/** بصمة المفتاح هي ما يُحفظ. منها يُشتق رقم الشراء، فإعادة الإرسال تجد الطلب الأول */
+const guestOf = (key: string) => createHash("sha256").update(`whsto-guest:${key.toLowerCase()}`).digest("hex");
+const checkoutOf = (hash: string) => `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+/** طلبات بلا حساب لم يؤكدها بائع بعد، لكل رقم هاتف في اليوم: لا يُحجز مخزون المتاجر بأرقام وهمية */
+const GUEST_WAITING = 5;
 
 export default async function orderRoutes(app: FastifyInstance) {
   // ───── الزبون ─────
@@ -51,13 +98,8 @@ export default async function orderRoutes(app: FastifyInstance) {
     for (const { id } of ids) {
       const c = await cartStore(tx, userId, id);
       if (!c) continue;
-      const cur = c.store.currency; n += c.lines.length;
-      stores.push({
-        store: { id, slug: c.store.slug, name: c.store.name }, subtotal: money(c.subtotal, cur),
-        items: c.lines.map((l) => ({ variantId: l.v.id, productId: l.p.id, title: l.p.title, options: l.v.options, image: imageUrl(l.mediaId), price: money(l.v.priceMinor, cur), qty: l.qty, state: l.state, available: l.state === "short" ? l.left : null })),
-        rates: to ? ratesFor(c.rates, to).map((r) => ({ id: r.id, name: r.name, kind: r.kind, price: money(ratePrice(r, c.subtotal), cur), minDays: r.minDays, maxDays: r.maxDays })) : null,
-        online: await onlineFor(tx, c.store, userId),
-      });
+      n += c.lines.length;
+      stores.push(storeView(c, to, await onlineFor(tx, c.store, userId)));
     }
     return { cart: { count: n, stores } };
   }));
@@ -85,36 +127,12 @@ export default async function orderRoutes(app: FastifyInstance) {
     return withUser(userId, async (s) => {
       const { tx } = s;
       await customer(s, userId); // يسلسل شراء الشخص نفسه، فإعادة الإرسال تجد الطلب الأول
-      const done = await tx.select({ id: O.id, number: O.number, storeName: O.storeName }).from(O).where(and(eq(O.userId, userId), eq(O.checkoutId, body.checkoutId))).orderBy(O.storeId);
+      const done = await newOrders(tx, { userId }, body.checkoutId);
       if (done.length) return { orders: done };
       const [a] = await tx.select().from(T.addresses).where(and(eq(T.addresses.id, body.addressId), eq(T.addresses.userId, userId)));
       if (!a) throw notFound("address_not_found");
-      const address: T.OrderAddress = { recipient: a.recipient, phone: a.phone, country: a.country, region: a.region, city: a.city, postalCode: a.postalCode, line1: a.line1, line2: a.line2, commune: a.commune }, to = destination(a.country, a.commune);
-      const out: Array<{ id: string; number: string; storeName: string }> = [];
-      for (const x of [...body.stores].sort((m, n) => (m.storeId < n.storeId ? -1 : 1))) { // ترتيب ثابت للأقفال بين عمليات الشراء
-        const c = await cartStore(tx, userId, x.storeId, true), changed = () => conflict("cart_changed", undefined, { storeId: x.storeId });
-        const rate = c && ratesFor(c.rates, to).find((r) => r.id === x.rateId);
-        if (!c || !rate || c.lines.some((l) => l.state !== "ok")) throw changed();
-        const shipping = ratePrice(rate, c.subtotal), total = c.subtotal + shipping;
-        if (total !== x.total) throw changed(); // تغيّر سعر: يراه الزبون ويؤكد من جديد
-        const online = x.payment === "online";
-        if (online && (total < 100 || total % 100 || !await onlineFor(tx, c.store, userId))) throw conflict("online_payment_off", undefined, { storeId: x.storeId });
-        const number = newNumber();
-        const [o] = await tx.insert(O).values({
-          number, checkoutId: body.checkoutId, userId, storeId: x.storeId, storeName: c.store.name, currency: c.store.currency, subtotalMinor: c.subtotal, shippingMinor: shipping, totalMinor: total,
-          shipping: { name: rate.name, kind: rate.kind, minDays: rate.minDays, maxDays: rate.maxDays }, address, note: x.note || null, paymentMethod: x.payment, searchText: normalize([number, a.recipient, a.phone, a.city, a.region ?? ""].join(" ")),
-        }).returning({ id: O.id });
-        await tx.insert(L).values(c.lines.map((l, position) => ({
-          storeId: x.storeId, orderId: o.id, productId: l.p.id, variantId: l.v.id, title: l.p.title, options: l.v.options, sku: l.v.sku, mediaId: l.mediaId, priceMinor: l.v.priceMinor, qty: l.qty, stockTaken: l.v.trackStock, position,
-        })));
-        const take = c.lines.filter((l) => l.v.trackStock).sort((m, n) => (m.v.id < n.v.id ? -1 : 1));
-        if (take.length) await tx.insert(T.movements).values(take.map((l) => ({ storeId: x.storeId, variantId: l.v.id, delta: -l.qty, reason: "order" as const, note: number })));
-        await tx.insert(T.orderEvents).values({ storeId: x.storeId, orderId: o.id, type: "placed", by: "customer", actorId: userId });
-        await tx.delete(K).where(and(eq(K.userId, userId), eq(K.storeId, x.storeId)));
-        if (!online) await notifyTeam(s, { id: o.id, number, storeId: x.storeId }, "order_new"); // الإلكتروني يُبلَّغ به البائع بعد الدفع
-        out.push({ id: o.id, number, storeName: c.store.name });
-      }
-      return { orders: out };
+      const address: T.OrderAddress = { recipient: a.recipient, phone: a.phone, country: a.country, region: a.region, city: a.city, postalCode: a.postalCode, line1: a.line1, line2: a.line2, commune: a.commune };
+      return { orders: await placeOrders(s, { userId }, body.checkoutId, address, body.stores, () => userId) };
     });
   }, { perHour: 60 });
 
@@ -122,30 +140,81 @@ export default async function orderRoutes(app: FastifyInstance) {
     const rows = await tx.select().from(O).where(and(eq(O.userId, userId), before(q.cursor, O.createdAt, O.id))).orderBy(desc(O.createdAt), desc(O.id)).limit(q.limit + 1);
     return paged(rows, q.limit, await orderHeads(tx, rows));
   }));
-  route(app, E.order, async ({ userId, params }) => withUser(userId, ({ tx }) => shopperOrder(tx, userId, params.id)));
+  route(app, E.order, async ({ userId, params }) => withUser(userId, ({ tx }) => shopperOrder(tx, { userId }, params.id)));
   /** يتحقق أن الطلب له قبل دخول سياق المتجر، ثم يقفل المتجر فالطلب بترتيب البائع نفسه */
-  const act = (userId: string, id: string, fn: (s: Scope, o: OrderRow) => Promise<void>) => withUser(userId, async (s) => {
-    const [mine] = await s.tx.select({ storeId: O.storeId }).from(O).where(and(eq(O.id, id), eq(O.userId, userId)));
+  const act = (who: Buyer, id: string, fn: (s: Scope, o: OrderRow) => Promise<void>) => (who.userId === null ? <R>(f: (s: Scope) => Promise<R>) => withGuest(who.guest, f) : <R>(f: (s: Scope) => Promise<R>) => withUser(who.userId, f))(async (s) => {
+    const [mine] = await s.tx.select({ storeId: O.storeId }).from(O).where(and(eq(O.id, id), ownedBy(who)));
     if (!mine) throw notFound("order_not_found");
     await enterStore(s.tx, mine.storeId);
     await s.tx.select({ id: S.id }).from(S).where(eq(S.id, mine.storeId)).for("share");
     await fn(s, await lockOrder(s.tx, id, mine.storeId));
     await leaveStore(s.tx);
-    return shopperOrder(s.tx, userId, id);
+    return shopperOrder(s.tx, who, id);
   });
-  route(app, E.cancelOrder, async ({ userId, params }) => act(userId, params.id, async (s, o) => {
+  const cancel = async (s: Scope, o: OrderRow) => {
     if (o.status === "cancelled") return;
     if (!customerCanCancel(o.status) || (await s.tx.select({ id: T.parcels.orderId }).from(T.parcels).where(eq(T.parcels.orderId, o.id))).length) throw conflict("order_status_changed"); // أو سُلّم لشركة التوصيل
     await move(s, o, "cancelled", "customer");
     if (o.paymentMethod === "online" && o.paymentStatus === "unpaid") s.after.push(() => void closePayment(o.storeId, o.id, app.log).catch(() => {}));
     else await notifyTeam(s, o, "order_cancelled");
-  }));
-  route(app, E.receiveOrder, async ({ userId, params }) => act(userId, params.id, async (s, o) => {
+  };
+  route(app, E.cancelOrder, async ({ userId, params }) => act({ userId }, params.id, cancel));
+  const received = async (s: Scope, o: OrderRow) => {
     if (o.status === "delivered") return;
     if (o.status !== "shipped") throw conflict("order_status_changed");
     await move(s, o, "delivered", "customer");
     await notifyTeam(s, o, "order_received");
-  }));
+  };
+  route(app, E.receiveOrder, async ({ userId, params }) => act({ userId }, params.id, received));
+
+  // ───── الزبون بلا حساب ─────
+  /** يوزّع الأصناف على متاجرها. ما لم يعد منشوراً لا يُعرف متجره، فيعود في missing */
+  const split = async (tx: Tx, items: GuestLine[]) => {
+    if (new Set(items.map((i) => i.variantId)).size !== items.length) throw badRequest("duplicate_item");
+    const found = items.length ? await tx.select({ id: V.id, storeId: V.storeId }).from(V).where(inArray(V.id, items.map((i) => i.variantId))) : [], by = new Map<string, GuestLine[]>();
+    for (const i of items) { const f = found.find((x) => x.id === i.variantId); if (f) by.set(f.storeId, [...(by.get(f.storeId) ?? []), i]); }
+    return { by, missing: items.filter((i) => !found.some((f) => f.id === i.variantId)).map((i) => i.variantId) };
+  };
+  route(app, E.guestCart, async ({ body }) => withPublic(async ({ tx }) => {
+    const to = body.country ? destination(body.country, body.commune) : null, { by, missing } = await split(tx, body.items), stores: Cart["stores"] = [];
+    for (const [id, lines] of by) { const c = await cartStore(tx, lines, id); if (c) stores.push(storeView(c, to, null)); }
+    return { cart: { count: body.items.length - missing.length, stores }, missing };
+  }), { perHour: 1200 });
+  route(app, E.guestCheckout, async ({ body }) => {
+    if (new Set(body.stores.map((x) => x.storeId)).size !== body.stores.length) throw badRequest("duplicate_store");
+    const k = body.contact; assertCountry(k.country);
+    await assertClean(k.recipient, k.city, k.line1, ...body.stores.map((x) => x.note));
+    const guest = guestOf(body.key), who = { userId: null, guest } as const, checkoutId = checkoutOf(guest);
+    return withGuest(guest, async (s) => {
+      const { tx } = s;
+      // يسلسل إعادة إرسال الشراء نفسه، ثم مشتريات الرقم نفسه
+      for (const lock of [`store:guest:${guest}`, `store:phone:${k.phone}`]) await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${lock}, 0))`);
+      const done = await newOrders(tx, who, checkoutId);
+      if (done.length) return { orders: done };
+      const [{ n }] = await asPlatform(tx, () => tx.select({ n: sql<number>`count(DISTINCT ${O.checkoutId})::int` }).from(O).where(and(isNotNull(O.guestKey), sql`${O.address} ->> 'phone' = ${k.phone}`, eq(O.status, "placed"), gt(O.createdAt, new Date(Date.now() - 86400_000)))));
+      if (n >= GUEST_WAITING) throw conflict("guest_limit");
+      const { by } = await split(tx, body.items), changed = body.stores.find((x) => !by.has(x.storeId));
+      if (changed) throw conflict("cart_changed", undefined, { storeId: changed.storeId });
+      const address: T.OrderAddress = { recipient: k.recipient, phone: k.phone, country: k.country, ...(k.commune ? placeNames(k.commune) : { city: k.city!, region: null }), postalCode: null, line1: k.line1 ?? "", line2: null, commune: k.commune };
+      return { orders: await placeOrders(s, who, checkoutId, address, body.stores.map((x) => ({ ...x, payment: "cod" as const })), (id) => by.get(id)!) };
+    });
+  }, { perHour: 30 });
+  route(app, E.guestOrders, async ({ body }) => withPublic(async ({ tx }) => {
+    const items: Array<Awaited<ReturnType<typeof shopperOrder>>["order"] & { key: string }> = [];
+    for (const key of new Set(body.keys)) {
+      const guest = guestOf(key), who = { userId: null, guest } as const;
+      await asGuest(tx, guest);
+      for (const { id } of await tx.select({ id: O.id }).from(O).where(ownedBy(who)).orderBy(O.storeId)) { items.push({ ...(await shopperOrder(tx, who, id)).order, key }); await leaveStore(tx); }
+    }
+    return { items: items.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)) };
+  }), { perHour: 600 });
+  route(app, E.guestCancel, async ({ params, body }) => act({ userId: null, guest: guestOf(body.key) }, params.id, cancel), { perHour: 60 });
+  route(app, E.guestReceive, async ({ params, body }) => act({ userId: null, guest: guestOf(body.key) }, params.id, received), { perHour: 60 });
+  route(app, E.claimOrders, async ({ userId, body }) => withUser(userId, async (s) => {
+    await customer(s, userId); let claimed = 0;
+    for (const key of new Set(body.keys)) { const guest = guestOf(key); await asGuest(s.tx, guest); claimed += (await s.tx.update(O).set({ userId, guestKey: null }).where(eq(O.guestKey, guest)).returning({ id: O.id })).length; }
+    return { claimed };
+  }), { perHour: 60 });
 
   route(app, E.report, async ({ userId, body }) => withUser(userId, async ({ tx }) => {
     if (body.orderId && !(await tx.select({ id: O.id }).from(O).where(and(eq(O.id, body.orderId), eq(O.userId, userId), eq(O.storeId, body.storeId)))).length) throw notFound("order_not_found");

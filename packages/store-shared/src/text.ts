@@ -48,11 +48,11 @@ export const noticeText = (n: N, t: Tr) => {
   return hasKey(k) ? t(k, { store: d.storeName ?? "", reason: d.reason ?? "", name: d.name ?? "", number: d.number ?? "", role: hasKey(role) ? t(role) : "" }) : n.type;
 };
 /** وجهة الإشعار، بالمسارات المشتركة بين الموقع والتطبيق */
-export const noticeLink = (n: N) => {
+export const noticeLink = (n: Pick<N, "type" | "storeId" | "data">) => {
   const id = (n.data as { orderId?: string }).orderId;
   if (n.type === "chat_reply") return `/chats/${n.storeId}`;
   if (n.type === "chat_new") return `/sell/${n.storeId}/chats/${(n.data as { chatId?: string }).chatId}`;
-  if (n.type === "order_update") return `/orders/${id}`;
+  if (n.type === "order_update" || n.type === "review_reply" || n.type === "review_hidden") return `/orders/${id}`;
   if (!n.storeId || n.type === "store_invite" || n.type === "case_report") return null;
   return id ? `/sell/${n.storeId}/orders/${id}` : `/sell/${n.storeId}`;
 };

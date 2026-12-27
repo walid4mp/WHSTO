@@ -21,6 +21,7 @@ export const stores = s.table("stores", {
   marketplaceStatus: varchar("marketplace_status", { length: 12 }).$type<"none" | "pending" | "approved" | "rejected">().notNull().default("none"),
   searchText: text("search_text").notNull().default(""), createdAt: now("created_at"), updatedAt: now("updated_at"),
   commune: integer("commune"), lat: doublePrecision("lat"), lng: doublePrecision("lng"), pinned: boolean("pinned").notNull().default(false), placeNote: varchar("place_note", { length: 200 }),
+  ratingSum: integer("rating_sum").notNull().default(0), ratingCount: integer("rating_count").notNull().default(0),
 });
 export const storeSlugs = s.table("store_slugs", { slug: varchar("slug", { length: 48 }).primaryKey(), storeId: uuid("store_id").notNull(), createdAt: now("created_at") });
 export const members = s.table("members", {
@@ -36,7 +37,7 @@ export const products = s.table("products", {
   status: varchar("status", { length: 12 }).$type<"draft" | "active" | "archived">().notNull().default("draft"),
   moderation: varchar("moderation", { length: 12 }).$type<"ok" | "removed">().notNull().default("ok"), moderationReason: varchar("moderation_reason", { length: 500 }),
   title: jsonb("title").$type<I18n>().notNull(), description: jsonb("description").$type<I18n>().notNull().default({}), searchText: text("search_text").notNull().default(""),
-  createdAt: now("created_at"), updatedAt: now("updated_at"),
+  createdAt: now("created_at"), updatedAt: now("updated_at"), sold: integer("sold").notNull().default(0), ratingSum: integer("rating_sum").notNull().default(0), ratingCount: integer("rating_count").notNull().default(0),
 });
 export const variants = s.table("product_variants", {
   id: id(), storeId: uuid("store_id").notNull(), productId: uuid("product_id").notNull(), sku: varchar("sku", { length: 64 }),
@@ -74,7 +75,7 @@ export const rates = s.table("shipping_rates", {
 export const cartItems = s.table("cart_items", { userId: uuid("user_id").notNull(), storeId: uuid("store_id").notNull(), variantId: uuid("variant_id").notNull(), qty: integer("qty").notNull(), createdAt: now("created_at") });
 export type OrderAddress = { recipient: string; phone: string; country: string; region: string | null; city: string; postalCode: string | null; line1: string; line2: string | null; /** غائبة في الطلبات الأقدم */ commune?: number | null };
 export const orders = s.table("orders", {
-  id: id(), number: varchar("number", { length: 12 }).notNull(), checkoutId: uuid("checkout_id").notNull(), userId: uuid("user_id").notNull(), storeId: uuid("store_id").notNull(),
+  id: id(), number: varchar("number", { length: 12 }).notNull(), checkoutId: uuid("checkout_id").notNull(), /** null: اشترى بلا حساب، وguestKey بصمة مفتاحه */ userId: uuid("user_id"), guestKey: char("guest_key", { length: 64 }), storeId: uuid("store_id").notNull(),
   storeName: varchar("store_name", { length: 80 }).notNull(), status: varchar("status", { length: 12 }).$type<OrderStatus>().notNull().default("placed"),
   paymentMethod: varchar("payment_method", { length: 12 }).$type<PaymentMethod>().notNull().default("cod"), paymentStatus: varchar("payment_status", { length: 12 }).$type<"unpaid" | "paid" | "refunded">().notNull().default("unpaid"),
   currency: char("currency", { length: 3 }).notNull(), subtotalMinor: bigint("subtotal_minor", { mode: "number" }).notNull(), shippingMinor: bigint("shipping_minor", { mode: "number" }).notNull(), totalMinor: bigint("total_minor", { mode: "number" }).notNull(),
@@ -118,3 +119,9 @@ export const parcels = s.table("parcels", {
   orderId: uuid("order_id").primaryKey(), storeId: uuid("store_id").notNull(), provider: varchar("provider", { length: 12 }).$type<CarrierId>().notNull(),
   status: varchar("status", { length: 8 }).$type<"sending" | "created" | "unknown">().notNull().default("sending"), tracking: varchar("tracking", { length: 80 }), label: text("label"), state: varchar("state", { length: 120 }), createdAt: now("created_at"), checkedAt: now("checked_at"),
 });
+
+export const reviews = s.table("reviews", {
+  id: id(), storeId: uuid("store_id").notNull(), productId: uuid("product_id"), orderId: uuid("order_id").notNull(), userId: uuid("user_id").notNull(), rating: smallint("rating").notNull(), body: varchar("body", { length: 1000 }),
+  reply: varchar("reply", { length: 1000 }), repliedAt: at("replied_at"), hidden: boolean("hidden").notNull().default(false), hiddenReason: varchar("hidden_reason", { length: 500 }), createdAt: now("created_at"), updatedAt: now("updated_at"),
+});
+export const pushTokens = s.table("push_tokens", { token: varchar("token", { length: 512 }).primaryKey(), userId: uuid("user_id").notNull(), locale: varchar("locale", { length: 8 }).$type<"ar" | "en" | "fr">().notNull().default("ar"), createdAt: now("created_at") });

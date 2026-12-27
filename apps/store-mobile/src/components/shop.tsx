@@ -1,8 +1,9 @@
+import { Image } from "expo-image";
 import { router, usePathname } from "expo-router";
 import { useState, type ReactNode } from "react";
 import { Linking, Pressable, View } from "react-native";
-import { awaitsPayment, endpoints as E, formatMoney, MAX_QTY, REPORT_REASONS, type Address, type Order, type OrderStatus, type PublicProduct } from "@whsto/store-api";
-import { dateTime, days, distanceText, eventText, join, kmBetween, options, orderTone, payText, phoneOf, pick } from "@whsto/store-shared";
+import { awaitsPayment, endpoints as E, formatMoney, MAX_QTY, REPORT_REASONS, type Address, type Order, type OrderStatus, type PublicStore } from "@whsto/store-api";
+import { accentOf, dateTime, days, distanceText, eventText, inkOn, join, kmBetween, options, orderTone, payText, phoneOf, pick } from "@whsto/store-shared";
 import { store } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useAction } from "../lib/hooks";
@@ -10,7 +11,7 @@ import { countries, countryName, useT } from "../lib/i18n";
 import { usePlace } from "../lib/place";
 import { useC } from "../lib/theme";
 import { CommunePick } from "./places";
-import { Btn, Check, Empty, ErrorNote, Field, H, Icon, Img, Line, LinkTxt, Load, Note, Row, Select, Sheet, Sum, Tag, Txt, useOptions, useToast } from "./ui";
+import { Btn, Check, Empty, ErrorNote, Field, H, Icon, Img, Line, LinkTxt, Load, Note, Row, Score, Select, Sheet, Sum, Tag, Txt, useOptions, useToast } from "./ui";
 
 /** ما يحتاج حساباً. من خرج يرى زر الدخول، ومن لم يصل حسابه بعد يرى إعادة المحاولة */
 export function Gate({ children }: { children: ReactNode }) {
@@ -20,16 +21,13 @@ export function Gate({ children }: { children: ReactNode }) {
   return <Empty text={t("auth.needed")} action={t("auth.login")} onAction={() => router.push({ pathname: "/login", params: { next: path } })} />;
 }
 
-export function ProductGrid({ items, showStore, from }: { items: PublicProduct[]; showStore?: boolean; from?: { lat: number; lng: number } | null }) {
-  const { t, lang } = useT(), c = useC();
-  return <View style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -6, rowGap: 20 }}>{items.map((p) => {
-    const pool = p.variants.some((v) => v.inStock) ? p.variants.filter((v) => v.inStock) : p.variants, low = pool.reduce((a, b) => (b.price.amount < a.price.amount ? b : a), pool[0]), varies = pool.some((v) => v.price.amount !== low?.price.amount);
-    return <Pressable key={p.id} accessibilityRole="link" onPress={() => router.push(`/p/${p.id}`)} style={({ pressed }) => ({ width: "50%", paddingHorizontal: 6, opacity: pressed ? 0.8 : 1 })}>
-      <Img url={p.images[0]?.url} style={{ width: "100%", aspectRatio: 0.8 }} /><Txt w={500} numberOfLines={2} style={{ marginTop: 6 }}>{pick(p.title, lang)}</Txt>
-      {low && <Txt w={700}>{varies ? t("product.from", { price: formatMoney(low.price, lang) }) : formatMoney(low.price, lang)}{!varies && low.compareAt && <Txt size={14} dim style={{ textDecorationLine: "line-through" }}>  {formatMoney(low.compareAt, lang)}</Txt>}</Txt>}
-      {!p.variants.some((v) => v.inStock) && <Txt size={14} color={c.bad}>{t("product.out")}</Txt>}{showStore && <Txt size={14} dim numberOfLines={1}>{join([p.store.name, from && p.store.location && distanceText(t, kmBetween(from, p.store.location))], lang)}</Txt>}</Pressable>;
-  })}</View>;
+/** سطر متجر في قائمة: شعاره بلونه، ومكانه، وتقييمه */
+export function StoreLine({ s, from }: { s: PublicStore; from?: { lat: number; lng: number } | null }) {
+  const { t, lang, rtl } = useT(), c = useC(), a = accentOf(s);
+  return <Pressable accessibilityRole="link" accessibilityLabel={s.name} onPress={() => router.push(`/s/${s.slug}`)} style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 68, borderBottomWidth: 1, borderColor: c.line, opacity: pressed ? 0.7 : 1 })}>
+    <Badge name={s.name} logo={s.logoUrl} accent={a} size={46} /><View style={{ flex: 1 }}><Txt w={700} numberOfLines={1}>{s.name}</Txt><Row style={{ gap: 8 }}><Score value={s.rating.average} count={s.rating.count} /><Txt size={13} dim numberOfLines={1}>{from && s.location ? distanceText(t, kmBetween(from, s.location)) : countryName(s.country, lang)}</Txt></Row></View><Icon name="next" flip={rtl} size={18} color={c.dim} /></Pressable>;
 }
+export const Badge = ({ name, logo, accent, size }: { name: string; logo?: string | null; accent: string; size: number }) => <View aria-hidden style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: accent, alignItems: "center", justifyContent: "center", overflow: "hidden" }}>{logo ? <Image source={logo} contentFit="cover" style={{ width: size, height: size }} /> : <Txt size={size * 0.44} w={700} color={inkOn(accent)} style={{ lineHeight: size * 0.7 }}>{[...name.trim()][0] ?? ""}</Txt>}</View>;
 
 export function Qty({ value, label, busy, onChange }: { value: number; label: string; busy?: boolean; onChange(n: number): void }) {
   const { t } = useT(), c = useC(), b = (n: number, name: "minus" | "plus", l: string, off: boolean) => <Pressable accessibilityRole="button" accessibilityLabel={`${l}: ${label}`} accessibilityState={{ disabled: off }} disabled={off} onPress={() => onChange(n)} style={{ width: 44, height: 46, alignItems: "center", justifyContent: "center", opacity: off ? 0.35 : 1 }}><Icon name={name} size={18} /></Pressable>;
@@ -74,12 +72,12 @@ export function OrderRow({ o, name, extra, onPress }: { o: Head; name: string; e
     <Row><Txt w={700} style={{ flexShrink: 1 }}>{name}</Txt><OrderTag o={o} /></Row><Txt size={14} dim>{join([o.number, extra, dateTime(o.createdAt, lang)], lang)}</Txt>
     <Row style={{ justifyContent: "space-between" }}><Row style={{ gap: 6 }}>{o.items.slice(0, 4).map((i) => <Img key={i.id} url={i.image} size={36} />)}</Row><Txt w={700}>{formatMoney(o.total, lang)}</Txt></Row></Pressable>;
 }
-export function OrderBody({ o, open }: { o: Order; open(i: Order["items"][number]): void }) {
+export function OrderBody({ o, open, seller }: { /** كما يراه البائع */ seller?: boolean; o: Order; open(i: Order["items"][number]): void }) {
   const { t, lang } = useT(), c = useC(), m = (x: Order["total"]) => formatMoney(x, lang), a = o.address;
   return <><View>{o.items.map((i) => <Line key={i.id} style={{ flexDirection: "row" }}><Img url={i.image} size={56} /><View style={{ flex: 1 }}><LinkTxt style={{ minHeight: 28 }} onPress={() => open(i)}>{pick(i.title, lang)}</LinkTxt><Txt size={14} dim>{join([options(i.options), t("cart.qty_n", { n: i.qty })], lang)}</Txt><Txt w={700}>{m({ ...i.price, amount: i.price.amount * i.qty })}</Txt></View></Line>)}</View>
     <View style={{ gap: 6 }}><Sum k={t("cart.subtotal")} v={m(o.subtotal)} /><Sum k={days(t, o.shipping) ? `${o.shipping.name} (${days(t, o.shipping)})` : o.shipping.name} v={o.shippingPrice.amount ? m(o.shippingPrice) : t("cart.free")} /><Sum bold k={t("cart.total")} v={m(o.total)} /><Sum k={t("order.payment")} v={payText(t, o)} /></View>
     <View style={{ gap: 4 }}><H size={18}>{t("order.deliver_to")}</H>{a ? <><Txt w={700}>{a.recipient}</Txt><Txt>{join([a.line1, a.line2], lang)}</Txt><Txt>{join([a.city, a.region, a.postalCode, countryName(a.country, lang)], lang)}</Txt><LinkTxt onPress={() => void Linking.openURL(`tel:${a.phone}`)}>{`\u2066${a.phone}\u2069`}</LinkTxt></> : <Txt dim>{t("order.erased")}</Txt>}
-      {o.note && <Note>{o.note}</Note>}{o.tracking && <><Txt>{t("order.tracking")}: {join([o.tracking.carrier, o.tracking.number], lang)}</Txt>{o.tracking.url && <LinkTxt onPress={() => void Linking.openURL(o.tracking!.url!)}>{t("so.track_url")}</LinkTxt>}</>}</View>
+      {o.guest && seller && <Note>{t("guest.no_chat")}</Note>}{o.note && <Note>{o.note}</Note>}{o.tracking && <><Txt>{t("order.tracking")}: {join([o.tracking.carrier, o.tracking.number], lang)}</Txt>{o.tracking.url && <LinkTxt onPress={() => void Linking.openURL(o.tracking!.url!)}>{t("so.track_url")}</LinkTxt>}</>}</View>
     <View><H size={18}>{t("order.history")}</H>{o.events.map((e, i) => <View key={e.id} style={{ flexDirection: "row", gap: 12 }}><View style={{ alignItems: "center", width: 14 }}><View style={{ width: 12, height: 12, borderRadius: 6, marginTop: 8, backgroundColor: e.type === "cancelled" || e.type === "returned" ? c.bad : c.main }} />{i < o.events.length - 1 && <View style={{ flex: 1, width: 2, backgroundColor: c.line }} />}</View><View style={{ flex: 1, paddingBottom: 12 }}><Txt w={700}>{eventText(t, e)}</Txt><Txt size={14} dim>{dateTime(e.createdAt, lang)}</Txt>{e.note && <Txt>{e.note}</Txt>}</View></View>)}</View></>;
 }
 /** الشراء والبيع والبلاغات تحتاج بريداً أو هاتفاً مؤكداً */

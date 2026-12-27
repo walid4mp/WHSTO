@@ -29,7 +29,7 @@ function Language() {
   return <select className="lang" aria-label={t("nav.language")} value={lang} onChange={(e) => setLang(e.target.value as Lang)}>{Object.entries(LANGS).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select>;
 }
 function Header() {
-  const { t } = useT(), { me, loading } = useAuth(), { count } = useCart(), nav = useNavigate(), loc = useLocation(), [sp] = useSearchParams();
+  const { t } = useT(), { me, loading } = useAuth(), { count, keys } = useCart(), bag = <NavLink to="/cart" title={t("cart.title")} aria-label={count ? `${t("cart.title")} (${count})` : t("cart.title")}><Icon name="cart" />{count > 0 && <i>{count}</i>}</NavLink>, nav = useNavigate(), loc = useLocation(), [sp] = useSearchParams();
   const [q, setQ] = useState(""), [unread, setUnread] = useState(0), [chats, setChats] = useState(0);
   const current = loc.pathname === "/" ? sp.get("q") ?? "" : "";
   useEffect(() => setQ(current), [current]);
@@ -52,11 +52,11 @@ function Header() {
       <Language />
       {me ? <>
         <NavLink to="/sell" title={t("nav.sell")}><Icon name="shop" /><span>{t("nav.sell")}</span></NavLink>
-        <NavLink to="/cart" title={t("cart.title")} aria-label={count ? `${t("cart.title")} (${count})` : t("cart.title")}><Icon name="cart" />{count > 0 && <i>{count}</i>}</NavLink>
+        {bag}
         <NavLink to="/chats" title={t("chat.title")} aria-label={chats ? `${t("chat.title")} (${chats})` : t("chat.title")}><Icon name="chat" />{chats > 0 && <i>{chats}</i>}</NavLink>
         <NavLink to="/notifications" title={t("nav.notifications")} aria-label={unread ? `${t("nav.notifications")} (${unread})` : t("nav.notifications")}><Icon name="bell" />{unread > 0 && <i>{unread > 99 ? "99+" : unread}</i>}</NavLink>
         <NavLink to="/account" title={t("nav.account")} aria-label={t("nav.account")}><Icon name="user" /></NavLink>
-      </> : !loading && !loc.pathname.startsWith("/login") && <Link className="btn" to={`/login?next=${next}`}>{t("nav.login")}</Link>}
+      </> : !loading && <>{keys.length > 0 && <NavLink to="/orders" title={t("order.mine")} aria-label={t("order.mine")}><Icon name="box" /></NavLink>}{bag}{!loc.pathname.startsWith("/login") && <Link className="btn" to={`/login?next=${next}`}>{t("nav.login")}</Link>}</>}
     </nav>
   </header>;
 }
@@ -75,6 +75,8 @@ function Private({ children }: { children: ReactNode }) {
   if (loading) return <div className="loading" />;
   return me ? children : <Navigate to={`/login?next=${encodeURIComponent(l.pathname + l.search)}`} replace />;
 }
+/** للجميع، لكن بعد معرفة هل هناك حساب: السلة والطلبات تختلف */
+function Public({ children }: { children: ReactNode }) { return useAuth().loading ? <div className="loading" /> : children; }
 function NotFound() {
   const { t } = useT(); useTitle(t("c.not_found"));
   return <div className="empty"><h1>{t("c.not_found")}</h1><Link className="btn" to="/">{t("c.go_market")}</Link></div>;
@@ -87,10 +89,10 @@ export default function App() {
     <Route path="login" element={<Login />} /><Route path="register" element={<Register />} />
     <Route path="verify" element={<Private><Verify /></Private>} />
     <Route path="account" element={<Private><Account /></Private>} />
-    <Route path="cart" element={<Private><Cart /></Private>} />
-    <Route path="checkout" element={<Private><Checkout /></Private>} />
-    <Route path="orders" element={<Private><Orders /></Private>} />
-    <Route path="orders/:id" element={<Private><OrderPage /></Private>} />
+    <Route path="cart" element={<Public><Cart /></Public>} />
+    <Route path="checkout" element={<Public><Checkout /></Public>} />
+    <Route path="orders" element={<Public><Orders /></Public>} />
+    <Route path="orders/:id" element={<Public><OrderPage /></Public>} />
     <Route path="chats" element={<Private><Chats /></Private>} /><Route path="chats/:storeId" element={<Private><Chats /></Private>} />
     <Route path="notifications" element={<Private><Notifications /></Private>} />
     <Route path="sell" element={<Private><MyStores /></Private>} />
