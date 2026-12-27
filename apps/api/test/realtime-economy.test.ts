@@ -251,7 +251,8 @@ describe("البث المباشر", () => {
     await fund(viewer.id);
     const g = await gift(5);
     expect((await api("POST", "/gifts/send", { token: viewer.token, body: { giftId: g.id, receiverId: host.id, liveId: id, quantity: 2, idempotencyKey: "live-gift-1" } })).status).toBe(200);
-    expect((await api("GET", `/live/${id}/ranking`)).body.items[0].coins).toBe(10);
+    expect((await api("GET", `/live/${id}/ranking`)).status).toBe(401);
+    expect((await api("GET", `/live/${id}/ranking`, { token: viewer.token })).body.items[0].coins).toBe(10);
     await api("POST", `/live/${id}/members/${viewer.id}/ban`, { token: host.token });
     expect((await api("POST", `/live/${id}/comments`, { token: viewer.token, body: { body: "x" } })).status).toBe(403);
     await api("POST", `/live/${id}/end`, { token: host.token });
