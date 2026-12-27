@@ -14,9 +14,10 @@ import { Toggle } from "../stories/StorySettings";
 import { ReelStage } from "./ReelStage";
 import { ASPECTS, EFFECTS, FILTERS, FILTER_SWATCH, SPEEDS, outDuration, visibleAt, type Aspect, type Effect, type Filter, type ReelEdit, type ReelMusic } from "./model";
 
+const GENRE_ORDER = ["oriental", "groove", "dance", "emotional", "epic", "latin", "chill", "happy", "fun", "action", "8bit"];
 type Tool = null | "text" | "emoji" | "draw" | "stickers" | "music" | "edit" | "filters" | "cover";
 type Up = { state: "uploading" | "processing" | "ready" | "error"; p: number; media?: MediaRef; error?: unknown };
-type Track = { id: string; title: string; artist: string | null; durationMs: number; url: string | null; licenseNote?: string | null };
+type Track = { id: string; title: string; artist: string | null; genre?: string | null; durationMs: number; url: string | null; licenseNote?: string | null };
 type MusicSel = { source: "library"; track: Track } | { source: "own"; name: string; media?: MediaRef; url?: string; state: Up["state"]; p: number; error?: unknown };
 type Settings = { visibility: (typeof VIS)[number]; allowComments: boolean; allowDownload: boolean; allowDuet: boolean };
 type Draft = { id: string; body: string; updatedAt: string; media: MediaRef | null; state: { edit?: ReelEdit; settings?: Settings; music?: MusicSel | null } };
@@ -59,6 +60,7 @@ export function ReelEditor({ onClose, onPublished, draftId: draft0 }: { onClose:
   const [videoMuted, setVideoMuted] = useState(false);
   const [videoVolume, setVideoVolume] = useState(1);
   const [music, setMusic] = useState<MusicSel | null>(null);
+  const [mg, setMg] = useState("all");
   const [mRange, setMRange] = useState<{ start: number; end?: number; volume: number }>({ start: 0, volume: 1 });
   const [coverTime, setCoverTime] = useState(0);
   const [body, setBody] = useState("");
@@ -348,13 +350,17 @@ export function ReelEditor({ onClose, onPublished, draftId: draft0 }: { onClose:
                 {mus.library !== false && (<>
                   <b className="small">{t("re.library")}</b>
                   <input className="input" value={mq} onChange={(e) => setMq(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void loadTracks(); }} placeholder={t("re.searchMusic")} dir="auto" data-testid="music-search" />
-                  {tracks === null ? <Spinner /> : !tracks.length ? <span className="small faint">{t("re.noTracks")}</span> : tracks.slice(0, 30).map((tr) => {
+                  {!!tracks && tracks.length > 0 && (() => {
+                    const gs = GENRE_ORDER.filter((g) => tracks.some((tr) => tr.genre === g));
+                    return gs.length > 1 && <div className="re-pills" data-testid="music-genres">{["all", ...gs].map((g) => <Pill key={g} label={t(`re.genres.${g}`)} on={mg === g} onClick={() => setMg(g)} testId={`genre-${g}`} />)}</div>;
+                  })()}
+                  {tracks === null ? <Spinner /> : !tracks.length ? <span className="small faint">{t("re.noTracks")}</span> : tracks.filter((tr) => mg === "all" || tr.genre === mg).map((tr) => {
                     const chosen = music?.source === "library" && music.track.id === tr.id;
                     return (
                       <div key={tr.id} className={`re-track${chosen ? " on" : ""}`} data-testid="music-track">
-                        <button className="icon-btn" onClick={() => togglePreview(tr.url)} aria-label={t("re.preview")}><Icon name={preview === tr.url ? "pause" : "play"} size={16} fill /></button>
-                        <div className="grow" style={{ minWidth: 0 }}><div className="ellipsis" dir="auto">{tr.title}</div><div className="xs faint ellipsis">{[tr.artist, `${Math.round(tr.durationMs / 1000)}s`, t("re.licensed")].filter(Boolean).join(" · ")}</div>{tr.licenseNote && <div className="xs faint" dir="ltr" style={{ whiteSpace: "normal" }} data-testid="music-credit">{tr.licenseNote}</div>}</div>
-                        <button className={`btn btn-sm${chosen ? " btn-gold" : ""}`} onClick={() => useTrack(tr)} data-testid="music-use">{chosen ? t("re.selected") : t("re.use")}</button>
+                        <button className="icon-btn" style={{ flexShrink: 0 }} onClick={() => togglePreview(tr.url)} aria-label={t("re.preview")}><Icon name={preview === tr.url ? "pause" : "play"} size={16} fill /></button>
+                        <div className="grow" style={{ minWidth: 0 }}><div className="ellipsis" dir="auto">{tr.title}</div><div className="xs faint ellipsis">{[tr.artist, `${Math.round(tr.durationMs / 1000)}s`, t("re.licensed")].filter(Boolean).join(" · ")}</div>{tr.licenseNote && <div className="xs faint" dir="ltr" style={{ whiteSpace: "normal", fontSize: 10, lineHeight: 1.35 }} data-testid="music-credit">{tr.licenseNote}</div>}</div>
+                        <button className={`btn btn-sm${chosen ? " btn-gold" : ""}`} style={{ flexShrink: 0 }} onClick={() => useTrack(tr)} data-testid="music-use">{chosen ? t("re.selected") : t("re.use")}</button>
                       </div>
                     );
                   })}

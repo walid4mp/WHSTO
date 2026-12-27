@@ -60,6 +60,7 @@ const en: Dict = {
     speed: "Speed", aspect: "Aspect ratio", trim: "Trim video", trimStart: "Start", trimEnd: "End", length: "Length: {s}s",
     cover: "Choose cover", coverAt: "Cover at {s}s", coverHint: "Move the slider to choose the cover frame",
     videoVolume: "Video volume", muteOriginal: "Mute original sound", musicVolume: "Music volume", musicStart: "Music start", musicEnd: "Music end",
+    genres: { all: "All", oriental: "Oriental", groove: "Groove", dance: "Dance", emotional: "Emotional", epic: "Epic", latin: "Latin", chill: "Chill", happy: "Happy", fun: "Fun", "8bit": "8-bit", action: "Action" },
     library: "WHSTO library", ownAudio: "My audio", searchMusic: "Search track or artist", noTracks: "No tracks", licensed: "Licensed", use: "Use", selected: "Selected", removeMusic: "Remove music", preview: "Listen",
     stickerKinds: { location: "Location", whsto: "WHSTO" }, locationPh: "Place name", whstoPick: "WHSTO stickers",
     tooLong: "Length after trim and speed exceeds the limit ({s}s)", processing: "Preparing video…", interact: { vote: "Vote", answer: "Answer", sent: "Answer sent", answerPh: "Type your answer" },

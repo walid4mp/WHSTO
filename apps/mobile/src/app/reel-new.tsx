@@ -24,8 +24,9 @@ import { MusicWaveform } from "../components/reels/MusicWaveform";
 import { ASPECTS, EFFECTS, FILTERS, FILTER_SWATCH, SPEEDS, outDuration, type Aspect, type Effect, type Filter, type ReelEdit, type ReelMusic } from "../components/reels/model";
 import { useHoldPlayback } from "../lib/playback";
 
+const GENRE_ORDER = ["oriental", "groove", "dance", "emotional", "epic", "latin", "chill", "happy", "fun", "action", "8bit"];
 type Tool = null | "text" | "emoji" | "draw" | "stickers" | "music" | "edit" | "filters" | "cover";
-type Track = { id: string; title: string; artist: string | null; durationMs: number; url: string | null; licenseNote?: string | null };
+type Track = { id: string; title: string; artist: string | null; genre?: string | null; durationMs: number; url: string | null; licenseNote?: string | null };
 type MusicSel = { source: "library"; track: Track } | { source: "own"; name: string; uri: string; media?: MediaRef; state: "uploading" | "processing" | "ready" | "error"; p: number; error?: unknown };
 type Draft = { id: string; body: string; mediaId: string | null; media: MediaRef | null; state: { edit?: ReelEdit; settings?: Settings; music?: MusicSel | null } };
 type Settings = { visibility: (typeof VIS)[number]; allowComments: boolean; allowDownload: boolean; allowDuet: boolean };
@@ -78,6 +79,7 @@ export default function NewReel() {
   const [videoMuted, setVideoMuted] = useState(false);
   const [videoVolume, setVideoVolume] = useState(1);
   const [music, setMusic] = useState<MusicSel | null>(null);
+  const [mg, setMg] = useState("all");
   const [mRange, setMRange] = useState<{ start: number; end?: number; volume: number }>({ start: 0, volume: 1 });
   const [coverTime, setCoverTime] = useState(0);
   const [body, setBody] = useState("");
@@ -383,7 +385,11 @@ export default function NewReel() {
                 {mus.library !== false && (<>
                   <Txt variant="bold">{t("re.library")}</Txt>
                   <Field value={mq} onChangeText={setMq} placeholder={t("re.searchMusic")} icon="search" returnKeyType="search" onSubmitEditing={() => loadTracks()} testID="music-search" />
-                  {tracks === null ? <Txt variant="faint">{t("common.loading")}</Txt> : !tracks.length ? <Txt variant="faint">{t("re.noTracks")}</Txt> : tracks.slice(0, 30).map((tr) => {
+                  {!!tracks && tracks.length > 0 && (() => {
+                    const gs = GENRE_ORDER.filter((g) => tracks.some((tr) => tr.genre === g));
+                    return gs.length > 1 && <Row gap={0.75} style={{ flexWrap: "wrap" }} testID="music-genres">{["all", ...gs].map((g) => <Pill key={g} label={t(`re.genres.${g}`)} on={mg === g} onPress={() => setMg(g)} testID={`genre-${g}`} />)}</Row>;
+                  })()}
+                  {tracks === null ? <Txt variant="faint">{t("common.loading")}</Txt> : !tracks.length ? <Txt variant="faint">{t("re.noTracks")}</Txt> : tracks.filter((tr) => mg === "all" || tr.genre === mg).map((tr) => {
                     const chosen = music?.source === "library" && music.track.id === tr.id;
                     return (
                       <Row key={tr.id} style={{ padding: S(1), borderRadius: R.md, backgroundColor: chosen ? C.purple + "33" : C.surface2 }} testID="music-track">

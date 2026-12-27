@@ -209,7 +209,7 @@ export default async function socialRoutes(app: FastifyInstance) {
     const rows = await db.select({ t: MT, m: schema.media }).from(MT).leftJoin(schema.media, eq(schema.media.id, MT.mediaId))
       .where(and(eq(MT.active, true), sql`(${MT.srcPath} IS NOT NULL OR ${schema.media.status} = 'ready')`, q.genre ? eq(MT.genre, q.genre) : undefined,
         like ? sql`(lower(${MT.title}) LIKE ${like} OR lower(coalesce(${MT.artist}, '')) LIKE ${like})` : undefined))
-      .orderBy(MT.sort, desc(MT.usageCount)).limit(100);
+      .orderBy(MT.sort, desc(MT.usageCount)).limit(300);
     return { items: rows.map((r) => trackView(r.t, r.m)) };
   });
 

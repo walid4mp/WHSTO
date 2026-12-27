@@ -9,15 +9,22 @@ describe("مكتبة الموسيقى المدمجة بتراخيص موثّقة
     await seedMusic();
     expect(await seedMusic()).toBe(0); // لا تكرار عند كل تشغيل
     const rows = await db.select().from(schema.musicTracks).where(isNotNull(schema.musicTracks.srcPath));
-    expect(rows.length).toBe(20);
+    expect(rows.length).toBe(62);
+    expect(rows.filter((r) => r.genre === "oriental").length).toBeGreaterThanOrEqual(14);
     expect(rows.every((r) => r.license === "cc_by" && r.licenseNote?.includes("Kevin MacLeod") && r.licenseNote.includes("by/4.0"))).toBe(true);
     const u = await makeUser();
     const items = (await api("GET", "/music?q=desert", { token: u.token })).body.items;
-    expect(items[0]).toMatchObject({ title: "Desert City", artist: "Kevin MacLeod", license: "cc_by" });
-    const path = new URL(items[0].url).pathname;
+    const desert = items.find((i: { title: string }) => i.title === "Desert City");
+    expect(desert).toMatchObject({ artist: "Kevin MacLeod", license: "cc_by" });
+    const path = new URL(desert.url).pathname;
     expect(path).toBe("/static/music/desert-city.m4a");
     const f = await (await getApp()).inject({ method: "GET", url: path, headers: { range: "bytes=0-99" } });
     expect(f.statusCode).toBe(206);
+    // المكتبة كاملة تُعرض (أكثر من 60 مقطعاً) مع التصفية حسب النوع
+    expect((await api("GET", "/music", { token: u.token })).body.items.length).toBe(62);
+    const ori = (await api("GET", "/music?genre=oriental", { token: u.token })).body.items;
+    expect(ori.length).toBeGreaterThanOrEqual(14);
+    expect(ori.every((i: { genre: string }) => i.genre === "oriental")).toBe(true);
   });
 
   it("حذف مقطع مدمج من الإدارة يعطّله فقط ولا يعود مفعّلاً", async () => {
