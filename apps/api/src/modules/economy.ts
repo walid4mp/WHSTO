@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import type Stripe from "stripe";
 import { officialWebLink } from "../lib/site.js";
 import { getSetting, WALLET_MOBILE_DEFAULTS } from "../lib/identity.js";
@@ -203,7 +204,9 @@ export default async function economyRoutes(app: FastifyInstance) {
   });
   // إشعارات Google Play في الوقت الحقيقي (Pub/Sub push) — المشتريات الملغاة
   app.post("/webhooks/google-play", async (req) => {
-    const tokenOk = process.env.GOOGLE_RTDN_TOKEN && (req.query as { token?: string }).token === process.env.GOOGLE_RTDN_TOKEN;
+    const expected = process.env.GOOGLE_RTDN_TOKEN, got = (req.query as { token?: string }).token;
+    // مقارنة بزمن ثابت حتى لا يُستنتج الرمز من زمن الاستجابة
+    const tokenOk = !!expected && typeof got === "string" && got.length === expected.length && timingSafeEqual(Buffer.from(got), Buffer.from(expected));
     if (!tokenOk) throw forbidden();
     const b = req.body as { message?: { data?: string; messageId?: string } };
     if (!b.message?.data) return { ok: true };
@@ -354,7 +357,7 @@ export default async function economyRoutes(app: FastifyInstance) {
       .where(eq(direction === "sent" ? GT.senderId : GT.receiverId, uid)).orderBy(desc(GT.createdAt)).limit(100);
     return { items: rows.map((r) => direction === "sent" ? { ...r, diamonds: undefined } : r) };
   });
-  app.get("/users/:id/top-supporters", async (req) => {
+  app.get("/users/:id/top-supporters", { preHandler: requireAuth }, async (req) => {
     const { id } = parse(idParam, req.params);
     const rows = await db.select({ ...userCard, coins: sql<number>`sum(${GT.coinsSpent})::int` }).from(GT).innerJoin(schema.users, eq(schema.users.id, GT.senderId))
       .where(and(eq(GT.receiverId, id), sql`${GT.createdAt} > now() - interval '30 days'`)).groupBy(schema.users.id).orderBy(desc(sql`sum(${GT.coinsSpent})`)).limit(20);

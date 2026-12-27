@@ -249,7 +249,7 @@ export default async function liveRoutes(app: FastifyInstance) {
       .where(and(eq(LM.liveId, id), isNull(LM.leftAt), sql`${LM.role} <> 'banned'`)).limit(500);
     return { items: rows };
   });
-  app.get("/live/:id/ranking", async (req) => {
+  app.get("/live/:id/ranking", { preHandler: requireAuth }, async (req) => {
     const { id } = parse(idParam, req.params);
     const rows = await db.select({ ...userCard, coins: sql<number>`sum(${schema.giftTransactions.coinsSpent})::int` }).from(schema.giftTransactions)
       .innerJoin(schema.users, eq(schema.users.id, schema.giftTransactions.senderId)).where(eq(schema.giftTransactions.liveId, id))
