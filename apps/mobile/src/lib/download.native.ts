@@ -10,16 +10,21 @@ export class DownloadDenied extends Error { constructor() { super("download_deni
  * الخادم يقرر الأهلية (المالك أو منشور يسمح بالتنزيل) ويعطي روابط الملفات؛ لا يُحتسب التنزيل مشاهدة.
  * الحفظ في المعرض لا يحتاج إذناً على Android 13+، ويطلب إذن الكتابة فقط على الإصدارات الأقدم (لا وصول لقراءة الصور).
  */
-type DlResp = { items: DownloadItem[]; mix?: "ready" | "preparing" };
+type DlResp = { items: DownloadItem[]; mix?: "ready" | "preparing"; watermark?: boolean };
+export type DlStatus = "preparing" | "watermark" | "fallback";
+/** نسخة الفيديو بالعلامة المائية ما زالت تُجهَّز بعد الانتظار: يعيد المستخدم المحاولة بعد قليل (تبقى محفوظة في الخادم) */
+export class DownloadPreparing extends Error { constructor() { super("download_preparing"); } }
 /**
- * ريلز بموسيقى: الخادم يجهّز نسخة تدمج الفيديو والموسيقى في الخلفية. نعيد السؤال بفواصل متزايدة (طلبات قليلة)
- * حتى تجهز، وإن لم تجهز خلال قرابة 45 ثانية نكتفي بالمقطع الأصلي الذي أعاده الخادم.
+ * الخادم يجهّز في الخلفية نسخة التنزيل: ريلز بموسيقى (دمج الصوت)، أو فيديو بعلامة WHSTO المائية لمن لا يملك ميزة التنزيل بلا علامة.
+ * نعيد السؤال بفواصل متزايدة (طلبات قليلة) حتى تجهز. المشترك يأخذ المقطع الأصلي إن طال دمج الموسيقى،
+ * أما نسخة العلامة فلا بديل لها: بعد نحو 3 دقائق نطلب منه المحاولة لاحقاً.
  */
-async function resolveDownload(postId: string, signal?: AbortSignal, onStatus?: (s: "preparing" | "fallback") => void): Promise<DownloadItem[]> {
+async function resolveDownload(postId: string, signal?: AbortSignal, onStatus?: (s: DlStatus) => void): Promise<DownloadItem[]> {
   let r = await api<DlResp>(`/posts/${postId}/download`, { method: "POST", signal: signal as never });
   if (r.mix !== "preparing") return r.items;
-  onStatus?.("preparing");
-  for (const ms of [3000, 4000, 5000, 6000, 8000, 9000, 10000]) {
+  onStatus?.(r.watermark ? "watermark" : "preparing");
+  const waits = r.watermark ? [3000, 4000, 5000, 6000, 8000, 10000, 12000, 15000, 15000, 15000, 15000, 15000, 15000, 15000, 15000] : [3000, 4000, 5000, 6000, 8000, 9000, 10000];
+  for (const ms of waits) {
     await new Promise<void>((res, rej) => {
       const tm = setTimeout(res, ms);
       signal?.addEventListener("abort", () => { clearTimeout(tm); rej(new DOMException("aborted", "AbortError")); }, { once: true });
@@ -27,11 +32,12 @@ async function resolveDownload(postId: string, signal?: AbortSignal, onStatus?: 
     r = await api<DlResp>(`/posts/${postId}/download`, { method: "POST", signal: signal as never });
     if (r.mix !== "preparing") return r.items;
   }
+  if (r.watermark) throw new DownloadPreparing();
   onStatus?.("fallback");
   return r.items;
 }
 
-export async function downloadPost(postId: string, onProgress: (p: number) => void, signal?: AbortSignal, onStatus?: (s: "preparing" | "fallback") => void): Promise<number> {
+export async function downloadPost(postId: string, onProgress: (p: number) => void, signal?: AbortSignal, onStatus?: (s: DlStatus) => void): Promise<number> {
   const perm = await MediaLibrary.requestPermissionsAsync(true);
   if (!perm.granted) throw new DownloadDenied();
   const r = { items: await resolveDownload(postId, signal, onStatus) };

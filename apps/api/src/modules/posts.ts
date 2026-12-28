@@ -10,7 +10,9 @@ import { hasBenefitSql, userHasBenefit } from "../lib/verification.js";
 import { db, schema } from "../db/index.js";
 import { requireAuth, requireVerified, optionalAuth, me } from "../lib/auth.js";
 import { parse, idParam } from "../lib/validate.js";
-import { badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
+import { badRequest, conflict, forbidden, notFound, unavailable } from "../lib/errors.js";
+import { requestWatermark, wmFailed, wmVariant } from "../lib/watermark.js";
+import { userHasPlanBenefit } from "../lib/plans.js";
 import { canViewPostSql, isBlockedEither, addXp, userCard } from "../lib/social.js";
 import { attachTags, hydratePosts, type PostRow } from "../lib/posts.js";
 import { notify } from "../lib/notify.js";
@@ -661,7 +663,7 @@ export default async function postRoutes(app: FastifyInstance) {
    * تنزيل وسائط المنشور إلى الجهاز: يُسمح فقط إذا سمح صاحب المحتوى (أو كان هو صاحبه)،
    * ولمن يحق له رؤية المنشور. التنزيل لا يُحتسب مشاهدة.
    */
-  app.post("/posts/:id/download", { preHandler: requireAuth, config: { rateLimit: { max: 60, timeWindow: "1 hour" } } }, async (req) => {
+  app.post("/posts/:id/download", { preHandler: requireAuth, config: { rateLimit: { max: 150, timeWindow: "1 hour" } } }, async (req) => {
     const { id } = parse(idParam, req.params);
     const uid = me(req).id;
     const p0 = await loadVisiblePost(id, uid);
@@ -678,18 +680,38 @@ export default async function postRoutes(app: FastifyInstance) {
       return { kind: m.kind, url, mime: m.kind === "video" ? "video/mp4" : m.mime, filename: `whsto-${p.id.slice(0, 8)}${ready.length > 1 ? `-${i + 1}` : ""}.${ext}` };
     }).filter((x) => !!x.url);
     if (!items.length) throw badRequest("nothing_to_download");
-    // ريلز بموسيقى: نسخة واحدة تجمع الفيديو والموسيقى. أول طلب يجهّزها في الخلفية ويعيد الأصل مع mix: "preparing"
+    // ريلز بموسيقى: نسخة واحدة تجمع الفيديو والموسيقى، تُجهَّز في الخلفية (mix: "preparing" حتى تجهز).
+    // الفيديو لمن لا يملك ميزة «التنزيل بلا علامة» (ولا هو صاحب المنشور) يُعطى بعلامة WHSTO المائية المتحركة فقط،
+    // ولا يُعطى الأصل أبداً بدلها: حتى تجهز النسخة يعيد الخادم الصور فقط مع mix: "preparing".
     const edit = (p.edit ?? {}) as MixEdit;
-    if (edit.music && ready.length === 1 && ready[0].m.kind === "video") {
-      const m = ready[0].m, v = mixVariant(edit);
-      if (m.variants?.[v]) {
-        const url = m.isPrivate ? signedMediaUrl(m.id, v) : publicMediaUrl(m.id, v);
-        return { items: [{ ...items[0], url }], mix: "ready" as const };
+    const mixed = !!edit.music && ready.length === 1 && ready[0].m.kind === "video";
+    const clean = p.authorId === uid || (await userHasPlanBenefit(uid, "noWatermark"));
+    const urlOf = (m: typeof ready[number]["m"], v: string) => (m.isPrivate ? signedMediaUrl(m.id, v) : publicMediaUrl(m.id, v));
+    let preparing = false, mixFallback = false;
+    const out: typeof items = [];
+    for (const [i, { m }] of ready.entries()) {
+      const it = items[i];
+      if (!it) continue;
+      if (m.kind !== "video") { out.push(it); continue; }
+      const mx = mixed ? mixVariant(edit) : null;
+      if (mx && !m.variants?.[mx]) {
+        // الموسيقى لم تُدمج بعد: المشترك يأخذ الأصل إن طال الانتظار (كما سبق)، وغيره ينتظر نسخة العلامة
+        requestMix(m.id, edit);
+        preparing = true;
+        if (clean) { out.push(it); mixFallback = true; }
+        continue;
       }
-      requestMix(m.id, edit);
-      return { items, mix: "preparing" as const };
+      if (clean) { out.push(mx ? { ...it, url: urlOf(m, mx) } : it); continue; }
+      const src = mx ?? (m.variants?.mp4 ? "mp4" : m.variants?.video ? "video" : null);
+      const srcKey = src ? m.variants![src] : m.storageKey;
+      const wv = wmVariant(src ?? "orig");
+      if (m.variants?.[wv]) { out.push({ ...it, url: urlOf(m, wv) }); continue; }
+      if (wmFailed(m.id, wv)) throw unavailable("download_unavailable");
+      requestWatermark(m.id, srcKey, wv);
+      preparing = true;
     }
-    return { items };
+    if (preparing) return { items: mixFallback ? out : out.filter((x) => x.kind !== "video"), mix: "preparing" as const, watermark: !clean };
+    return { items: out, ...(mixed ? { mix: "ready" as const } : {}), watermark: !clean };
   });
 
   /** تثبيت منشور أعلى الملف الشخصي (لصاحبه فقط، حتى 3 منشورات) */

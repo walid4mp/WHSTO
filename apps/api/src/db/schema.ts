@@ -2025,6 +2025,8 @@ export const quizReports = pgTable("quiz_reports", {
 export type PlanBenefits = VerificationBenefits & {
   badge?: boolean; // شارة الاشتراك بجوار الاسم (منفصلة عن شارة التوثيق)
   advancedAnalytics?: boolean; // لوحة إحصائيات متقدمة للحساب (30/90 يوماً)
+  video4k?: boolean; // رفع الفيديو بدقة حتى 4K و60 إطاراً دون تصغيره إلى 1080p
+  noWatermark?: boolean; // تنزيل الفيديو دون العلامة المائية المتحركة
   custom?: I18nText[]; // مزايا وصفية إضافية يحددها المدير (تُعرض فقط)
 };
 /** حدود الاستخدام: كل قيمة لها سقف على الخادم مهما كتب المدير */

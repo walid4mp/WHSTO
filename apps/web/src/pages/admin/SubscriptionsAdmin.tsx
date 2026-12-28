@@ -17,7 +17,7 @@ type AdminPlan = {
 type PlansRes = { items: AdminPlan[]; caps: { storyDurationSec: number; storyStickers: number } };
 type SubRow = { id: string; planKey: string; provider: string; status: string; autoRenew: boolean; startedAt: string; currentPeriodEnd: string; lastChargeCoins: number | null; endedAt: string | null; user: UC };
 const ICONS = ["star", "crown", "diamond", "flame", "rocket", "bolt", "heart", "shield"] as const;
-const BOOL_BENEFITS = ["badge", "avatarFrame", "animatedAvatar", "advancedAnalytics", "searchBoost", "reachBoost", "videoLinks", "liveExclusive", "prioritySupport"] as const;
+const BOOL_BENEFITS = ["badge", "avatarFrame", "animatedAvatar", "advancedAnalytics", "searchBoost", "reachBoost", "videoLinks", "liveExclusive", "prioritySupport", "video4k", "noWatermark"] as const;
 const BG_KINDS = ["gradient", "light", "seasonal", "tier", "video", "animated_image"] as const;
 type Tab = "stats" | "plans" | "subscribers";
 

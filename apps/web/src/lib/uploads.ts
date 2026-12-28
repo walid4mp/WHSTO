@@ -72,12 +72,21 @@ export async function checkFile(f: File, purpose: Purpose): Promise<ApiError | n
   return null;
 }
 
+/** ميزة 4K للحساب الحالي (من باقته، والمالك يملكها دائماً)؛ تُحفظ 5 دقائق، وعند الخطأ نكتفي بـ1080p */
+let perks: { at: number; uhd: boolean } | null = null;
+async function videoTier() {
+  if (perks && Date.now() - perks.at < 5 * 60_000) return { uhd: perks.uhd };
+  const uhd = await api<{ video4k: boolean }>("/me/video-perks").then((r) => !!r.video4k).catch(() => false);
+  perks = { at: Date.now(), uhd };
+  return { uhd };
+}
+
 /** رفع ملف وانتظار تجهيزه، مع التقدم والإلغاء (للشاشات التي ترفع ملفاً واحداً) */
 const OPTIMIZE_FOR = new Set(["reel", "story", "post", "message"]);
 /** الفيديو الثقيل يُحسَّن على الجهاز أولاً (التقدم 0→30٪ للتحسين ثم 30→100٪ للرفع) */
 async function prepare(file: File, purpose: string | undefined, o: { onProgress?: (f: number) => void; signal?: AbortSignal }) {
   if (kindOf(file) !== "video" || !OPTIMIZE_FOR.has(purpose ?? "")) return { file, onProgress: o.onProgress };
-  const out = await optimizeVideo(file, { signal: o.signal, onProgress: (p) => o.onProgress?.(Math.min(0.3, p * 0.3)) });
+  const out = await optimizeVideo(file, { signal: o.signal, tier: await videoTier(), onProgress: (p) => o.onProgress?.(Math.min(0.3, p * 0.3)) });
   if (out === file) return { file, onProgress: o.onProgress };
   return { file: out, onProgress: o.onProgress && ((p: number) => o.onProgress!(p >= 1 ? 1 : 0.3 + p * 0.7)) };
 }

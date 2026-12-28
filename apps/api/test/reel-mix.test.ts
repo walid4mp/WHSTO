@@ -4,6 +4,7 @@ import { api, getApp, fixture, makeUser, readyMedia } from "./helpers.js";
 import { db, schema } from "../src/db/index.js";
 import { seedMusic } from "../src/db/catalog.js";
 import { drainMixes } from "../src/lib/reel-mix.js";
+import { seedPlans, invalidatePlans } from "../src/lib/plans.js";
 import { abs, ffprobe, openStored } from "../src/lib/storage.js";
 
 describe("دمج موسيقى الريلز عند التنزيل", () => {
@@ -11,6 +12,9 @@ describe("دمج موسيقى الريلز عند التنزيل", () => {
     await seedMusic();
     const [track] = await db.select().from(schema.musicTracks).where(eq(schema.musicTracks.srcPath, "music/desert-city.m4a"));
     const a = await makeUser(), b = await makeUser();
+    // b مشترك بباقة فيها التنزيل بلا علامة مائية (نسخة العلامة في اختبار watermark)
+    await seedPlans(); invalidatePlans();
+    await db.update(schema.users).set({ planKey: "premium", planUntil: new Date(Date.now() + 86400_000) }).where(eq(schema.users.id, b.id));
     const vid = await readyMedia(a.token, fixture("clip.mp4"), "c.mp4");
     const edit = { music: { trackId: track.id, start: 2, volume: 0.6 }, videoVolume: 0.3 };
     const post = (await api("POST", "/posts", { token: a.token, body: { type: "reel", body: "mix", mediaIds: [vid.id], edit, allowDownload: true } })).body.post;
@@ -18,7 +22,8 @@ describe("دمج موسيقى الريلز عند التنزيل", () => {
     const first = await api("POST", `/posts/${post.id}/download`, { token: b.token });
     expect(first.status).toBe(200);
     expect(first.body.mix).toBe("preparing");
-    expect(first.body.items).toHaveLength(1); // الأصل متاح دائماً كاحتياط
+    expect(first.body.items).toHaveLength(1); // الأصل متاح دائماً كاحتياط (للمشترك)
+    expect(first.body.watermark).toBe(false);
     await drainMixes();
 
     const second = await api("POST", `/posts/${post.id}/download`, { token: b.token });

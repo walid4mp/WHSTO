@@ -90,7 +90,7 @@ async function buildMix(mediaId: string, edit: MixEdit, variant: string) {
     const key = `mix/${mediaId}/${variant}.mp4`;
     await fsp.mkdir(path.dirname(abs(key)), { recursive: true });
     await run("ffmpeg", ["-y", "-i", video, ...cut, "-i", music, "-filter_complex", filter, "-map", "0:v:0", "-map", "[a]",
-      "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-shortest", "-movflags", "+faststart", abs(key)], 5 * 60_000);
+      "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-shortest", "-movflags", "+faststart", abs(key)], 5 * 60_000);
     await persistFiles([key], `mix/${mediaId}`);
     // دمج ذري مع المتغيرات الحالية (لا يمحو متغيراً أُضيف بالتوازي)
     await db.update(schema.media).set({ variants: sql`coalesce(${schema.media.variants}, '{}'::jsonb) || ${JSON.stringify({ [variant]: key })}::jsonb` }).where(eq(schema.media.id, mediaId));

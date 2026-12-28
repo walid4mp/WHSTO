@@ -53,15 +53,30 @@ export async function activePlanOf(userId: string): Promise<{ plan: Plan; until:
   const p = await plan(u.k);
   return p ? { plan: p, until: u.until } : null;
 }
+/**
+ * صاحب المنصة (المدير الأعلى super_admin) يملك كل مزايا الاشتراك دائماً دون شراء باقة،
+ * حتى يجرّب كل ميزة بنفسه. لا يُمنح هذا لأي دور إداري آخر.
+ */
+const ALL_BENEFITS: PlanBenefits = {
+  badge: true, avatarFrame: true, animatedAvatar: true, backgroundKinds: ["gradient", "light", "seasonal", "tier", "video", "animated_image"],
+  searchBoost: true, reachBoost: true, videoLinks: true, liveExclusive: true, prioritySupport: true, advancedAnalytics: true, video4k: true, noWatermark: true,
+};
+const FOREVER = new Date("2999-12-31T00:00:00Z");
+export async function isOwner(userId: string) {
+  const [u] = await db.select({ r: U.adminRole }).from(U).where(eq(U.id, userId));
+  return u?.r === "super_admin";
+}
 export async function planBenefitsOf(userId: string): Promise<{ benefits: PlanBenefits; until: Date } | null> {
+  if (await isOwner(userId)) return { benefits: ALL_BENEFITS, until: FOREVER };
   const a = await activePlanOf(userId);
   return a ? { benefits: a.plan.benefits ?? {}, until: a.until } : null;
 }
 export async function userHasPlanBenefit(userId: string, b: keyof PlanBenefits) { return Boolean((await planBenefitsOf(userId))?.benefits[b]); }
-export async function limitsFor(userId: string) { return clampLimits((await activePlanOf(userId))?.plan.limits); }
+export async function limitsFor(userId: string) { return (await isOwner(userId)) ? { ...LIMIT_CAPS } : clampLimits((await activePlanOf(userId))?.plan.limits); }
 /** شرط SQL: الحساب يملك ميزة من باقته الفعّالة الآن */
-export const planBenefitSql = (userIdCol: unknown, benefit: keyof VerificationBenefits) => sql`EXISTS (SELECT 1 FROM users pu JOIN subscription_plans sp ON sp.key = pu.plan_key
-  WHERE pu.id = ${userIdCol} AND pu.plan_until > now() AND (sp.benefits->>${benefit})::boolean IS TRUE)`;
+export const planBenefitSql = (userIdCol: unknown, benefit: keyof VerificationBenefits) => sql`(EXISTS (SELECT 1 FROM users pu JOIN subscription_plans sp ON sp.key = pu.plan_key
+  WHERE pu.id = ${userIdCol} AND pu.plan_until > now() AND (sp.benefits->>${benefit})::boolean IS TRUE)
+  OR EXISTS (SELECT 1 FROM users ou WHERE ou.id = ${userIdCol} AND ou.admin_role = 'super_admin'))`;
 
 async function liveSub(tx: Tx, userId: string) {
   const [s] = await tx.select().from(S).where(and(eq(S.userId, userId), inArray(S.status, ["active", "grace"]))).for("update");
@@ -303,14 +318,17 @@ export async function seedPlans() {
       name: { ar: "مجاني", en: "Free", fr: "Gratuit" }, description: { ar: "كل ميزات WHSTO الأساسية.", en: "All core WHSTO features.", fr: "Toutes les fonctions essentielles de WHSTO." } },
     { key: "plus", sortOrder: 1, color: "#7C3AED", icon: "star", priceCoins: 300, periodDays: 30,
       name: { ar: "WHSTO Plus", en: "WHSTO Plus", fr: "WHSTO Plus" }, description: { ar: "شارة الاشتراك وإطار للصورة وقصص أطول.", en: "Subscriber badge, avatar frame and longer stories.", fr: "Badge d’abonné, cadre de photo et stories plus longues." },
-      benefits: { badge: true, avatarFrame: true }, limits: { storyDurationSec: 30, storyStickers: 15 } },
+      benefits: { badge: true, avatarFrame: true, video4k: true, noWatermark: true }, limits: { storyDurationSec: 30, storyStickers: 15 } },
     { key: "premium", sortOrder: 2, color: "#F5B301", icon: "crown", priceCoins: 800, periodDays: 30,
       name: { ar: "WHSTO Premium", en: "WHSTO Premium", fr: "WHSTO Premium" }, description: { ar: "كل مزايا Plus مع صورة متحركة وخلفيات حصرية وإحصائيات متقدمة.", en: "Everything in Plus, plus an animated avatar, exclusive backgrounds and advanced stats.", fr: "Tout Plus, avec photo animée, fonds exclusifs et statistiques avancées." },
-      benefits: { badge: true, avatarFrame: true, animatedAvatar: true, backgroundKinds: ["gradient", "light", "animated_image"], advancedAnalytics: true, searchBoost: true }, limits: { storyDurationSec: 60, storyStickers: 20 } },
+      benefits: { badge: true, avatarFrame: true, animatedAvatar: true, backgroundKinds: ["gradient", "light", "animated_image"], advancedAnalytics: true, searchBoost: true, video4k: true, noWatermark: true }, limits: { storyDurationSec: 60, storyStickers: 20 } },
     { key: "creator", sortOrder: 3, color: "#EC4899", icon: "flame", priceCoins: 1200, periodDays: 30,
       name: { ar: "WHSTO Creator", en: "WHSTO Creator", fr: "WHSTO Creator" }, description: { ar: "لصنّاع المحتوى: انتشار أوسع، روابط في الفيديو، إحصائيات متقدمة ودعم بأولوية.", en: "For creators: wider reach, video links, advanced stats and priority support.", fr: "Pour les créateurs : portée élargie, liens vidéo, statistiques avancées et support prioritaire." },
-      benefits: { badge: true, avatarFrame: true, animatedAvatar: true, backgroundKinds: ["gradient", "light", "animated_image"], advancedAnalytics: true, reachBoost: true, videoLinks: true, prioritySupport: true, liveExclusive: true }, limits: { storyDurationSec: 60, storyStickers: 20 } },
+      benefits: { badge: true, avatarFrame: true, animatedAvatar: true, backgroundKinds: ["gradient", "light", "animated_image"], advancedAnalytics: true, reachBoost: true, videoLinks: true, prioritySupport: true, liveExclusive: true, video4k: true, noWatermark: true }, limits: { storyDurationSec: 60, storyStickers: 20 } },
   ];
   await db.insert(P).values(rows).onConflictDoNothing();
+  // ميزتا 4K والتنزيل بلا علامة مائية تُضافان مرة واحدة للباقات المدفوعة الموجودة؛ إن غيّرها المدير بعدها يبقى قراره
+  await db.update(P).set({ benefits: sql`${P.benefits} || '{"video4k": true, "noWatermark": true}'::jsonb` })
+    .where(and(sql`${P.key} <> 'free'`, sql`${P.benefits} -> 'noWatermark' IS NULL`, sql`${P.benefits} -> 'video4k' IS NULL`));
   invalidatePlans();
 }

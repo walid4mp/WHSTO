@@ -13,7 +13,7 @@ import { userCard } from "../lib/social.js";
 import { notLimited } from "../lib/safety.js";
 import { BG_KINDS } from "../lib/profile-perks.js";
 import {
-  LIMIT_CAPS, PLAN_ICONS, adminGrant, adminRevoke, invalidatePlans, plans, publicPlan, purchasePlan, restorePlan, setAutoRenew, subscriptionState, userHasPlanBenefit,
+  LIMIT_CAPS, PLAN_ICONS, adminGrant, adminRevoke, invalidatePlans, plans, publicPlan, purchasePlan, restorePlan, setAutoRenew, subscriptionState, userHasPlanBenefit, planBenefitsOf,
 } from "../lib/plans.js";
 
 const P = schema.subscriptionPlans, S = schema.userSubscriptions, E = schema.subscriptionEvents, D = schema.walletDisputes, WT = schema.walletTransactions, PAY = schema.payments;
@@ -22,6 +22,7 @@ const benefitsSchema = z.object({
   badge: z.boolean().optional(), avatarFrame: z.boolean().optional(), animatedAvatar: z.boolean().optional(),
   backgroundKinds: z.array(z.enum(BG_KINDS)).max(BG_KINDS.length).optional(), searchBoost: z.boolean().optional(), reachBoost: z.boolean().optional(),
   videoLinks: z.boolean().optional(), liveExclusive: z.boolean().optional(), prioritySupport: z.boolean().optional(), advancedAnalytics: z.boolean().optional(),
+  video4k: z.boolean().optional(), noWatermark: z.boolean().optional(),
   custom: z.array(i18n).max(10).optional(),
 }).strict();
 const limitsSchema = z.object({
@@ -69,6 +70,12 @@ export default async function subscriptionRoutes(app: FastifyInstance) {
   app.post("/subscriptions/restore", { preHandler: requireAuth, config: { rateLimit: { max: 10, timeWindow: "1 hour" } } }, async (req) => {
     await restorePlan(me(req).id);
     return subscriptionState(me(req).id);
+  });
+
+  /** مزايا الفيديو للحساب الحالي: رفع 4K/60 والتنزيل بلا علامة مائية (من الباقة، والمالك يملكها دائماً) */
+  app.get("/me/video-perks", { preHandler: requireAuth }, async (req) => {
+    const b = (await planBenefitsOf(me(req).id))?.benefits ?? {};
+    return { video4k: !!b.video4k, noWatermark: !!b.noWatermark };
   });
 
   /** إحصائيات متقدمة للحساب (ميزة باقة أو توثيق) — لمنشورات الحساب نفسه فقط */

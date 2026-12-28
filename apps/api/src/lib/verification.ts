@@ -84,7 +84,8 @@ export async function sweepExpiredVerifications() {
 export const hasBenefitSql = (userIdCol: unknown, benefit: keyof import("../db/schema.js").VerificationBenefits) => sql`(EXISTS (SELECT 1 FROM users vu JOIN verification_types vt ON vt.key = vu.verified_type
   WHERE vu.id = ${userIdCol} AND vt.active AND (vt.benefits->>${benefit})::boolean IS TRUE AND (vu.verified_until IS NULL OR vu.verified_until > now()))
   OR EXISTS (SELECT 1 FROM users pu JOIN subscription_plans sp ON sp.key = pu.plan_key
-  WHERE pu.id = ${userIdCol} AND pu.plan_until > now() AND (sp.benefits->>${benefit})::boolean IS TRUE))`;
+  WHERE pu.id = ${userIdCol} AND pu.plan_until > now() AND (sp.benefits->>${benefit})::boolean IS TRUE)
+  OR EXISTS (SELECT 1 FROM users ou WHERE ou.id = ${userIdCol} AND ou.admin_role = 'super_admin'))`;
 
 /** هل للحساب الميزة الآن: من نوع توثيقه أو من باقة اشتراكه الفعّالة */
 export async function userHasBenefit(userId: string, benefit: keyof import("../db/schema.js").VerificationBenefits) {

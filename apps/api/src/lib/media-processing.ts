@@ -35,7 +35,7 @@ export async function resumePendingMedia() {
 /** للاختبارات: انتظار انتهاء المعالجة */
 export async function drainMedia() { while (queue.length || videoQueue.length || running || videoRunning) await new Promise((r) => setTimeout(r, 50)); }
 
-type ProbeStream = { codec_type: string; codec_name?: string; bit_rate?: string; pix_fmt?: string; width?: number; height?: number; side_data_list?: Array<{ rotation?: number }>; tags?: { rotate?: string } };
+export type ProbeStream = { codec_type: string; codec_name?: string; bit_rate?: string; pix_fmt?: string; width?: number; height?: number; side_data_list?: Array<{ rotation?: number }>; tags?: { rotate?: string } };
 /** زاوية التدوير المسجلة في الفيديو (الهواتف تصوّر أفقياً وتكتب زاوية العرض) */
 export function rotationOf(s?: ProbeStream) {
   const r = s?.side_data_list?.find((d) => typeof d.rotation === "number")?.rotation ?? Number(s?.tags?.rotate ?? 0);
@@ -50,14 +50,15 @@ export function displaySize(s?: ProbeStream) {
  * هل يمكن تشغيل الفيديو كما هو في المتصفحات والهواتف؟ (H.264 بثماني بتات + AAC/MP3 أو بلا صوت)
  * عندها نعيد تغليفه فقط (ثوانٍ) بدل إعادة الترميز (نحو 5 دقائق لكل 30 ثانية من فيديو 1080p على الخطة المجانية).
  */
-export function canRemux(streams: ProbeStream[], formatName: string) {
+export function canRemux(streams: ProbeStream[], formatName: string, uhd = false) {
   const v = streams.find((s) => s.codec_type === "video");
   const a = streams.filter((s) => s.codec_type === "audio");
   if (!v || v.codec_name !== "h264" || !["yuv420p", "yuvj420p"].includes(v.pix_fmt ?? "")) return false;
   if (a.length && !["aac", "mp3"].includes(a[0].codec_name ?? "")) return false;
-  if (Math.max(v.width ?? 0, v.height ?? 0) > 1920) return false;
-  // فيديو الهاتف بمعدل بتات عالٍ جداً (4K/60 أو أكثر من 12Mbps) يتقطّع عند البث على الشبكات العادية
-  if (Number(v.bit_rate ?? 0) > 12_000_000) return false;
+  // مشتركو ميزة 4K: يبقى فيديو H.264 حتى 3840 بكسل (4K/60) كما هو. غيرهم حتى 1080p
+  if (Math.max(v.width ?? 0, v.height ?? 0) > (uhd ? 3840 : 1920)) return false;
+  // معدل بتات مفرط يتقطّع عند البث على الشبكات العادية (حتى 14Mbps لـ1080p و60Mbps لـ4K، وهو معدل فيديو الهاتف 4K/60 الخام)
+  if (Number(v.bit_rate ?? 0) > (uhd ? 60_000_000 : 14_000_000)) return false;
   return /mp4|mov/.test(formatName);
 }
 
@@ -100,17 +101,20 @@ export async function processMedia(id: string) {
       const poster = `${dir}/poster.jpg`;
       const t0 = Date.now();
       let out: string;
-      if (canRemux(streams, probe.format.format_name)) {
+      const { userHasPlanBenefit } = await import("./plans.js");
+      const uhd = ["reel", "story", "post", "message"].includes(m.purpose ?? "") && (await userHasPlanBenefit(m.ownerId, "video4k"));
+      if (canRemux(streams, probe.format.format_name, uhd)) {
         // إعادة تغليف بلا إعادة ترميز: المسار الأول للفيديو والصوت فقط، مع faststart للتشغيل أثناء التحميل
         out = `${dir}/play.mp4`;
         await run("ffmpeg", ["-y", "-i", src, "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-movflags", "+faststart", abs(out)], 10 * 60_000);
       } else {
-        // HEVC أو VP9 أو 10 بت أو معدل بتات مفرط: تحويل إلى H.264/AAC بجودة عالية حتى 1080p
-        // (superfast أسرع من veryfast بجودة قريبة، وسقف 6Mbps يمنع التقطّع، ومفتاح كل ثانيتين يسرّع البدء والتنقّل)
+        // HEVC أو VP9 أو 10 بت أو معدل بتات مفرط: تحويل إلى H.264/AAC بجودة عالية حتى 1080p ومعدل إطارات حتى 60
+        // (superfast أسرع من veryfast بجودة قريبة، وسقف 9Mbps يكفي 1080p/60 بلا تقطّع، ومفتاح كل ثانيتين يسرّع البدء والتنقّل)
+        // صوت AAC بـ192kbps و48kHz: جودة عالية قريبة من الأصل
         out = `${dir}/1080.mp4`;
         await run("ffmpeg", ["-y", "-i", src, "-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale='if(gt(iw,ih),-2,min(1080,iw))':'if(gt(iw,ih),min(1080,ih),-2)',fps='min(source_fps,60)'",
-          "-c:v", "libx264", "-preset", "superfast", "-crf", "21", "-maxrate", "6M", "-bufsize", "12M", "-g", "60", "-profile:v", "high", "-pix_fmt", "yuv420p", "-threads", "2",
-          "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", abs(out)], 60 * 60_000);
+          "-c:v", "libx264", "-preset", "superfast", "-crf", "20", "-maxrate", "9M", "-bufsize", "18M", "-force_key_frames", "expr:gte(t,n_forced*2)", "-profile:v", "high", "-pix_fmt", "yuv420p", "-threads", "2",
+          "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart", abs(out)], 60 * 60_000);
       }
       await run("ffmpeg", ["-y", "-ss", String(Math.min(1, durationMs / 2000)), "-i", src, "-frames:v", "1", "-vf", "scale=720:-2", abs(poster)]);
       console.log(`[media] ${id} video ${out.endsWith("play.mp4") ? "remux" : "transcode"} ${Math.round(durationMs / 1000)}s in ${Math.round((Date.now() - t0) / 1000)}s`);

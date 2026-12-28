@@ -5,7 +5,7 @@ import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useI18n } from "../lib/i18n";
 import { errorText } from "../lib/errors";
-import { downloadPost } from "../lib/download";
+import { DownloadPreparing, downloadPost } from "../lib/download";
 import { ActionSheet, Modal, Spinner, useToast, type SheetAction } from "./ui";
 import { Icon } from "./Icon";
 import { ShareSheet, copyText, postUrl } from "./ShareSheet";
@@ -114,11 +114,11 @@ export function usePostMenu({ post, setPost, onRemoved, onAuthorHidden, onEdited
     const c = new AbortController(); ctl.current = c;
     setDl(0);
     try {
-      await downloadPost(realId, (p) => setDl(p), c.signal, (s) => toast(t(s === "preparing" ? "reels.mixPreparing" : "reels.mixFallback")));
+      await downloadPost(realId, (p) => setDl(p), c.signal, (s) => toast(t(s === "preparing" ? "reels.mixPreparing" : s === "watermark" ? "reels.wmPreparing" : "reels.mixFallback")));
       toast(t("postMenu.downloadedWeb"));
     } catch (e) {
       if (c.signal.aborted) return;
-      toast(e instanceof Error && !("status" in e) ? t("postMenu.downloadFailed") : errorText(e, t));
+      toast(e instanceof DownloadPreparing ? t("reels.wmLater") : e instanceof Error && !("status" in e) ? t("postMenu.downloadFailed") : errorText(e, t));
     } finally { ctl.current = null; setDl(null); }
   };
   const remove = async () => {

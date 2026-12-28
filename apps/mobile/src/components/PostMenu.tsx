@@ -9,7 +9,7 @@ import { errorText } from "../lib/errors";
 import { confirmAction } from "../lib/confirm";
 import { WEB_URL } from "../lib/config";
 import { haptic } from "../lib/motion";
-import { DownloadDenied, downloadPost } from "../lib/download";
+import { DownloadDenied, DownloadPreparing, downloadPost } from "../lib/download";
 import { ActionSheet, IconButton, Txt, useToast, type SheetAction } from "./ui";
 import { Icon } from "./Icon";
 import { Appear } from "./motion";
@@ -66,12 +66,12 @@ export function usePostMenu({ post, setPost, onRemoved, onAuthorHidden, onEdit }
     const c = new AbortController(); ctl.current = c;
     setDl(0);
     try {
-      await downloadPost(realId, (p) => setDl(p), c.signal, (s) => toast(t(s === "preparing" ? "reels.mixPreparing" : "reels.mixFallback")));
+      await downloadPost(realId, (p) => setDl(p), c.signal, (s) => toast(t(s === "preparing" ? "reels.mixPreparing" : s === "watermark" ? "reels.wmPreparing" : "reels.mixFallback")));
       haptic.success();
       toast(t(Platform.OS === "web" ? "postMenu.downloadedWeb" : "postMenu.downloaded"));
     } catch (e) {
       if (c.signal.aborted) return;
-      toast(e instanceof DownloadDenied ? t("postMenu.downloadDenied") : e instanceof Error && !("status" in e) ? t("postMenu.downloadFailed") : errorText(e, t));
+      toast(e instanceof DownloadDenied ? t("postMenu.downloadDenied") : e instanceof DownloadPreparing ? t("reels.wmLater") : e instanceof Error && !("status" in e) ? t("postMenu.downloadFailed") : errorText(e, t));
     } finally { ctl.current = null; setDl(null); }
   };
   const remove = async () => {
