@@ -2,8 +2,8 @@
  * WHSTO SOCIAL على https://www.whsto.com/WHSTO.SOCIAL
  *
  * الصفحة الرئيسية whsto.com تبقى على GitHub Pages كما هي. هذا الـ Worker يعمل فقط على المسارات
- * ‎/WHSTO.SOCIAL*‎ (حسب Routes في wrangler.toml) ويمررها كما هي إلى موقع WHSTO SOCIAL على Render،
- * فلا يتأثر أي مسار آخر في whsto.com.
+ * ‎/WHSTO.SOCIAL*‎ (حسب Routes في wrangler.toml) ويخدم ملفات الموقع من Cloudflare نفسها (ربط ASSETS)،
+ * أو يمررها إلى موقع WHSTO SOCIAL على Render إن لم يكن الربط موجوداً. لا يتأثر أي مسار آخر في whsto.com.
  *  - النطاق المعتمد: www.whsto.com (whsto.com/WHSTO.SOCIAL… يُحوَّل إليه بـ 301 حتى تبقى الجلسة في نطاق واحد).
  *  - أي كتابة أخرى للاسم (whsto.social، Whsto.Social…) تُحوَّل إلى ‎/WHSTO.SOCIAL‎.
  *  - ملفات البناء (‎/WHSTO.SOCIAL/assets/…‎ بأسماء مُجزّأة) تُخزَّن طويلاً، وصفحة التطبيق لا تُخزَّن حتى يظهر كل تحديث فوراً.
@@ -27,6 +27,26 @@ function assetLinks(env) {
   return new Response(JSON.stringify(body, null, 2) + "\n", { headers: { "content-type": "application/json", "cache-control": "public, max-age=3600", "x-whsto-social": "1" } });
 }
 
+/**
+ * يخدم ملفات البناء من apps/web/dist (المجلد WHSTO.SOCIAL داخله). مسارات الصفحات بلا امتداد تعيد صفحة التطبيق بحالة 200.
+ * ملفات assets بأسماء مُجزّأة تُخزَّن سنة، وصفحة التطبيق لا تُخزَّن حتى يظهر كل تحديث فوراً.
+ */
+async function serveAsset(request, env, url, path) {
+  const isPage = !/\.[a-z0-9]{2,12}$/i.test(path);
+  let res = await env.ASSETS.fetch(new Request(new URL(path + url.search, url.origin), request));
+  // صفحة مجلد (مثل /WHSTO.SOCIAL/) أو مسار داخل التطبيق: صفحة التطبيق
+  if (isPage && (res.status === 404 || res.status === 307 || res.status === 308 || path.endsWith("/"))) {
+    res = await env.ASSETS.fetch(new Request(new URL(PREFIX + "/index.html", url.origin), request));
+    if (res.status >= 300 && res.status < 400) res = await env.ASSETS.fetch(new Request(new URL(PREFIX + "/", url.origin), request));
+  }
+  const out = new Response(res.body, res);
+  const isAsset = path.startsWith(PREFIX + "/assets/") && /-[A-Za-z0-9_-]{8}\.(js|css|woff2?|png|svg|jpg|webp|mp3)$/.test(path);
+  const html = (out.headers.get("content-type") || "").includes("text/html");
+  if (res.ok) out.headers.set("cache-control", isAsset ? "public, max-age=31536000, immutable" : html ? "no-cache" : "public, max-age=3600");
+  out.headers.set("x-whsto-social", "2");
+  return out;
+}
+
 export default {
   async fetch(request, env) {
     const upstream = (env.UPSTREAM || "https://whsto-2d89.onrender.com").replace(/\/$/, "");
@@ -40,6 +60,9 @@ export default {
     // CANONICAL_HOST = "*" (للاختبار المحلي فقط) يُبقي النطاق كما هو
     const host = canonical === "*" ? url.host : canonical;
     if (url.host !== host || path !== url.pathname) return Response.redirect(`${url.protocol}//${host}${path}${url.search}`, 301);
+    // ملفات الموقع على Cloudflare نفسها (Workers Static Assets): لا اعتماد على Render للواجهة.
+    // بلا ربط ASSETS (نسخة قديمة) نعود إلى تمرير الطلب إلى Render كما كان.
+    if (env.ASSETS && (request.method === "GET" || request.method === "HEAD")) return serveAsset(request, env, url, path);
     const target = new URL(upstream + path + url.search);
     const headers = new Headers(request.headers);
     headers.delete("host");

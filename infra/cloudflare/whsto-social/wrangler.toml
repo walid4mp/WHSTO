@@ -1,9 +1,16 @@
 # Cloudflare Worker لربط https://www.whsto.com/WHSTO.SOCIAL بموقع WHSTO SOCIAL على Render.
 # يتطلب أن يكون النطاق whsto.com مضافاً إلى Cloudflare (Nameservers من Cloudflare).
 name = "whsto-social"
-main = "worker.js"
+main = "main.js"
 compatibility_date = "2026-12-01"
 workers_dev = false
+
+# ملفات الموقع مضمّنة في السكربت نفسه (main.js + site.generated.js من build-site.mjs):
+#   VITE_API_URL=https://api.whsto.com pnpm --filter @whsto/web build && node build-site.mjs && npx wrangler deploy
+rules = [
+  { type = "Text", globs = ["**/site/**/*.html", "**/site/*.html", "**/site/**/*.js", "**/site/*.js", "**/site/**/*.css", "**/site/*.css", "**/site/**/*.json", "**/site/*.json", "**/site/**/*.webmanifest", "**/site/*.webmanifest", "**/site/**/*.txt", "**/site/*.txt", "**/site/**/*.svg", "**/site/*.svg", "**/site/**/*.lottie", "**/site/*.lottie"], fallthrough = true },
+  { type = "Data", globs = ["**/site/**/*.png", "**/site/*.png", "**/site/**/*.jpg", "**/site/*.jpg", "**/site/**/*.jpeg", "**/site/*.jpeg", "**/site/**/*.webp", "**/site/*.webp", "**/site/**/*.gif", "**/site/*.gif", "**/site/**/*.ico", "**/site/*.ico", "**/site/**/*.woff", "**/site/*.woff", "**/site/**/*.woff2", "**/site/*.woff2", "**/site/**/*.ttf", "**/site/*.ttf", "**/site/**/*.mp3", "**/site/*.mp3", "**/site/**/*.m4a", "**/site/*.m4a", "**/site/**/*.ogg", "**/site/*.ogg", "**/site/**/*.wav", "**/site/*.wav", "**/site/**/*.svga", "**/site/*.svga"], fallthrough = true },
+]
 
 routes = [
   { pattern = "www.whsto.com/WHSTO.SOCIAL*", zone_name = "whsto.com" },

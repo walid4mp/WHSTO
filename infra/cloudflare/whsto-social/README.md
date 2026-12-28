@@ -5,7 +5,7 @@
 | المسار | من يخدمه |
 |---|---|
 | `whsto.com/…` (الصفحة الرئيسية وكل صفحاتها) | GitHub Pages كما هو، دون أي تغيير |
-| `www.whsto.com/WHSTO.SOCIAL/…` | Cloudflare Worker (`worker.js`) ← موقع WHSTO SOCIAL على Render (`whsto-2d89.onrender.com`) |
+| `www.whsto.com/WHSTO.SOCIAL/…` | Cloudflare Worker يخدم ملفات الموقع المضمّنة فيه مباشرة (`main.js` + `site.generated.js`)، دون الاعتماد على Render |
 | `whsto.com/WHSTO.SOCIAL/…` | تحويل 301 إلى `www.whsto.com/WHSTO.SOCIAL/…` (نطاق واحد للجلسة) |
 | الخادم (API والوقت الحقيقي) | `whsto-api-new.onrender.com` مباشرة (CORS يسمح مسبقاً بـ whsto.com وwww.whsto.com) |
 
@@ -13,6 +13,20 @@
   `https://whsto-2d89.onrender.com` يعمل أثناء الانتقال، ونسخ التطبيق الحالية (APK) تجد الهدايا والملصقات في مكانها.
 - الـ Worker يعيد صفحات التطبيق بحالة 200 (Render يعيدها حالياً بـ 404)، ويخزّن ملفات البناء طويلاً، ولا يخزّن صفحة التطبيق.
 - لا توجد أسرار في هذا المجلد.
+
+## تحديث الموقع (النشر المعتاد)
+
+الموقع نفسه (ملفات البناء) مضمّن داخل الـ Worker، فكل تحديث للواجهة يحتاج إعادة نشر الـ Worker:
+
+```
+VITE_API_URL=https://api.whsto.com pnpm --filter @whsto/web build
+cd infra/cloudflare/whsto-social && node build-site.mjs && npx wrangler deploy
+```
+
+- `build-site.mjs` ينسخ `apps/web/dist/WHSTO.SOCIAL` (بلا ملفات ‎.map) إلى `site/` ويولّد `site.generated.js` (كلاهما غير محفوظ في git).
+- الحد المجاني لحجم الـ Worker مضغوطاً 3MB، والموقع الآن نحو 2.1MB. إن تجاوزه يوماً فالبديل Workers Static Assets
+  (قسم `[assets]` في wrangler.toml) أو Cloudflare Pages، ويحتاجان مفتاحاً بصلاحية رفع الملفات.
+- الرجوع إلى Render: انشر `worker.js` وحده (`main = "worker.js"`)؛ بلا ربط ASSETS يمرّر الطلبات إلى `UPSTREAM` كما كان.
 
 ## خطوات الإعداد (مرة واحدة، من حسابك)
 
