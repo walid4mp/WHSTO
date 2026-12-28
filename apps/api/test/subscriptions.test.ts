@@ -79,6 +79,25 @@ describe("باقات الاشتراك", () => {
     expect((await api("GET", `/wallet/transactions/${tx.id}`, { token: admin.token })).status).toBe(404);
   });
 
+  it("طلبات متزامنة كثيرة بالمفتاح نفسه: شراء واحد بخصم واحد ومدة واحدة، بلا تجديد مجاني", async () => {
+    for (let round = 0; round < 4; round++) {
+      const u = await makeUser(); await fund(u, 1000);
+      // الجولات الزوجية: شراء أول؛ الفردية: تجديد مبكر لاشتراك قائم (المسار الآخر)
+      if (round % 2) expect((await buy(u, "plus")).status).toBe(200);
+      const before = await coins(u);
+      const key = `race-${uniq()}`;
+      const rs = await Promise.all(Array.from({ length: 8 }, () => buy(u, "plus", key)));
+      expect(rs.every((r) => r.status === 200)).toBe(true);
+      expect(await coins(u)).toBe(before - 300);
+      const subs = await live(u);
+      expect(subs).toHaveLength(1);
+      const days = (subs[0].currentPeriodEnd.getTime() - Date.now()) / 86_400_000;
+      expect(Math.round(days)).toBe(round % 2 ? 60 : 30);
+      const ev = (await db.select().from(schema.subscriptionEvents).where(eq(schema.subscriptionEvents.userId, u.id))).map((e) => e.action);
+      expect(ev.filter((a) => a === "purchase" || a === "renew")).toHaveLength(round % 2 ? 2 : 1);
+    }
+  });
+
   it("حدود القصص: الحساب المجاني 15 ثانية، المشترك في Plus حتى 30", async () => {
     const free = await makeUser(), plus = await makeUser(); await fund(plus, 300);
     expect((await buy(plus, "plus")).status).toBe(200);

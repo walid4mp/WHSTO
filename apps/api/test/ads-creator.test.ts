@@ -27,6 +27,14 @@ describe("الترويج والإعلانات", () => {
     expect(again.body.replay).toBe(true);
     expect((await api("GET", "/wallet", { token: owner.token })).body.wallet.coins).toBe(500);
     const cid = c.body.campaign.id;
+    // طلبات متزامنة بمفتاح جديد: حملة واحدة وخصم واحد
+    const raceBody = { ...body, name: "Boost race", idempotencyKey: `br-${uniq()}` };
+    const race = await Promise.all(Array.from({ length: 8 }, () => api("POST", "/campaigns", { token: owner.token, body: raceBody })));
+    expect(race.map((r) => r.status + ":" + (r.body.error?.code ?? ""))).toEqual(Array(8).fill("200:"));
+    expect(new Set(race.map((r) => r.body.campaign.id)).size).toBe(1);
+    expect((await db.select().from(schema.campaigns).where(eq(schema.campaigns.name, "Boost race"))).filter((x) => x.ownerId === owner.id)).toHaveLength(1);
+    expect((await api("GET", "/wallet", { token: owner.token })).body.wallet.coins).toBe(0);
+    await coins(owner.id, 500);
     // حدث قبل الموافقة يُرفض
     const t0 = adToken(cid, viewer.id, "feed");
     expect((await api("POST", "/ads/events", { token: viewer.token, body: { campaignId: cid, token: t0, placement: "feed", type: "impression" } })).body.recorded).toBe(false);

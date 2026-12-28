@@ -13,6 +13,12 @@ const col = { coins: "coins", promo_coins: "promoCoins", diamonds: "diamonds" } 
  * - رفض الرصيد السالب (فحص التطبيق + قيد CHECK في قاعدة البيانات)
  * - مفتاح عدم التكرار: إعادة نفس الطلب تعيد الحركة الأصلية دون خصم جديد
  */
+/**
+ * طلب متزامن بالمفتاح نفسه التزم أولاً بعد أن مرّ فحص التكرار في بداية المعاملة: نرفض المعاملة الحالية كلها
+ * (بالرمز 23505 نفسه الذي يُعيد المحاولة عنده المستدعي) بدل تطبيق آثارها الأخرى دون خصم.
+ */
+export const replayRace = () => Object.assign(new Error("idempotency_race"), { code: "23505" });
+
 export async function applyTx(tx: Tx, o: { userId: string; currency: Currency; amount: number; type: TxType; refType?: string; refId?: string; idempotencyKey?: string; note?: string; allowFrozen?: boolean }) {
   if (!Number.isSafeInteger(o.amount) || o.amount === 0) throw badRequest("invalid_amount");
   if (o.idempotencyKey) {

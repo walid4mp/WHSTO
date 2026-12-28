@@ -7,7 +7,7 @@ import { requireAuth, requireVerified, me } from "../lib/auth.js";
 import { parse, idParam } from "../lib/validate.js";
 import { assertSiteUrls } from "../lib/redirect.js";
 import { badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
-import { applyTx } from "../lib/wallet.js";
+import { applyTx, replayRace } from "../lib/wallet.js";
 import { recordAdEvent } from "../lib/ads.js";
 import { getStripe } from "../lib/payments.js";
 import { requirePermission } from "../lib/rbac.js";
@@ -122,8 +122,16 @@ export default async function adsRoutes(app: FastifyInstance) {
         const [prev] = await tx.select({ refId: schema.walletTransactions.refId }).from(schema.walletTransactions).where(and(eq(schema.walletTransactions.userId, uid), eq(schema.walletTransactions.type, "promotion_spend"), eq(schema.walletTransactions.idempotencyKey, b.idempotencyKey)));
         if (prev?.refId) { const [c] = await tx.select().from(CA).where(eq(CA.id, prev.refId)); return { campaign: c, replay: true }; }
         const [c] = await tx.insert(CA).values({ ...values, status: "pending_review" }).returning();
-        await applyTx(tx, { userId: uid, currency: "coins", amount: -b.budget, type: "promotion_spend", refType: "campaign", refId: c.id, idempotencyKey: b.idempotencyKey });
+        const pay = await applyTx(tx, { userId: uid, currency: "coins", amount: -b.budget, type: "promotion_spend", refType: "campaign", refId: c.id, idempotencyKey: b.idempotencyKey });
+        if (pay.replay) throw replayRace();
         return { campaign: c, replay: false };
+      }).catch(async (e) => {
+        // طلبان متزامنان بالمفتاح نفسه: الثاني يُلغى كاملاً (لا حملة ثانية بلا خصم) ويُعاد كإعادة إرسال
+        // (أو رفض الرصيد لأن الأول خصم المبلغ قبله): إن وُجدت حركة بالمفتاح فهو تكرار، وإلا فالخطأ حقيقي
+        const [prev] = await db.select({ refId: schema.walletTransactions.refId }).from(schema.walletTransactions).where(and(eq(schema.walletTransactions.userId, uid), eq(schema.walletTransactions.type, "promotion_spend"), eq(schema.walletTransactions.idempotencyKey, b.idempotencyKey)));
+        if (!prev?.refId) throw e;
+        const [c] = await db.select().from(CA).where(eq(CA.id, prev.refId));
+        return { campaign: c, replay: true };
       });
     }
     const [c] = await db.insert(CA).values({ ...values, status: "draft" }).returning();

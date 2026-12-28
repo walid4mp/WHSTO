@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, lte, sql } from "drizzle-orm";
 import { db, schema, type Tx } from "../db/index.js";
 import type { PlanBenefits, PlanLimits, VerificationBenefits } from "../db/schema.js";
-import { applyTx } from "./wallet.js";
+import { applyTx, replayRace } from "./wallet.js";
 import { badRequest, notFound } from "./errors.js";
 import { notify } from "./notify.js";
 
@@ -110,7 +110,8 @@ export async function purchasePlan(userId: string, planKey: string, idempotencyK
       action = "renew";
       const base = cur.status === "active" && cur.currentPeriodEnd > now ? cur.currentPeriodEnd : now;
       const end = new Date(base.getTime() + p.periodDays * DAY);
-      const { tx: wt } = await applyTx(tx, { userId, currency: "coins", amount: -price, type: "subscription_spend", refType: "plan_subscription", refId: cur.id, idempotencyKey: key, note: p.key });
+      const { tx: wt, replay: raced } = await applyTx(tx, { userId, currency: "coins", amount: -price, type: "subscription_spend", refType: "plan_subscription", refId: cur.id, idempotencyKey: key, note: p.key });
+      if (raced) throw replayRace();
       [sub] = await tx.update(S).set({ status: "active", currentPeriodEnd: end, lastChargeCoins: price, notifiedAt: null, autoRenew: p.renewal === "auto" ? cur.autoRenew : false, updatedAt: now }).where(eq(S.id, cur.id)).returning();
       await log(tx, { subscriptionId: sub.id, userId, planKey: p.key, action, coins: price, walletTxId: wt.id, periodEnd: end });
     } else {
@@ -128,7 +129,8 @@ export async function purchasePlan(userId: string, planKey: string, idempotencyK
       }
       const id = crypto.randomUUID();
       const end = new Date(now.getTime() + p.periodDays * DAY + creditMs);
-      const { tx: wt } = await applyTx(tx, { userId, currency: "coins", amount: -price, type: "subscription_spend", refType: "plan_subscription", refId: id, idempotencyKey: key, note: p.key });
+      const { tx: wt, replay: raced } = await applyTx(tx, { userId, currency: "coins", amount: -price, type: "subscription_spend", refType: "plan_subscription", refId: id, idempotencyKey: key, note: p.key });
+      if (raced) throw replayRace();
       [sub] = await tx.insert(S).values({ id, userId, planKey: p.key, provider: "coins", status: "active", autoRenew: p.renewal === "auto", currentPeriodEnd: end, lastChargeCoins: price }).returning();
       await log(tx, { subscriptionId: id, userId, planKey: p.key, action, coins: price, walletTxId: wt.id, periodEnd: end, reason: creditMs ? `credit_days:${Math.round(creditMs / DAY)}` : null });
     }
@@ -136,7 +138,10 @@ export async function purchasePlan(userId: string, planKey: string, idempotencyK
     return { sub, replay: false, action };
   });
   const isUnique = (e: unknown) => ((e as { cause?: { code?: string } }).cause?.code ?? (e as { code?: string }).code) === "23505";
-  const out = await run().catch((e) => (isUnique(e) ? run() : Promise.reject(e)));
+  // ورفض الرصيد في الطلب المكرر (الأول خصم قبله) يُعامل كتكرار ما دامت حركة المفتاح موجودة
+  const settled = async () => (await db.select({ id: schema.walletTransactions.id }).from(schema.walletTransactions)
+    .where(and(eq(schema.walletTransactions.userId, userId), eq(schema.walletTransactions.type, "subscription_spend"), eq(schema.walletTransactions.idempotencyKey, `plan:${idempotencyKey}`)))).length > 0;
+  const out = await run().catch(async (e) => (isUnique(e) || (await settled()) ? run() : Promise.reject(e)));
   if (!out.replay) {
     await notify({ userId, type: "plan_sub", entityType: "subscription", entityId: out.sub.id, data: { action: out.action, plan: p.key, until: out.sub.currentPeriodEnd } }).catch(() => {});
     if (out.action === "change") await enforceAfter(userId);
