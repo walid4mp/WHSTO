@@ -238,7 +238,7 @@
 /* ───────────── مسرح الهدايا السينمائي ───────────── */
 .gift-stage { position: fixed; inset: 0; z-index: 95; display: grid; place-items: center; pointer-events: none; }
 .gift-stage .gift-canvas { width: min(72vmin, 460px); height: min(72vmin, 460px); }
-.gift-stage.full { background: radial-gradient(ellipse at center, rgba(14,8,28,.35), rgba(8,4,18,.78)); animation: gstage-in 260ms var(--ease-out) both; }
+.gift-stage.full { background: radial-gradient(ellipse 75% 60% at 50% 46%, rgba(46,24,84,.32), rgba(14,8,28,.6) 45%, rgba(6,3,14,.88)); animation: gstage-in 260ms var(--ease-out) both; }
 .gift-stage.full .gift-canvas { width: min(100vw, 100vh * 0.5714); height: min(100vh, 175vw); }
 .gift-stage.r-mythic.full { background: radial-gradient(ellipse at center, rgba(60,20,90,.45), rgba(6,2,14,.88)); }
 .gift-stage-tools { position: absolute; inset-block-start: max(16px, env(safe-area-inset-top)); inset-inline-end: 16px; display: flex; gap: 8px; pointer-events: auto; }
@@ -294,8 +294,11 @@
 
 /* مسرح هدايا WebP المتحركة: الحجم يتبع أصغر ضلع للشاشة فيبدو متناسقاً على الهاتف واللوحي والكمبيوتر */
 .gift-stage.webp { animation: gstage-in 220ms var(--ease-out) both; grid-auto-rows: max-content; align-content: center; justify-items: center; }
-.gift-stage.webp .gw-body { position: relative; display: grid; place-items: center; width: min(58vmin, 380px); aspect-ratio: 1; }
-.gift-stage.webp.full .gw-body { width: min(70vmin, 560px); }
+.gift-stage.webp .gw-body { position: relative; display: grid; place-items: center; width: min(74vw, 50vh, 420px); aspect-ratio: 1; }
+/* الهدية الكبيرة تملأ عرض الهاتف بلا إطار، ولا تتجاوز ثلثي ارتفاع الشاشة */
+.gift-stage.webp.full .gw-body { width: min(98vw, 66vh, 640px); }
+/* مساحة لشريط الهدية أسفل الشاشة حتى لا يتداخل مع اسم المرسل */
+.gift-stage.webp.full { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
 .gift-stage.webp .gw-img { position: relative; width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 18px 40px rgba(0,0,0,.45)); animation: gw-pop 620ms cubic-bezier(.2,1.4,.35,1) both, gw-float 3.2s ease-in-out 620ms infinite; user-select: none; }
 .gift-stage.webp .gw-glow { position: absolute; inset: -12%; border-radius: 50%; background: radial-gradient(closest-side, rgba(155,107,255,.55), rgba(118,82,214,.18) 55%, transparent 72%); animation: gw-glow 2.4s ease-in-out infinite; }
 .gift-stage.webp.r-legendary .gw-glow, .gift-stage.webp.r-mythic .gw-glow { background: radial-gradient(closest-side, rgba(245,184,61,.62), rgba(245,184,61,.16) 55%, transparent 72%); }
@@ -309,6 +312,6 @@
 @keyframes gw-spin { to { transform: rotate(360deg); } }
 @keyframes gw-cap { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
 @keyframes gw-out { to { opacity: 0; transform: scale(1.04); } }
-@media (max-width: 640px) { .gift-stage.webp .gw-body { width: min(70vw, 340px); } .gift-stage.webp.full .gw-body { width: min(92vw, 460px); } }
+@media (max-width: 640px) { .gift-stage.webp .gw-body { width: min(74vw, 48vh, 360px); } .gift-stage.webp.full .gw-body { width: min(98vw, 64vh); } }
 .gift-preview.webp img { width: 180px; height: 180px; object-fit: contain; }
 @media (max-width: 640px) { .gift-preview.webp img { width: 124px; height: 124px; } }

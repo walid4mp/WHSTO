@@ -9,6 +9,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import Animated, { FadeIn, FadeInUp, FadeOut, ZoomIn } from "react-native-reanimated";
 import { Image } from "expo-image";
+import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { fmtNum } from "@whsto/i18n";
 import { C, FONT, hexA } from "../../lib/theme";
@@ -214,17 +215,18 @@ function WebpStage({ ev, onDone }: { ev: GiftEvent; onDone: () => void }) {
     });
     return () => { alive.current = false; timers.forEach(clearTimeout); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const side = Math.min(win.width, win.height - ins.top - ins.bottom);
-  const size = full ? Math.min(side * 0.9, 560) : Math.min(side * 0.66, 380);
+  // الهدية تملأ عرض الهاتف (بلا إطار ولا مربع)، ولا تتجاوز ثلثي ارتفاع الشاشة
+  const avail = win.height - ins.top - ins.bottom;
+  const size = full ? Math.min(win.width * 0.98, avail * 0.66, 640) : Math.min(win.width * 0.74, avail * 0.5, 420);
   const gold = ev.gift.rarity === "legendary" || ev.gift.rarity === "mythic";
   const name = ev.gift.name[locale as keyof Loc] ?? ev.gift.name.en;
   if (!ready) return null;
   return (
     <Animated.View testID="gift-stage" entering={FadeIn.duration(200)} exiting={FadeOut.duration(260)} pointerEvents="box-none" accessibilityLabel={name}
-      style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center", backgroundColor: full ? "rgba(6,3,14,0.6)" : "transparent" }]}>
+      style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center", paddingBottom: full ? 96 + ins.bottom : 0 }]}>
+      {full && <SoftBackdrop tint={gold ? C.gold : C.violet} />}
       <View style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
-        <View pointerEvents="none" style={{ position: "absolute", width: size * 1.15, height: size * 1.15, borderRadius: size, backgroundColor: hexA(gold ? C.gold : C.violet, full ? 0.22 : 0.16) }} />
-        <View pointerEvents="none" style={{ position: "absolute", width: size * 0.8, height: size * 0.8, borderRadius: size, backgroundColor: hexA(gold ? C.gold : C.violet, 0.18) }} />
+        <SoftGlow size={size * 1.3} tint={gold ? C.gold : C.violet} strength={full ? 0.42 : 0.3} />
         <Animated.View entering={ZoomIn.springify().damping(11).stiffness(140)}>
           <Image testID="gift-webp" source={{ uri }} style={{ width: size, height: size }} contentFit="contain" autoplay cachePolicy="memory-disk" accessibilityIgnoresInvertColors />
         </Animated.View>
@@ -240,5 +242,37 @@ function WebpStage({ ev, onDone }: { ev: GiftEvent; onDone: () => void }) {
         <Text style={{ color: "#FFFFFF", fontFamily: FONT.bold, fontSize: 13 }}>{t("gifts.skip")}</Text>
       </Pressable>
     </Animated.View>
+  );
+}
+
+/** توهّج ناعم يتلاشى تدريجياً حتى الشفافية: لا حواف ولا دائرة صلبة خلف الهدية */
+function SoftGlow({ size, tint, strength }: { size: number; tint: string; strength: number }) {
+  return (
+    <Svg pointerEvents="none" width={size} height={size} style={{ position: "absolute" }}>
+      <Defs>
+        <RadialGradient id="gglow" cx="50%" cy="50%" r="50%">
+          <Stop offset="0" stopColor={tint} stopOpacity={strength} />
+          <Stop offset="0.45" stopColor={tint} stopOpacity={strength * 0.45} />
+          <Stop offset="1" stopColor={tint} stopOpacity={0} />
+        </RadialGradient>
+      </Defs>
+      <Rect width="100%" height="100%" fill="url(#gglow)" />
+    </Svg>
+  );
+}
+
+/** خلفية الهدايا الكبيرة تغطي الشاشة كلها بتعتيم متدرّج (أخف في الوسط وأعمق عند الأطراف) فلا يظهر أي مربع */
+function SoftBackdrop({ tint }: { tint: string }) {
+  return (
+    <Svg pointerEvents="none" width="100%" height="100%" style={StyleSheet.absoluteFill} preserveAspectRatio="none">
+      <Defs>
+        <RadialGradient id="gback" cx="50%" cy="46%" rx="75%" ry="60%" fx="50%" fy="46%">
+          <Stop offset="0" stopColor={tint} stopOpacity={0.14} />
+          <Stop offset="0.35" stopColor="#0E081C" stopOpacity={0.55} />
+          <Stop offset="1" stopColor="#06030E" stopOpacity={0.86} />
+        </RadialGradient>
+      </Defs>
+      <Rect width="100%" height="100%" fill="url(#gback)" />
+    </Svg>
   );
 }
