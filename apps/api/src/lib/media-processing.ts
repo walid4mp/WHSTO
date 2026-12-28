@@ -35,7 +35,7 @@ export async function resumePendingMedia() {
 /** للاختبارات: انتظار انتهاء المعالجة */
 export async function drainMedia() { while (queue.length || videoQueue.length || running || videoRunning) await new Promise((r) => setTimeout(r, 50)); }
 
-type ProbeStream = { codec_type: string; codec_name?: string; pix_fmt?: string; width?: number; height?: number; side_data_list?: Array<{ rotation?: number }>; tags?: { rotate?: string } };
+type ProbeStream = { codec_type: string; codec_name?: string; bit_rate?: string; pix_fmt?: string; width?: number; height?: number; side_data_list?: Array<{ rotation?: number }>; tags?: { rotate?: string } };
 /** زاوية التدوير المسجلة في الفيديو (الهواتف تصوّر أفقياً وتكتب زاوية العرض) */
 export function rotationOf(s?: ProbeStream) {
   const r = s?.side_data_list?.find((d) => typeof d.rotation === "number")?.rotation ?? Number(s?.tags?.rotate ?? 0);
@@ -56,6 +56,8 @@ export function canRemux(streams: ProbeStream[], formatName: string) {
   if (!v || v.codec_name !== "h264" || !["yuv420p", "yuvj420p"].includes(v.pix_fmt ?? "")) return false;
   if (a.length && !["aac", "mp3"].includes(a[0].codec_name ?? "")) return false;
   if (Math.max(v.width ?? 0, v.height ?? 0) > 1920) return false;
+  // فيديو الهاتف بمعدل بتات عالٍ جداً (4K/60 أو أكثر من 12Mbps) يتقطّع عند البث على الشبكات العادية
+  if (Number(v.bit_rate ?? 0) > 12_000_000) return false;
   return /mp4|mov/.test(formatName);
 }
 
@@ -103,10 +105,11 @@ export async function processMedia(id: string) {
         out = `${dir}/play.mp4`;
         await run("ffmpeg", ["-y", "-i", src, "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-movflags", "+faststart", abs(out)], 10 * 60_000);
       } else {
-        // HEVC أو VP9 أو 10 بت...: تحويل إلى H.264/AAC حتى 720p، بخيطين فقط حتى لا تُستنزف الذاكرة
-        out = `${dir}/720.mp4`;
-        await run("ffmpeg", ["-y", "-i", src, "-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale='if(gt(iw,ih),-2,min(720,iw))':'if(gt(iw,ih),min(720,ih),-2)'",
-          "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-profile:v", "main", "-pix_fmt", "yuv420p", "-threads", "2",
+        // HEVC أو VP9 أو 10 بت أو معدل بتات مفرط: تحويل إلى H.264/AAC بجودة عالية حتى 1080p
+        // (superfast أسرع من veryfast بجودة قريبة، وسقف 6Mbps يمنع التقطّع، ومفتاح كل ثانيتين يسرّع البدء والتنقّل)
+        out = `${dir}/1080.mp4`;
+        await run("ffmpeg", ["-y", "-i", src, "-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale='if(gt(iw,ih),-2,min(1080,iw))':'if(gt(iw,ih),min(1080,ih),-2)',fps='min(source_fps,60)'",
+          "-c:v", "libx264", "-preset", "superfast", "-crf", "21", "-maxrate", "6M", "-bufsize", "12M", "-g", "60", "-profile:v", "high", "-pix_fmt", "yuv420p", "-threads", "2",
           "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", abs(out)], 60 * 60_000);
       }
       await run("ffmpeg", ["-y", "-ss", String(Math.min(1, durationMs / 2000)), "-i", src, "-frames:v", "1", "-vf", "scale=720:-2", abs(poster)]);

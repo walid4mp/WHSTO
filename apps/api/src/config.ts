@@ -48,6 +48,8 @@ const schema = z.object({
   S3_REGION: z.string().default("auto"),
   S3_ACCESS_KEY_ID: z.string().optional(),
   S3_SECRET_ACCESS_KEY: z.string().optional(),
+  // تشغيل الفيديو والصوت مباشرة من التخزين الدائم برابط موقّع مؤقت بدل تمريره عبر الخادم ("0" لإيقافه)
+  MEDIA_REDIRECT: z.string().optional(),
   /** مسار ffmpeg/ffprobe مخصص؛ وإلا يُستخدم الموجود في PATH ثم النسخة المضمّنة */
   FFMPEG_PATH: z.string().optional(),
   FFPROBE_PATH: z.string().optional(),

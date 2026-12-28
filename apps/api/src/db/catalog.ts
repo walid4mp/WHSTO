@@ -2,7 +2,7 @@
  * بيانات الكتالوج الأساسية فقط (هدايا، باقات، إنجازات، ألعاب، ملصقات، إعدادات، صفحات).
  * لا ينشئ مستخدمين وهميين ولا أرقاماً مزيفة. آمن للتشغيل أكثر من مرة.
  */
-import { sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -160,9 +160,13 @@ export async function seedGifts() {
   for (const g of NOTO_GIFTS)
     await db.insert(schema.gifts).values({
       slug: g.slug, name: g.name, category: g.category, priceCoins: g.price, diamondsValue: coinsToDiamonds(g.price, config.DIAMONDS_PER_COIN_PERCENT), rarity: g.rarity, sort: g.price,
-      iconUrl: `/static/gifts/icons/${g.slug}.webp`, animationUrl: `/static/gifts/fx/${g.slug}.webp`, animFormat: "webp", fullscreen: !!g.fullscreen, durationMs: g.durationMs,
+      iconUrl: `/static/gifts/icons/${g.slug}.webp`, animationUrl: `/static/gifts/fx/${g.slug}-hd.webp`, animFormat: "webp", fullscreen: !!g.fullscreen, durationMs: g.durationMs,
       source: "noto", active: true, licenseNote: NOTO_LICENSE,
     }).onConflictDoNothing();
+  // ترقية الحركات القديمة (512px) إلى نسخة HD مرسومة من الأصل المتجه بدقة أعلى؛ فقط إن لم تغيّرها الإدارة
+  for (const g of NOTO_GIFTS)
+    await db.update(schema.gifts).set({ animationUrl: `/static/gifts/fx/${g.slug}-hd.webp` })
+      .where(and(eq(schema.gifts.slug, g.slug), eq(schema.gifts.animationUrl, `/static/gifts/fx/${g.slug}.webp`)));
 }
 
 /** يُدخل بيانات الكتالوج الناقصة فقط (لا يعدّل ولا يحذف الموجود)؛ آمن عند كل تشغيل */

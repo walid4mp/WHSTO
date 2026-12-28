@@ -90,6 +90,8 @@ export default function NewReel() {
   const [busy, setBusy] = useState<null | "draft" | "publish">(null);
   const [now, setNow] = useState(0);
   const [tracks, setTracks] = useState<Track[] | null>(null);
+  const creditWho = [...new Set((tracks ?? []).filter((tr) => tr.licenseNote && tr.artist).map((tr) => tr.artist as string))];
+  const credit = creditWho.length ? t("re.musicCredit", { who: creditWho.join("، ") }) : "";
   const [mq, setMq] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
   const previewPlayer = useAudioPlayer(preview ? abs(preview) ?? null : null);
@@ -134,11 +136,11 @@ export default function NewReel() {
     if (source === "camera") {
       const perm = await ImagePicker.requestCameraPermissionsAsync();
       if (!perm.granted) { toast(t("upload.cameraDenied")); return; }
-      res = await ImagePicker.launchCameraAsync({ mediaTypes: ["videos"], quality: 0.9, videoMaxDuration: maxSec });
+      res = await ImagePicker.launchCameraAsync({ mediaTypes: ["videos"], quality: 0.9, videoExportPreset: ImagePicker.VideoExportPreset.H264_1920x1080, videoMaxDuration: maxSec });
     } else {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) { toast(t("mobile.photosDenied")); return; }
-      res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["videos"], quality: 0.9 });
+      res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["videos"], quality: 0.9, videoExportPreset: ImagePicker.VideoExportPreset.H264_1920x1080 });
     }
     if (res.canceled || !res.assets?.length) return;
     setRemote(null);
@@ -396,15 +398,12 @@ export default function NewReel() {
                         <Pressable onPress={() => setPreview(preview === tr.url ? null : tr.url)} accessibilityRole="button" accessibilityLabel={t("re.preview")} style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: C.purple, alignItems: "center", justifyContent: "center" }}>
                           <Icon name={preview === tr.url ? "pause" : "play"} size={16} color="#fff" fill />
                         </Pressable>
-                        <View style={{ flex: 1 }}>
-                          <Txt numberOfLines={1}>{tr.title}</Txt>
-                          <Txt variant="faint" numberOfLines={1}>{[tr.artist, `${Math.round(tr.durationMs / 1000)}s`, t("re.licensed")].filter(Boolean).join(" · ")}</Txt>
-                          {!!tr.licenseNote && <Txt variant="faint" style={{ fontSize: 10, writingDirection: "ltr" }} numberOfLines={3} testID="music-credit">{tr.licenseNote}</Txt>}
-                        </View>
+                        <Txt numberOfLines={1} style={{ flex: 1 }}>{tr.title}</Txt>
                         <Button small kind={chosen ? "gold" : "secondary"} title={chosen ? t("re.selected") : t("re.use")} onPress={() => useTrack(tr)} testID="music-use" />
                       </Row>
                     );
                   })}
+                  {!!credit && <Txt variant="faint" style={{ fontSize: 10.5 }} testID="music-credit">{credit}</Txt>}
                 </>)}
                 {mus.userUpload !== false && <Button small kind="secondary" icon="upload" title={t("re.ownAudio")} onPress={pickOwn} style={{ alignSelf: "flex-start" }} />}
               </View>

@@ -4,6 +4,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, upload, type MediaRef } from "./api";
+import { optimizeVideo } from "./video-optimize";
 
 export type Purpose = "post" | "reel" | "story" | "message" | "avatar" | "love" | "verification" | "avatar_anim" | "profile_bg" | "voice";
 export const isCancelled = (e: unknown) => e instanceof ApiError && e.code === "upload_cancelled";
@@ -72,8 +73,19 @@ export async function checkFile(f: File, purpose: Purpose): Promise<ApiError | n
 }
 
 /** رفع ملف وانتظار تجهيزه، مع التقدم والإلغاء (للشاشات التي ترفع ملفاً واحداً) */
+const OPTIMIZE_FOR = new Set(["reel", "story", "post", "message"]);
+/** الفيديو الثقيل يُحسَّن على الجهاز أولاً (التقدم 0→30٪ للتحسين ثم 30→100٪ للرفع) */
+async function prepare(file: File, purpose: string | undefined, o: { onProgress?: (f: number) => void; signal?: AbortSignal }) {
+  if (kindOf(file) !== "video" || !OPTIMIZE_FOR.has(purpose ?? "")) return { file, onProgress: o.onProgress };
+  const out = await optimizeVideo(file, { signal: o.signal, onProgress: (p) => o.onProgress?.(Math.min(0.3, p * 0.3)) });
+  if (out === file) return { file, onProgress: o.onProgress };
+  return { file: out, onProgress: o.onProgress && ((p: number) => o.onProgress!(p >= 1 ? 1 : 0.3 + p * 0.7)) };
+}
+
 export async function uploadReady(file: File, query: Record<string, string>, o: { onProgress?: (f: number) => void; signal?: AbortSignal } = {}) {
-  const up = await upload(file, query, o);
+  const prep = await prepare(file, query.purpose, o);
+  file = prep.file;
+  const up = await upload(file, query, { ...o, onProgress: prep.onProgress });
   return up.media.status === "ready" ? up.media : waitReady(up.media.id, kindOf(file) === "video" ? 30 * 60_000 : 3 * 60_000, o.signal);
 }
 
@@ -100,7 +112,9 @@ export function useUploads(purpose: Purpose, opts: { max?: number; query?: Recor
     ctls.current.set(key, c);
     patch(key, { state: "preparing", progress: 0, error: undefined, media: undefined });
     try {
-      const up = await upload(file, { purpose, ...opts.query }, { signal: c.signal, onProgress: (p) => patch(key, { state: "uploading", progress: p }) });
+      const prep = await prepare(file, purpose, { signal: c.signal, onProgress: (p) => patch(key, { state: "preparing", progress: p }) });
+      const shrunk = prep.file !== file;
+      const up = await upload(prep.file, { purpose, ...opts.query }, { signal: c.signal, onProgress: (p) => patch(key, { state: "uploading", progress: shrunk ? 0.3 + p * 0.7 : p }) });
       patch(key, { state: "processing", progress: 1, media: up.media });
       const ready = up.media.status === "ready" ? up.media : await waitReady(up.media.id, kindOf(file) === "video" ? 30 * 60_000 : 3 * 60_000, c.signal);
       patch(key, { state: "ready", media: ready });

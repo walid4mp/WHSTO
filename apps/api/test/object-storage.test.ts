@@ -57,10 +57,19 @@ describe("التخزين الدائم (S3)", () => {
     const m = await readyMedia(a.token, fixture("clip.mp4"), "clip.mp4");
     expect(m.status).toBe("ready");
     const app = await getApp();
+    // المشغّل (طلب Range) يُحوَّل إلى رابط موقّع من الحاوية مباشرة، فيُبث الفيديو دون المرور بالخادم
     const r = await app.inject({ method: "GET", url: `/v1/media/${m.id}/mp4`, headers: { range: "bytes=0-99" } });
-    expect(r.statusCode).toBe(206);
-    expect(r.rawPayload.length).toBe(100);
-    expect(r.headers["content-range"]).toMatch(/^bytes 0-99\/\d+$/);
+    expect(r.statusCode).toBe(302);
+    const loc = String(r.headers.location);
+    expect(loc).toContain(`http://127.0.0.1:${S3.port}/whsto-test/`);
+    expect(loc).toMatch(/X-Amz-Signature=/);
+    const direct = await fetch(loc, { headers: { range: "bytes=0-99" } });
+    expect(direct.status).toBe(206);
+    expect((await direct.arrayBuffer()).byteLength).toBe(100);
+    // التحميل العادي (بلا Range) يبقى عبر الخادم مع دعم Range عند الحاجة
+    const whole = await app.inject({ method: "GET", url: `/v1/media/${m.id}/mp4` });
+    expect(whole.statusCode).toBe(200);
+    expect(whole.headers["content-type"]).toBe("video/mp4");
     const full = await app.inject({ method: "GET", url: `/v1/media/${m.id}/poster` });
     expect(full.statusCode).toBe(200);
     expect(full.headers["content-type"]).toBe("image/jpeg");

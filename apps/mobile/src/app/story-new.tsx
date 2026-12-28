@@ -75,11 +75,11 @@ export default function NewStory() {
     if (source === "camera") {
       const perm = await ImagePicker.requestCameraPermissionsAsync();
       if (!perm.granted) { toast(t("upload.cameraDenied")); return; }
-      res = await ImagePicker.launchCameraAsync({ mediaTypes: ["images", "videos"], quality: 0.9, videoMaxDuration: 60 });
+      res = await ImagePicker.launchCameraAsync({ mediaTypes: ["images", "videos"], quality: 0.9, videoExportPreset: ImagePicker.VideoExportPreset.H264_1920x1080, videoMaxDuration: 60 });
     } else {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) { toast(t("mobile.photosDenied")); return; }
-      res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images", "videos"], quality: 0.9 });
+      res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images", "videos"], quality: 0.9, videoExportPreset: ImagePicker.VideoExportPreset.H264_1920x1080 });
     }
     if (res.canceled || !res.assets?.length) return;
     const bad = await up.add(res.assets.slice(0, 1), true);

@@ -71,6 +71,8 @@ export function ReelEditor({ onClose, onPublished, draftId: draft0 }: { onClose:
   const [busy, setBusy] = useState<null | "draft" | "publish">(null);
   const [now, setNow] = useState(0);
   const [tracks, setTracks] = useState<Track[] | null>(null);
+  const creditWho = [...new Set((tracks ?? []).filter((tr) => tr.licenseNote && tr.artist).map((tr) => tr.artist as string))];
+  const credit = creditWho.length ? t("re.musicCredit", { who: creditWho.join("، ") }) : "";
   const [mq, setMq] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
   const [clientKey] = useState(() => crypto.randomUUID().replace(/-/g, "").slice(0, 32));
@@ -359,11 +361,12 @@ export function ReelEditor({ onClose, onPublished, draftId: draft0 }: { onClose:
                     return (
                       <div key={tr.id} className={`re-track${chosen ? " on" : ""}`} data-testid="music-track">
                         <button className="icon-btn" style={{ flexShrink: 0 }} onClick={() => togglePreview(tr.url)} aria-label={t("re.preview")}><Icon name={preview === tr.url ? "pause" : "play"} size={16} fill /></button>
-                        <div className="grow" style={{ minWidth: 0 }}><div className="ellipsis" dir="auto">{tr.title}</div><div className="xs faint ellipsis">{[tr.artist, `${Math.round(tr.durationMs / 1000)}s`, t("re.licensed")].filter(Boolean).join(" · ")}</div>{tr.licenseNote && <div className="xs faint" dir="ltr" style={{ whiteSpace: "normal", fontSize: 10, lineHeight: 1.35 }} data-testid="music-credit">{tr.licenseNote}</div>}</div>
+                        <div className="grow ellipsis" dir="auto" style={{ minWidth: 0 }} title={tr.title}>{tr.title}</div>
                         <button className={`btn btn-sm${chosen ? " btn-gold" : ""}`} style={{ flexShrink: 0 }} onClick={() => useTrack(tr)} data-testid="music-use">{chosen ? t("re.selected") : t("re.use")}</button>
                       </div>
                     );
                   })}
+                  {!!credit && <div className="xs faint" style={{ fontSize: 10.5 }} data-testid="music-credit">{credit}</div>}
                 </>)}
                 {mus.userUpload !== false && <button className="btn btn-sm" style={{ justifySelf: "start" }} onClick={() => audioFile.current?.click()}><Icon name="upload" size={16} />{t("re.ownAudio")}</button>}
               </div>

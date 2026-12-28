@@ -61,6 +61,7 @@ const ar = {
     cover: "اختيار الغلاف", coverAt: "الغلاف عند {s}ث", coverHint: "حرّك المؤشر لاختيار إطار الغلاف",
     videoVolume: "صوت الفيديو", muteOriginal: "كتم الصوت الأصلي", musicVolume: "صوت الموسيقى", musicStart: "بداية الموسيقى", musicEnd: "نهاية الموسيقى",
     genres: { all: "الكل", oriental: "شرقي", groove: "إيقاع", dance: "رقص", emotional: "حزين ومؤثر", epic: "حماسي", latin: "لاتيني", chill: "هادئ", happy: "مبهج", fun: "مرح", "8bit": "ألعاب", action: "أكشن" },
+    musicCredit: "الموسيقى المجانية من {who} (incompetech.com) برخصة CC BY 4.0",
     library: "مكتبة WHSTO", ownAudio: "صوتي الخاص", searchMusic: "ابحث عن مقطع أو فنان", noTracks: "لا توجد مقاطع", licensed: "مرخّص", use: "استخدام", selected: "مُختار", removeMusic: "إزالة الموسيقى", preview: "استماع",
     stickerKinds: { location: "موقع", whsto: "WHSTO" }, locationPh: "اسم المكان", whstoPick: "ملصقات WHSTO",
     tooLong: "المدة بعد القص والسرعة أطول من الحد ({s}ث)", processing: "يُجهَّز الفيديو…", interact: { vote: "صوّت", answer: "أجب", sent: "أُرسلت إجابتك", answerPh: "اكتب إجابتك" },

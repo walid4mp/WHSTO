@@ -247,6 +247,15 @@ describe("الهدايا السينمائية: لوحة الإدارة", () => {
       for (const u of [g.iconUrl, g.animationUrl!]) expect(fs.existsSync(new URL(`../static${u.replace("/static", "")}`, import.meta.url))).toBe(true);
     }
     expect(new Set(rows.map((g) => g.slug)).size).toBe(38);
+    // كل الحركات بنسخة HD، والصفوف القديمة (512px) تُرقّى تلقائياً، وما غيّرته الإدارة يبقى كما هو
+    expect(rows.every((g) => g.animationUrl!.endsWith("-hd.webp"))).toBe(true);
+    await db.update(schema.gifts).set({ animationUrl: "/static/gifts/fx/noto-eagle.webp" }).where(eq(schema.gifts.slug, "noto-eagle"));
+    await db.update(schema.gifts).set({ animationUrl: "/static/gifts/fx/noto-star.webp" }).where(eq(schema.gifts.slug, "noto-lion"));
+    await seedGifts();
+    const after = Object.fromEntries((await db.select().from(schema.gifts).where(eq(schema.gifts.source, "noto"))).map((g) => [g.slug, g.animationUrl]));
+    expect(after["noto-eagle"]).toBe("/static/gifts/fx/noto-eagle-hd.webp");
+    expect(after["noto-lion"]).toBe("/static/gifts/fx/noto-star.webp");
+    await db.update(schema.gifts).set({ animationUrl: "/static/gifts/fx/noto-lion-hd.webp" }).where(eq(schema.gifts.slug, "noto-lion"));
     const list = await api("GET", "/gifts");
     const lion = list.body.items.find((g: any) => g.slug === "noto-lion");
     expect(lion).toMatchObject({ animFormat: "webp", source: "noto", fullscreen: true, rarity: "legendary" });

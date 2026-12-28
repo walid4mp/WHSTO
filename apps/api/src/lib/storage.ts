@@ -5,6 +5,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import type { Readable } from "node:stream";
 import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, DeleteObjectsCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { config } from "../config.js";
 import { hmac, safeEqual } from "./crypto.js";
 
@@ -161,6 +162,16 @@ export async function openStored(key: string, range?: { start: number; end?: num
     if (code.$metadata?.httpStatusCode === 416) throw Object.assign(new Error("range_not_satisfiable"), { statusCode: 416 });
     throw e;
   }
+}
+
+/**
+ * رابط موقّع مؤقت للملف مباشرة من التخزين الدائم (R2/S3)، حتى يُبث الفيديو من هناك
+ * بدل أن يمرّ كل بايت عبر خادم Render الصغير. يعيد null إن كان الملف محلياً أو لا يوجد تخزين دائم.
+ */
+export async function directStoredUrl(key: string, ttlSec: number): Promise<string | null> {
+  if (!s3 || config.MEDIA_REDIRECT === "0") return null;
+  if (await fsp.stat(abs(key)).catch(() => null)) return null;
+  return getSignedUrl(s3, new GetObjectCommand({ Bucket: config.S3_BUCKET, Key: key, ResponseContentType: mimeOf(key) }), { expiresIn: ttlSec });
 }
 
 /** حذف كل ملفات وسيط (المجلد المحلي ونظيره في التخزين الدائم) */

@@ -124,11 +124,11 @@ describe("معالجة الفيديو", () => {
     expect({ w: m.width, h: m.height }).toEqual({ w: 180, h: 320 });
   });
 
-  it("فيديو HEVC يُحوَّل إلى H.264 (720.mp4) حتى يعمل في كل المتصفحات", async () => {
+  it("فيديو HEVC يُحوَّل إلى H.264 عالي الجودة (1080.mp4) حتى يعمل في كل المتصفحات", async () => {
     const m = await readyMedia(a.token, makeVideo("hevc.mp4", { w: 320, h: 240, sec: 2, codec: "hevc", fps: 5 }), "hevc.mp4");
     expect(m.status).toBe("ready");
     const [row] = await db.select().from(schema.media).where(eq(schema.media.id, m.id));
-    expect(row.variants.mp4).toMatch(/720\.mp4$/);
+    expect(row.variants.mp4).toMatch(/1080\.mp4$/);
     const p = await ffprobe(abs(row.variants.mp4)) as { streams: Array<{ codec_type: string; codec_name?: string }> };
     expect(p.streams.find((s) => s.codec_type === "video")?.codec_name).toBe("h264");
   });

@@ -10,7 +10,7 @@ import { db, schema } from "../db/index.js";
 import { requireVerified, me, optionalAuth } from "../lib/auth.js";
 import { AppError, badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
 import { config } from "../config.js";
-import { abs, ensureDir, ffprobe, mimeOf, openStored, verifyMediaSig, publicMediaUrl, signedMediaUrl } from "../lib/storage.js";
+import { abs, ensureDir, ffprobe, mimeOf, openStored, directStoredUrl, verifyMediaSig, publicMediaUrl, signedMediaUrl } from "../lib/storage.js";
 import { perkSummary, type summarize } from "../lib/profile-perks.js";
 import { enqueueMedia } from "../lib/media-processing.js";
 import { parse } from "../lib/validate.js";
@@ -162,7 +162,8 @@ export default async function mediaRoutes(app: FastifyInstance) {
   });
 
   // تقديم الملفات مع دعم Range للفيديو
-  app.get("/media/:id/:variant", async (req, reply) => {
+  // ملفات الوسائط ثابتة: مشغّل الفيديو يرسل طلبات Range كثيرة، فلا تخضع لحد 300 طلب في الدقيقة العام
+  app.get("/media/:id/:variant", { config: { rateLimit: { max: 3000, timeWindow: "1 minute" } } }, async (req, reply) => {
     const { id, variant } = parse(z.object({ id: z.string().uuid(), variant: z.string().regex(/^[a-z0-9]{1,12}$/) }), req.params);
     const { exp, sig, ns } = req.query as { exp?: string; sig?: string; ns?: string };
     const [m] = await db.select().from(M).where(eq(M.id, id));
@@ -178,6 +179,12 @@ export default async function mediaRoutes(app: FastifyInstance) {
     reply.header("Cache-Control", noStore ? "no-store" : m.isPrivate ? "private, max-age=600" : "public, max-age=31536000, immutable");
     reply.header("X-Content-Type-Options", "nosniff");
     if (m.kind === "document") reply.header("Content-Disposition", "attachment");
+    // المشغّلات (طلب Range) للفيديو والصوت: تحويل إلى رابط موقّع من التخزين الدائم فيكون البث سريعاً وبلا تقطّع
+    if (req.headers.range && (m.kind === "video" || m.kind === "audio") && !noStore) {
+      const ttl = m.isPrivate ? 600 : 6 * 3600;
+      const direct = await directStoredUrl(key, ttl).catch(() => null);
+      if (direct) return reply.header("Cache-Control", `private, max-age=${Math.min(ttl - 120, 3600)}`).redirect(direct, 302);
+    }
     const range = req.headers.range?.match(/^bytes=(\d*)-(\d*)$/);
     const want = range && (range[1] || range[2]) ? { start: range[1] ? Number(range[1]) : 0, end: range[2] ? Number(range[2]) : undefined } : undefined;
     const f = await openStored(key, want).catch((e) => { if ((e as { statusCode?: number }).statusCode === 416) return "416" as const; throw e; });

@@ -15,12 +15,13 @@
     "@whsto/i18n": "workspace:*",
     "@whsto/icons": "workspace:*",
     "@whsto/store-api": "workspace:*",
+    "@whsto/svga": "workspace:*",
     "livekit-client": "^2.26.2",
+    "mediabunny": "1.66.8",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7",
-    "socket.io-client": "^4.8.4",
-    "@whsto/svga": "workspace:*"
+    "socket.io-client": "^4.8.4"
   },
   "devDependencies": {
     "@types/react": "^19.3.3",

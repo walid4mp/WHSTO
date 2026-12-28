@@ -46,11 +46,11 @@ export default function Create() {
     if (source === "camera") {
       const perm = await ImagePicker.requestCameraPermissionsAsync();
       if (!perm.granted) { setErr(t("upload.cameraDenied")); return; }
-      res = await ImagePicker.launchCameraAsync({ mediaTypes: video ? ["videos"] : ["images"], quality: 0.9, videoMaxDuration: video ? 180 : undefined });
+      res = await ImagePicker.launchCameraAsync({ mediaTypes: video ? ["videos"] : ["images"], quality: 0.9, videoExportPreset: ImagePicker.VideoExportPreset.H264_1920x1080, videoMaxDuration: video ? 180 : undefined });
     } else {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) { setErr(t("mobile.photosDenied")); return; }
-      res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: video ? ["videos"] : ["images", "videos"], allowsMultipleSelection: !video, selectionLimit: video ? 1 : Math.max(1, 10 - posts.items.length), quality: 0.9 });
+      res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: video ? ["videos"] : ["images", "videos"], allowsMultipleSelection: !video, selectionLimit: video ? 1 : Math.max(1, 10 - posts.items.length), quality: 0.9, videoExportPreset: ImagePicker.VideoExportPreset.H264_1920x1080 });
     }
     if (res.canceled || !res.assets?.length) return;
     // ملف مرفوض (حجم أو مدة أو نوع) يظهر سببه فوراً قبل أي رفع
